@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>FieldDraft Voice Assistant</title>
+    <link rel="stylesheet" href="src/styles.css">
+  </head>
+  <body>
+    <main class="app-shell">
+      <aside class="sidebar" aria-label="Job queue">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">FD</span>
+          <div>
+            <h1>FieldDraft</h1>
+            <p>Voice-first job closeout</p>
+          </div>
+        </div>
+
+        <section class="metric-grid" aria-label="Daily metrics">
+          <div>
+            <strong id="jobsToday">3</strong>
+            <span>jobs today</span>
+          </div>
+          <div>
+            <strong id="draftsReady">1</strong>
+            <span>draft ready</span>
+          </div>
+        </section>
+
+        <nav class="job-list" aria-label="Recent jobs">
+          <button class="job-card active" type="button">
+            <span>Kitchen faucet</span>
+            <small>Ready for review</small>
+          </button>
+          <button class="job-card" type="button">
+            <span>Panel inspection</span>
+            <small>Awaiting notes</small>
+          </button>
+          <button class="job-card" type="button">
+            <span>Fence repair</span>
+            <small>Sent</small>
+          </button>
+        </nav>
+      </aside>
+
+      <section class="workspace">
+        <header class="topbar">
+          <div>
+            <p class="eyebrow">Demo workflow</p>
+            <h2>Capture a job note and generate customer-ready drafts</h2>
+          </div>
+          <div class="status-pill" id="pipelineStatus">draft</div>
+        </header>
+
+        <section class="pipeline" aria-label="Processing pipeline">
+          <div class="pipeline-step active" data-step="draft">Draft</div>
+          <div class="pipeline-step" data-step="recording_added">Recording</div>
+          <div class="pipeline-step" data-step="transcribing">Transcribe</div>
+          <div class="pipeline-step" data-step="extracting">Extract</div>
+          <div class="pipeline-step" data-step="ready_for_review">Review</div>
+          <div class="pipeline-step" data-step="approved">Approved</div>
+        </section>
+
+        <div class="main-grid">
+          <section class="panel capture-panel" aria-labelledby="capture-title">
+            <div class="panel-heading">
+              <div>
+                <p class="eyebrow">Job capture</p>
+                <h3 id="capture-title">Voice note intake</h3>
+              </div>
+              <button class="icon-button" id="loadSample" type="button" title="Load sample note" aria-label="Load sample note">+</button>
+            </div>
+
+            <form id="jobForm" class="capture-form">
+              <div class="field-row">
+                <label>
+                  Customer
+                  <input id="customerName" name="customerName" value="Sarah Martinez" autocomplete="name">
+                </label>
+                <label>
+                  Phone
+                  <input id="customerPhone" name="customerPhone" value="555-0148" autocomplete="tel">
+                </label>
+              </div>
+
+              <label>
+                Job address
+                <input id="customerAddress" name="customerAddress" value="118 Oak Street" autocomplete="street-address">
+              </label>
+
+              <div class="field-row">
+                <label>
+                  Trade type
+                  <select id="tradeType" name="tradeType">
+                    <option>Plumbing</option>
+                    <option>HVAC</option>
+                    <option>Electrical</option>
+                    <option>Landscaping</option>
+                    <option>General repair</option>
+                  </select>
+                </label>
+                <label>
+                  Labor rate
+                  <input id="laborRate" name="laborRate" type="number" value="95" min="1">
+                </label>
+              </div>
+
+              <label>
+                Voice note transcript
+                <textarea id="voiceTranscript" name="voiceTranscript" rows="7">Replaced leaking kitchen faucet supply line and installed a new shutoff valve. Labor took two hours. Parts were eighty-five dollars for the valve, braided line, and fittings. Recommend checking water pressure next visit.</textarea>
+              </label>
+
+              <div class="media-row">
+                <button class="secondary-button" id="recordButton" type="button">Start mock recording</button>
+                <label class="file-button">
+                  Add photos
+                  <input id="photoInput" type="file" accept="image/*" multiple>
+                </label>
+              </div>
+
+              <div class="photo-strip" id="photoStrip" aria-label="Uploaded job photos"></div>
+
+              <button class="primary-button" type="submit">Generate draft</button>
+            </form>
+          </section>
+
+          <section class="panel output-panel" aria-labelledby="output-title">
+            <div class="panel-heading">
+              <div>
+                <p class="eyebrow">Generated output</p>
+                <h3 id="output-title">Review package</h3>
+              </div>
+              <button class="secondary-button compact" id="approveButton" type="button" disabled>Approve</button>
+            </div>
+
+            <div class="empty-state" id="emptyState">
+              <strong>No draft yet</strong>
+              <span>Generate a draft to see the invoice, summary, and follow-up message.</span>
+            </div>
+
+            <div class="draft-layout hidden" id="draftLayout">
+              <article class="summary-block">
+                <p class="eyebrow">Customer summary</p>
+                <h4 id="summaryTitle">Kitchen faucet repair</h4>
+                <p id="jobSummary"></p>
+              </article>
+
+              <section class="invoice-preview" aria-label="Invoice preview">
+                <div class="invoice-top">
+                  <div>
+                    <strong>Estimate</strong>
+                    <span id="invoiceCustomer"></span>
+                  </div>
+                  <span id="invoiceTotal">$0</span>
+                </div>
+                <div class="line-items" id="lineItems"></div>
+              </section>
+
+              <section class="message-preview" aria-label="Message preview">
+                <p class="eyebrow">Follow-up text</p>
+                <p id="customerMessage"></p>
+              </section>
+            </div>
+          </section>
+        </div>
+      </section>
+    </main>
+
+    <script type="module" src="src/app.js"></script>
+  </body>
+</html>
