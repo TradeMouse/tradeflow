@@ -1,9 +1,10 @@
 import { createServer } from "node:http";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
 
-const root = process.cwd();
-const port = Number(process.env.PORT || 4173);
+const root = globalThis.nodeRepl?.cwd ?? process.cwd();
+const envPort = typeof process !== "undefined" ? process.env.PORT : undefined;
+const port = Number(envPort || 4173);
 
 const mimeTypes = {
   ".html": "text/html; charset=utf-8",
@@ -20,8 +21,61 @@ function resolvePath(url) {
   return join(root, safePath);
 }
 
+function readBody(request) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    const maxSize = 80 * 1024 * 1024;
+
+    request.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > maxSize) {
+        reject(new Error("Request body too large"));
+        request.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    request.on("end", () => resolve(Buffer.concat(chunks)));
+    request.on("error", reject);
+  });
+}
+
+function sanitizeFilename(rawName) {
+  const fallback = "tradeflow-ad";
+  const normalized = String(rawName || fallback)
+    .toLowerCase()
+    .replace(/[^a-z0-9-_]/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+  return normalized || fallback;
+}
+
 const server = createServer(async (request, response) => {
   try {
+    const url = new URL(request.url || "/", `http://localhost:${port}`);
+
+    if (request.method === "POST" && url.pathname === "/save-video") {
+      const contentType = request.headers["content-type"] || "video/webm";
+      const extension = contentType.includes("mp4") ? "mp4" : "webm";
+      const filenameBase = sanitizeFilename(url.searchParams.get("filename"));
+      const outputDirectory = join(root, "output");
+      const outputPath = join(outputDirectory, `${filenameBase}.${extension}`);
+      const videoBuffer = await readBody(request);
+
+      await mkdir(outputDirectory, { recursive: true });
+      await writeFile(outputPath, videoBuffer);
+
+      response.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+      response.end(JSON.stringify({
+        saved: true,
+        outputPath,
+        bytes: videoBuffer.length,
+        contentType
+      }));
+      return;
+    }
+
     const filePath = resolvePath(request.url || "/");
     const content = await readFile(filePath);
     response.writeHead(200, {
@@ -29,12 +83,13 @@ const server = createServer(async (request, response) => {
       "Cache-Control": "no-store"
     });
     response.end(content);
-  } catch {
-    response.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
-    response.end("Not found");
+  } catch (error) {
+    const statusCode = error.message === "Request body too large" ? 413 : 404;
+    response.writeHead(statusCode, { "Content-Type": "text/plain; charset=utf-8" });
+    response.end(statusCode === 413 ? "Payload too large" : "Not found");
   }
 });
 
 server.listen(port, () => {
-  console.log(`Voice-first tradesperson demo running at http://localhost:${port}`);
+  console.log(`tradeflow demo running at http://localhost:${port}`);
 });

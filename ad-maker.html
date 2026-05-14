@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>tradeflow Ad Renderer</title>
+    <link rel="stylesheet" href="src/ad-maker.css">
+  </head>
+  <body>
+    <main class="layout">
+      <section class="panel">
+        <h1>tradeflow Ad Renderer</h1>
+        <p>Renders a 10-second 9:16 marketing video and saves it into <code>output/</code>.</p>
+        <div class="controls">
+          <label for="appNameInput">App name</label>
+          <input id="appNameInput" value="tradeflow">
+          <button id="renderButton" type="button">Render 10s video</button>
+          <p id="statusText" class="status">Idle</p>
+          <a id="downloadLink" class="download hidden" href="#" download>Download rendered file</a>
+        </div>
+      </section>
+      <section class="preview-wrap">
+        <canvas id="adCanvas" width="1080" height="1920" aria-label="Ad preview"></canvas>
+      </section>
+    </main>
+    <script type="module" src="src/ad-maker.js"></script>
+  </body>
+</html>

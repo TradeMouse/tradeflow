@@ -178,6 +178,23 @@ button {
   text-transform: capitalize;
 }
 
+.persistence-warning {
+  display: flex;
+  align-items: start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid #d59b5f;
+  border-radius: 8px;
+  background: rgba(200, 117, 42, 0.16);
+  color: #7a3d06;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.persistence-warning strong {
+  white-space: nowrap;
+}
+
 .pipeline {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
@@ -443,6 +460,10 @@ textarea {
   .panel-heading,
   .invoice-top {
     align-items: stretch;
+    flex-direction: column;
+  }
+
+  .persistence-warning {
     flex-direction: column;
   }
 

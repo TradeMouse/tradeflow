@@ -1,9 +1,14 @@
 import { calculateInvoiceTotal } from "./domain.js";
 import { HeuristicAIExtractionAdapter, HtmlDocumentAdapter, MockTranscriptionAdapter } from "./adapters.js";
-import { InMemoryJobRepository } from "./repository.js";
+import { BrowserStorageJobRepository } from "./infrastructure/browser-storage-job-repository.js";
 import { ApproveAndSendJobUseCase, CreateJobUseCase, ProcessJobVoiceNoteUseCase } from "./use-cases.js";
 
-const repository = new InMemoryJobRepository();
+let persistenceWarning = null;
+const repository = new BrowserStorageJobRepository({
+  onPersistenceStatusChange: (status) => {
+    applyPersistenceStatus(status);
+  }
+});
 const documentAdapter = new HtmlDocumentAdapter();
 const createJob = new CreateJobUseCase({ repository });
 const processJobVoiceNote = new ProcessJobVoiceNoteUseCase({
@@ -22,6 +27,7 @@ const photoInput = document.querySelector("#photoInput");
 const photoStrip = document.querySelector("#photoStrip");
 const recordButton = document.querySelector("#recordButton");
 const loadSample = document.querySelector("#loadSample");
+persistenceWarning = document.querySelector("#persistenceWarning");
 
 let currentJobId = null;
 let photos = [];
@@ -30,25 +36,33 @@ form.addEventListener("submit", async (event) => {
   event.preventDefault();
   setBusy(true);
 
-  const input = readForm();
-  const job = await createJob.execute(input);
-  currentJobId = job.id;
+  try {
+    const input = readForm();
+    const job = await createJob.execute(input);
+    applyPersistenceStatus(job.persistence);
+    currentJobId = job.id;
 
-  const processed = await processJobVoiceNote.execute({
-    jobId: job.id,
-    onStatusChange: async (status) => renderStatus(status)
-  });
+    const processed = await processJobVoiceNote.execute({
+      jobId: job.id,
+      onStatusChange: async (status) => renderStatus(status)
+    });
+    applyPersistenceStatus(processed.persistence);
 
-  renderDraft(processed);
-  setBusy(false);
+    renderDraft(processed);
+  } finally {
+    void refreshPersistenceWarning();
+    setBusy(false);
+  }
 });
 
 approveButton.addEventListener("click", async () => {
   if (!currentJobId) return;
   const approved = await approveAndSendJob.execute({ jobId: currentJobId });
+  applyPersistenceStatus(approved.persistence);
   renderStatus(approved.status);
   approveButton.textContent = "Approved";
   approveButton.disabled = true;
+  void refreshPersistenceWarning();
 });
 
 recordButton.addEventListener("click", () => {
@@ -73,6 +87,14 @@ photoInput.addEventListener("change", () => {
   }));
   renderPhotos();
 });
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") {
+    void refreshPersistenceWarning();
+  }
+});
+
+void refreshPersistenceWarning();
 
 function readForm() {
   return {
@@ -114,11 +136,16 @@ function renderDraft(job) {
     ...job.lineItems.map((item) => {
       const row = document.createElement("div");
       row.className = "line-item";
-      row.innerHTML = `
-        <span>${item.description}</span>
-        <span>${item.quantity} x ${documentAdapter.formatCurrency(item.unitPrice)}</span>
-        <strong>${documentAdapter.formatCurrency(item.total)}</strong>
-      `;
+      const description = document.createElement("span");
+      description.textContent = item.description;
+
+      const quantityAndRate = document.createElement("span");
+      quantityAndRate.textContent = `${item.quantity} x ${documentAdapter.formatCurrency(item.unitPrice)}`;
+
+      const total = document.createElement("strong");
+      total.textContent = documentAdapter.formatCurrency(item.total);
+
+      row.replaceChildren(description, quantityAndRate, total);
       return row;
     })
   );
@@ -143,4 +170,91 @@ function setBusy(isBusy) {
 function isComplete(stepName, currentStatus) {
   const order = ["draft", "recording_added", "transcribing", "extracting", "ready_for_review", "approved"];
   return order.indexOf(stepName) < order.indexOf(currentStatus);
+}
+
+function renderPersistenceWarning(isDegraded) {
+  if (!persistenceWarning) return;
+  persistenceWarning.classList.toggle("hidden", !isDegraded);
+}
+
+function normalizePersistenceSignal(signal) {
+  if (typeof signal === "boolean") {
+    return signal;
+  }
+
+  if (!signal || typeof signal !== "object") {
+    return null;
+  }
+
+  if (typeof signal.degraded === "boolean") {
+    return signal.degraded;
+  }
+
+  if (typeof signal.isDegraded === "boolean") {
+    return signal.isDegraded;
+  }
+
+  if (typeof signal.mode === "string") {
+    if (signal.mode === "degraded") return true;
+    if (signal.mode === "durable") return false;
+  }
+
+  if (typeof signal.state === "string") {
+    if (signal.state === "degraded") return true;
+    if (signal.state === "durable") return false;
+  }
+
+  return null;
+}
+
+function applyPersistenceStatus(status) {
+  const normalized = normalizePersistenceSignal(status);
+  if (typeof normalized === "boolean") {
+    renderPersistenceWarning(normalized);
+    return true;
+  }
+  return false;
+}
+
+async function refreshPersistenceWarning() {
+  const statusReader = repository?.getPersistenceStatus;
+  if (typeof statusReader === "function") {
+    try {
+      const status = await statusReader.call(repository);
+      if (applyPersistenceStatus(status)) {
+        return;
+      }
+    } catch {
+      renderPersistenceWarning(true);
+      return;
+    }
+  }
+
+  const degradedChecker = repository?.isPersistenceDegraded;
+  if (typeof degradedChecker === "function") {
+    try {
+      renderPersistenceWarning(Boolean(await degradedChecker.call(repository)));
+      return;
+    } catch {
+      renderPersistenceWarning(true);
+      return;
+    }
+  }
+
+  renderPersistenceWarning(isLocalStorageDurable() === false);
+}
+
+function isLocalStorageDurable() {
+  try {
+    if (!globalThis.localStorage) {
+      return false;
+    }
+
+    const key = "__tradeflow_storage_probe__";
+    globalThis.localStorage.setItem(key, "ok");
+    globalThis.localStorage.removeItem(key);
+    return true;
+  } catch {
+    return false;
+  }
 }

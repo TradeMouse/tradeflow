@@ -3,16 +3,16 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>FieldDraft Voice Assistant</title>
+    <title>tradeflow Voice Assistant</title>
     <link rel="stylesheet" href="src/styles.css">
   </head>
   <body>
     <main class="app-shell">
       <aside class="sidebar" aria-label="Job queue">
         <div class="brand">
-          <span class="brand-mark" aria-hidden="true">FD</span>
+          <span class="brand-mark" aria-hidden="true">TF</span>
           <div>
-            <h1>FieldDraft</h1>
+            <h1>tradeflow</h1>
             <p>Voice-first job closeout</p>
           </div>
         </div>
@@ -52,6 +52,17 @@
           </div>
           <div class="status-pill" id="pipelineStatus">draft</div>
         </header>
+
+        <section
+          class="persistence-warning hidden"
+          id="persistenceWarning"
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+        >
+          <strong>Persistence warning:</strong>
+          <span>Local durable storage is unavailable. Draft updates may be lost if this tab closes or reloads.</span>
+        </section>
 
         <section class="pipeline" aria-label="Processing pipeline">
           <div class="pipeline-step active" data-step="draft">Draft</div>
