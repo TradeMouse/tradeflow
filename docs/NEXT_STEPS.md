@@ -13,6 +13,7 @@ Ship iOS + Android clients without rewriting core business logic by preserving t
 - Completed (initial slice): extracted shared domain/use-cases into `packages/core/` with web compatibility re-exports.
 - Completed (initial slice): stood up backend authority baseline with auth + org scoping and wired optional HTTP repository mode in web app.
 - Completed (initial slice): switched web composition to HTTP-first repository mode with explicit browser/local override support and added backend-authoritative fallback guardrail tests.
+- Completed (follow-up slice): hardened HTTP repository fallback semantics to queue failed saves and flush them before canonical backend reads/writes when connectivity returns.
 - In progress: provider endpoints are wired (`/api/providers/transcribe`, `/api/providers/extract`) with schema validation + deterministic fallback; remaining work is live provider credential rollout and production endpoint hardening.
 
 ## P0 (delivery-critical)
@@ -104,6 +105,6 @@ Ship iOS + Android clients without rewriting core business logic by preserving t
 2. Move `domain` + `use-cases` into shared core and keep web green. `Completed (initial)`
 3. Stand up server-backed job repository + auth/org model. `Completed (initial)`
 4. Connect real transcription and structured extraction providers behind backend endpoints. `In Progress` (selected: Deepgram + OpenAI Structured Outputs).
-5. Move persistence authority from HTTP fallback cache behavior to durable backend job storage implementation. `Next`
+5. Move persistence authority from HTTP fallback cache behavior to durable backend job storage implementation. `In Progress` (queue/sync hardening complete; next is backend durability/storage upgrades).
 
 

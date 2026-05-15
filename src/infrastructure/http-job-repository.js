@@ -9,6 +9,7 @@ export class HttpJobRepository {
   #orgId;
   #fallbackRepository;
   #onPersistenceStatusChange;
+  #pendingWrites = new Map();
   #lastPersistenceStatus = createPersistenceStatus({
     attempted: false,
     persisted: true,
@@ -34,7 +35,8 @@ export class HttpJobRepository {
   }
 
   async save(job) {
-    const snapshot = clone(job);
+    const snapshot = stripPersistence(clone(job));
+    await this.#flushPendingWrites();
 
     try {
       const response = await this.#request({
@@ -44,9 +46,10 @@ export class HttpJobRepository {
       });
 
       const serverJob = normalizeResponseJob(response.body) || snapshot;
+      this.#pendingWrites.delete(serverJob.id || snapshot.id);
       await this.#fallbackRepository.save(stripPersistence(serverJob));
 
-      const persistence = createPersistenceStatus(response.body?.persistence || {
+      const persistence = this.#resolvePersistenceStatus(response.body?.persistence || {
         attempted: true,
         persisted: true,
         reason: "durable"
@@ -58,11 +61,12 @@ export class HttpJobRepository {
         persistence
       };
     } catch (error) {
+      this.#queuePendingWrite(snapshot);
       const fallbackSaved = await this.#fallbackRepository.save(stripPersistence(snapshot));
-      const persistence = createPersistenceStatus({
+      const persistence = this.#resolvePersistenceStatus({
         attempted: true,
         persisted: false,
-        reason: reasonFromError(error)
+        reason: `queued_${reasonFromError(error)}`
       });
 
       this.#setPersistenceStatus(persistence);
@@ -75,6 +79,7 @@ export class HttpJobRepository {
 
   async findById(id) {
     try {
+      await this.#flushPendingWrites();
       const response = await this.#request({
         method: "GET",
         path: `/api/jobs/${encodeURIComponent(id)}`,
@@ -82,7 +87,7 @@ export class HttpJobRepository {
       });
 
       if (response.status === 404) {
-        const persistence = createPersistenceStatus(response.body?.persistence || {
+        const persistence = this.#resolvePersistenceStatus(response.body?.persistence || {
           attempted: true,
           persisted: true,
           reason: "durable"
@@ -96,7 +101,7 @@ export class HttpJobRepository {
         await this.#fallbackRepository.save(stripPersistence(job));
       }
 
-      const persistence = createPersistenceStatus(response.body?.persistence || {
+      const persistence = this.#resolvePersistenceStatus(response.body?.persistence || {
         attempted: true,
         persisted: true,
         reason: "durable"
@@ -106,7 +111,7 @@ export class HttpJobRepository {
       return job;
     } catch (error) {
       const fallback = await this.#fallbackRepository.findById(id);
-      this.#setPersistenceStatus(createPersistenceStatus({
+      this.#setPersistenceStatus(this.#resolvePersistenceStatus({
         attempted: true,
         persisted: false,
         reason: reasonFromError(error)
@@ -117,6 +122,7 @@ export class HttpJobRepository {
 
   async list() {
     try {
+      await this.#flushPendingWrites();
       const response = await this.#request({
         method: "GET",
         path: "/api/jobs"
@@ -127,7 +133,7 @@ export class HttpJobRepository {
         await this.#fallbackRepository.save(stripPersistence(job));
       }
 
-      const persistence = createPersistenceStatus(response.body?.persistence || {
+      const persistence = this.#resolvePersistenceStatus(response.body?.persistence || {
         attempted: true,
         persisted: true,
         reason: "durable"
@@ -137,7 +143,7 @@ export class HttpJobRepository {
       return jobs;
     } catch (error) {
       const fallback = await this.#fallbackRepository.list();
-      this.#setPersistenceStatus(createPersistenceStatus({
+      this.#setPersistenceStatus(this.#resolvePersistenceStatus({
         attempted: true,
         persisted: false,
         reason: reasonFromError(error)
@@ -180,6 +186,52 @@ export class HttpJobRepository {
     }
 
     throw new HttpRequestError(response.status, payload?.error);
+  }
+
+  #queuePendingWrite(job) {
+    if (!job || typeof job !== "object" || !job.id) {
+      return;
+    }
+
+    this.#pendingWrites.set(String(job.id), stripPersistence(clone(job)));
+  }
+
+  #resolvePersistenceStatus(status) {
+    const resolved = createPersistenceStatus(status);
+    if (this.#pendingWrites.size === 0) {
+      return resolved;
+    }
+
+    return createPersistenceStatus({
+      attempted: true,
+      persisted: false,
+      reason: resolved.persisted ? "queued_writes_pending" : resolved.reason
+    });
+  }
+
+  async #flushPendingWrites() {
+    if (this.#pendingWrites.size === 0) {
+      return true;
+    }
+
+    const entries = Array.from(this.#pendingWrites.entries());
+    for (const [jobId, pendingJob] of entries) {
+      try {
+        const response = await this.#request({
+          method: "PUT",
+          path: `/api/jobs/${encodeURIComponent(jobId)}`,
+          body: stripPersistence(clone(pendingJob))
+        });
+
+        const canonicalJob = normalizeResponseJob(response.body) || pendingJob;
+        await this.#fallbackRepository.save(stripPersistence(canonicalJob));
+        this.#pendingWrites.delete(jobId);
+      } catch {
+        return false;
+      }
+    }
+
+    return true;
   }
 
   #setPersistenceStatus(status) {

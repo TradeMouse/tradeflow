@@ -270,3 +270,133 @@ test("http repository does not surface stale fallback state when backend respond
   assert.equal(repository.getPersistenceStatus().persisted, true);
   assert.equal(repository.isPersistenceDegraded(), false);
 });
+
+test("http repository queues failed saves and flushes pending writes before list", async () => {
+  const jobs = new Map();
+  const requests = [];
+  let backendAvailable = false;
+
+  const fetchImpl = async (url, init = {}) => {
+    const parsedUrl = new URL(url);
+    requests.push(`${init.method || "GET"} ${parsedUrl.pathname}`);
+
+    if (!backendAvailable) {
+      throw new Error("backend down");
+    }
+
+    if (init.method === "PUT" && /^\/api\/jobs\/.+/.test(parsedUrl.pathname)) {
+      const payload = JSON.parse(init.body || "{}");
+      const jobId = decodeURIComponent(parsedUrl.pathname.slice("/api/jobs/".length));
+      jobs.set(jobId, payload);
+      return createJsonResponse(200, {
+        job: payload,
+        persistence: durablePersistence()
+      });
+    }
+
+    if (init.method === "GET" && parsedUrl.pathname === "/api/jobs") {
+      return createJsonResponse(200, {
+        jobs: Array.from(jobs.values()),
+        persistence: durablePersistence()
+      });
+    }
+
+    return createJsonResponse(404, {
+      error: "Not found",
+      persistence: durablePersistence()
+    });
+  };
+
+  const repository = new HttpJobRepository({
+    baseUrl: "http://backend.test",
+    authToken: "token-a",
+    orgId: "org-a",
+    fetchImpl
+  });
+
+  const queuedJob = createFixtureJob({ id: "job-queued-1", summary: "Queued while offline" });
+  const queuedSave = await repository.save(queuedJob);
+  assert.equal(queuedSave.persistence.persisted, false);
+  assert.equal(queuedSave.persistence.degraded, true);
+  assert.equal(queuedSave.persistence.reason, "queued_backend_down");
+
+  backendAvailable = true;
+
+  const listed = await repository.list();
+  assert.equal(listed.length, 1);
+  assert.equal(listed[0].id, queuedJob.id);
+
+  const lastThreeRequests = requests.slice(-3);
+  assert.deepEqual(lastThreeRequests, [
+    "PUT /api/jobs/job-queued-1",
+    "PUT /api/jobs/job-queued-1",
+    "GET /api/jobs"
+  ]);
+  assert.equal(repository.getPersistenceStatus().persisted, true);
+  assert.equal(repository.isPersistenceDegraded(), false);
+});
+
+test("http repository flushes queued writes before a new successful save", async () => {
+  const jobs = new Map();
+  const requests = [];
+  let backendAvailable = false;
+
+  const fetchImpl = async (url, init = {}) => {
+    const parsedUrl = new URL(url);
+    requests.push(`${init.method || "GET"} ${parsedUrl.pathname}`);
+
+    if (!backendAvailable) {
+      throw new Error("backend down");
+    }
+
+    if (init.method === "PUT" && /^\/api\/jobs\/.+/.test(parsedUrl.pathname)) {
+      const payload = JSON.parse(init.body || "{}");
+      const jobId = decodeURIComponent(parsedUrl.pathname.slice("/api/jobs/".length));
+      jobs.set(jobId, payload);
+      return createJsonResponse(200, {
+        job: payload,
+        persistence: durablePersistence()
+      });
+    }
+
+    if (init.method === "GET" && parsedUrl.pathname === "/api/jobs") {
+      return createJsonResponse(200, {
+        jobs: Array.from(jobs.values()),
+        persistence: durablePersistence()
+      });
+    }
+
+    return createJsonResponse(404, {
+      error: "Not found",
+      persistence: durablePersistence()
+    });
+  };
+
+  const repository = new HttpJobRepository({
+    baseUrl: "http://backend.test",
+    authToken: "token-a",
+    orgId: "org-a",
+    fetchImpl
+  });
+
+  const queuedJob = createFixtureJob({ id: "job-queued-first" });
+  const liveJob = createFixtureJob({ id: "job-live-second" });
+
+  await repository.save(queuedJob);
+  backendAvailable = true;
+
+  const saved = await repository.save(liveJob);
+  assert.equal(saved.id, liveJob.id);
+  assert.equal(saved.persistence.persisted, true);
+
+  assert.deepEqual(requests.slice(0, 3), [
+    "PUT /api/jobs/job-queued-first",
+    "PUT /api/jobs/job-queued-first",
+    "PUT /api/jobs/job-live-second"
+  ]);
+
+  const listed = await repository.list();
+  assert.equal(listed.length, 2);
+  assert.equal(repository.getPersistenceStatus().persisted, true);
+  assert.equal(repository.isPersistenceDegraded(), false);
+});
