@@ -16,6 +16,7 @@ Ship iOS + Android clients without rewriting core business logic by preserving t
 - Completed (follow-up slice): hardened HTTP repository fallback semantics to queue failed saves and flush them before canonical backend reads/writes when connectivity returns.
 - Completed (follow-up slice): hardened backend file-store durability with atomic snapshot writes and corrupt-store quarantine/recovery behavior.
 - Completed (follow-up slice): enforced backend transcript persistence policy (default scrubbed, explicit `store` opt-in) with integration coverage.
+- Completed (follow-up slice): documented backend encryption-at-rest behavior and operations (`TRADEFLOW_BACKEND_ENCRYPTION_KEY`, covered sensitive fields, `enc_v1` marker, decrypt-failure redaction semantics, and current key-stability caveat).
 - In progress: provider endpoints are wired (`/api/providers/transcribe`, `/api/providers/extract`) with schema validation + deterministic fallback; remaining work is live provider credential rollout and production endpoint hardening.
 
 ## P0 (delivery-critical)
@@ -107,6 +108,6 @@ Ship iOS + Android clients without rewriting core business logic by preserving t
 2. Move `domain` + `use-cases` into shared core and keep web green. `Completed (initial)`
 3. Stand up server-backed job repository + auth/org model. `Completed (initial)`
 4. Connect real transcription and structured extraction providers behind backend endpoints. `In Progress` (selected: Deepgram + OpenAI Structured Outputs).
-5. Move persistence authority from HTTP fallback cache behavior to durable backend job storage implementation. `In Progress` (queue/sync + backend durability + transcript privacy policy complete; next is stronger backend storage and encryption/privacy hardening).
+5. Move persistence authority from HTTP fallback cache behavior to durable backend job storage implementation. `In Progress` (queue/sync + backend durability + transcript privacy policy + encryption-at-rest operational docs complete; next is stronger backend storage and explicit key-rotation/privacy hardening).
 
 

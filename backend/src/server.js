@@ -1,4 +1,5 @@
 ﻿import { createServer } from "node:http";
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,9 +16,17 @@ const STATUS_SEQUENCE = Object.freeze([
   "ready_for_review",
   "approved"
 ]);
+const SENSITIVE_JOB_FIELDS = Object.freeze([
+  "customer.phone",
+  "customer.address",
+  "rawTranscript"
+]);
+const ENCRYPTED_VALUE_PREFIX = "enc_v1:";
+const REDACTED_SENSITIVE_VALUE = "";
 const ALLOWED_STATUS = new Set(STATUS_SEQUENCE);
 const requestBodyLimit = readRequestBodyLimit(process.env.TRADEFLOW_REQUEST_BODY_LIMIT_BYTES);
 const transcriptPersistenceMode = readTranscriptPersistenceMode(process.env.TRADEFLOW_BACKEND_TRANSCRIPT_POLICY);
+const encryptionKey = readEncryptionKey(process.env.TRADEFLOW_BACKEND_ENCRYPTION_KEY);
 
 const port = readPort(process.env.TRADEFLOW_BACKEND_PORT ?? process.env.PORT);
 const dataFile = resolve(process.env.TRADEFLOW_BACKEND_DATA_FILE || DEFAULT_DATA_FILE);
@@ -251,7 +260,7 @@ function handleProviderError(response, error) {
 
 function getStore() {
   if (!store) {
-    store = new FileBackedJobStore({ filePath: dataFile });
+    store = new FileBackedJobStore({ filePath: dataFile, encryptionKey });
   }
 
   return store;
@@ -259,6 +268,7 @@ function getStore() {
 
 class FileBackedJobStore {
   #filePath;
+  #encryptionKey;
   #records = new Map();
   #loaded = false;
   #loadPromise = null;
@@ -273,8 +283,9 @@ class FileBackedJobStore {
     reason: "initial_state"
   });
 
-  constructor({ filePath }) {
+  constructor({ filePath, encryptionKey }) {
     this.#filePath = filePath;
+    this.#encryptionKey = encryptionKey || null;
   }
 
   async listByOrg(orgId) {
@@ -343,7 +354,8 @@ class FileBackedJobStore {
     this.#records.set(key, {
       orgId,
       job: normalizedJob,
-      updatedAt: new Date().toISOString()
+      updatedAt: new Date().toISOString(),
+      encryptedFallback: null
     });
 
     const persistence = await this.#persist();
@@ -385,20 +397,25 @@ class FileBackedJobStore {
           continue;
         }
 
+        const hydrated = hydratePersistedJob(entry.job, this.#encryptionKey);
         const orgId = sanitizeOrgId(entry.orgId);
-        const sourceTranscript = sanitizeString(entry?.job?.rawTranscript, 16_000) || "";
-        const job = normalizeJob(entry.job);
+        const sourceTranscript = sanitizeString(hydrated.job?.rawTranscript, 16_000) || "";
+        const job = normalizeJob(hydrated.job);
         if (!orgId || !job) {
           continue;
         }
         if (sourceTranscript !== job.rawTranscript) {
           needsPolicyRewrite = true;
         }
+        if (hydrated.needsEncryptionRewrite) {
+          needsPolicyRewrite = true;
+        }
 
         records.set(recordKey(orgId, job.id), {
           orgId,
           job,
-          updatedAt: sanitizeString(entry.updatedAt, 64) || ""
+          updatedAt: sanitizeString(entry.updatedAt, 64) || "",
+          encryptedFallback: hydrated.encryptedFallback
         });
       }
 
@@ -448,7 +465,9 @@ class FileBackedJobStore {
   async #persist() {
     const payload = {
       version: 1,
-      jobs: Array.from(this.#records.values())
+      jobs: Array.from(this.#records.values(), (record) =>
+        serializeRecordForPersistence(record, this.#encryptionKey)
+      )
     };
 
     this.#writeQueue = this.#writeQueue.then(async () => {
@@ -508,6 +527,19 @@ function readRequestBodyLimit(value) {
   return Math.floor(parsed);
 }
 
+function readEncryptionKey(value) {
+  if (typeof value !== "string") {
+    return null;
+  }
+
+  const normalized = value.trim();
+  if (!normalized) {
+    return null;
+  }
+
+  return createHash("sha256").update(normalized, "utf8").digest();
+}
+
 function readTranscriptPersistenceMode(value) {
   if (typeof value !== "string") {
     return "scrubbed";
@@ -515,6 +547,173 @@ function readTranscriptPersistenceMode(value) {
 
   const normalized = value.trim().toLowerCase();
   return normalized === "store" ? "store" : "scrubbed";
+}
+
+function hydratePersistedJob(rawJob, encryptionKey) {
+  const job = rawJob && typeof rawJob === "object" ? clone(rawJob) : {};
+  const encryptedFallback = {};
+  let needsEncryptionRewrite = false;
+
+  for (const fieldPath of SENSITIVE_JOB_FIELDS) {
+    const currentValue = readSensitiveField(job, fieldPath);
+    if (typeof currentValue !== "string") {
+      continue;
+    }
+
+    const decrypted = decryptSensitiveFieldValue(currentValue, encryptionKey);
+    writeSensitiveField(job, fieldPath, decrypted.value);
+
+    if (decrypted.encryptedSourceValue) {
+      encryptedFallback[fieldPath] = decrypted.encryptedSourceValue;
+    }
+    if (decrypted.needsEncryptionRewrite) {
+      needsEncryptionRewrite = true;
+    }
+  }
+
+  return {
+    job,
+    needsEncryptionRewrite,
+    encryptedFallback: Object.keys(encryptedFallback).length > 0 ? encryptedFallback : null
+  };
+}
+
+function serializeRecordForPersistence(record, encryptionKey) {
+  const job = record?.job && typeof record.job === "object" ? clone(record.job) : {};
+  const encryptedFallback = record?.encryptedFallback && typeof record.encryptedFallback === "object"
+    ? record.encryptedFallback
+    : null;
+
+  for (const fieldPath of SENSITIVE_JOB_FIELDS) {
+    const currentValue = readSensitiveField(job, fieldPath);
+    if (typeof currentValue !== "string") {
+      continue;
+    }
+
+    if (currentValue.length === 0 && encryptedFallback && typeof encryptedFallback[fieldPath] === "string") {
+      writeSensitiveField(job, fieldPath, encryptedFallback[fieldPath]);
+      continue;
+    }
+
+    const persistedValue = encryptSensitiveFieldValue(currentValue, encryptionKey);
+    writeSensitiveField(job, fieldPath, persistedValue);
+  }
+
+  return {
+    orgId: sanitizeOrgId(record?.orgId) || "",
+    job,
+    updatedAt: sanitizeString(record?.updatedAt, 64) || ""
+  };
+}
+
+function encryptSensitiveFieldValue(value, encryptionKey) {
+  if (typeof value !== "string" || value.length === 0) {
+    return value;
+  }
+  if (!encryptionKey) {
+    return value;
+  }
+
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", encryptionKey, iv);
+  const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+  const payload = Buffer.concat([iv, authTag, encrypted]).toString("base64");
+  return `${ENCRYPTED_VALUE_PREFIX}${payload}`;
+}
+
+function decryptSensitiveFieldValue(value, encryptionKey) {
+  if (typeof value !== "string" || value.length === 0) {
+    return {
+      value,
+      needsEncryptionRewrite: false,
+      encryptedSourceValue: null
+    };
+  }
+
+  if (!value.startsWith(ENCRYPTED_VALUE_PREFIX)) {
+    return {
+      value,
+      needsEncryptionRewrite: Boolean(encryptionKey && value.length > 0),
+      encryptedSourceValue: null
+    };
+  }
+
+  if (!encryptionKey) {
+    return {
+      value: REDACTED_SENSITIVE_VALUE,
+      needsEncryptionRewrite: false,
+      encryptedSourceValue: value
+    };
+  }
+
+  try {
+    const encoded = value.slice(ENCRYPTED_VALUE_PREFIX.length);
+    const payload = Buffer.from(encoded, "base64");
+    if (payload.length < 29) {
+      throw new Error("Invalid encrypted payload length");
+    }
+
+    const iv = payload.subarray(0, 12);
+    const authTag = payload.subarray(12, 28);
+    const encrypted = payload.subarray(28);
+    const decipher = createDecipheriv("aes-256-gcm", encryptionKey, iv);
+    decipher.setAuthTag(authTag);
+    const decrypted = Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8");
+
+    return {
+      value: decrypted,
+      needsEncryptionRewrite: false,
+      encryptedSourceValue: null
+    };
+  } catch {
+    return {
+      value: REDACTED_SENSITIVE_VALUE,
+      needsEncryptionRewrite: false,
+      encryptedSourceValue: value
+    };
+  }
+}
+
+function readSensitiveField(job, fieldPath) {
+  if (!job || typeof job !== "object") {
+    return null;
+  }
+
+  switch (fieldPath) {
+    case "customer.phone":
+      return job.customer && typeof job.customer === "object" ? job.customer.phone : null;
+    case "customer.address":
+      return job.customer && typeof job.customer === "object" ? job.customer.address : null;
+    case "rawTranscript":
+      return job.rawTranscript;
+    default:
+      return null;
+  }
+}
+
+function writeSensitiveField(job, fieldPath, value) {
+  if (!job || typeof job !== "object") {
+    return;
+  }
+
+  switch (fieldPath) {
+    case "customer.phone":
+      if (job.customer && typeof job.customer === "object") {
+        job.customer.phone = value;
+      }
+      break;
+    case "customer.address":
+      if (job.customer && typeof job.customer === "object") {
+        job.customer.address = value;
+      }
+      break;
+    case "rawTranscript":
+      job.rawTranscript = value;
+      break;
+    default:
+      break;
+  }
 }
 
 async function readJsonBody(request) {
@@ -879,5 +1078,4 @@ function clone(value) {
 
   return JSON.parse(JSON.stringify(value));
 }
-
 

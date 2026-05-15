@@ -61,6 +61,15 @@ Durability hardening:
 - Corrupt snapshot files are quarantined on startup as `jobs.json.corrupt-*` and the service recovers with an empty in-memory state.
 - Transcript persistence is policy-driven and defaults to scrubbed storage (`TRADEFLOW_BACKEND_TRANSCRIPT_POLICY=scrubbed`).
 
+Encryption-at-rest (optional):
+
+- Controlled by `TRADEFLOW_BACKEND_ENCRYPTION_KEY`.
+- Default-off mode: when the key is unset/blank, sensitive fields are persisted as plaintext values.
+- Fields covered: `customer.phone`, `customer.address`, and `rawTranscript` (when transcript policy allows non-empty transcript persistence).
+- Ciphertext marker/version: encrypted values are stored with `enc_v1:` prefix.
+- Decrypt-failure behavior: if ciphertext cannot be decrypted (missing/wrong key or invalid payload), the runtime value is redacted to `""` and the original ciphertext is retained for future writes if the field remains redacted.
+- Key stability caveat: existing `enc_v1` values require the same configured key material to decrypt; changing `TRADEFLOW_BACKEND_ENCRYPTION_KEY` is not a seamless rotation path in the current implementation.
+
 ## Provider pipeline behavior
 
 Selected stack (Task A Option 2):
@@ -97,6 +106,7 @@ Fallback behavior is preserved:
 - `TRADEFLOW_REQUEST_BODY_LIMIT_BYTES` (optional, default `12000000`)
 - `TRADEFLOW_AUTH_TOKENS` (JSON object mapping token => orgId or `{orgId,userId}`)
 - `TRADEFLOW_BACKEND_TRANSCRIPT_POLICY` (optional, `scrubbed` default; set `store` only when explicitly needed)
+- `TRADEFLOW_BACKEND_ENCRYPTION_KEY` (optional; enables encryption-at-rest for sensitive fields when set; keep stable across restarts/environments that share persisted data)
 
 Legacy compatibility vars (optional during migration):
 

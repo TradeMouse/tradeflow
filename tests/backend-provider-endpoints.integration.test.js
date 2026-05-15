@@ -307,6 +307,147 @@ test("backend allows transcript persistence when policy is explicitly set to sto
   }
 });
 
+test("backend persists sensitive fields encrypted at rest when encryption key is configured", async () => {
+  const backend = await startBackend({
+    envOverrides: {
+      TRADEFLOW_BACKEND_ENCRYPTION_KEY: "integration-test-encryption-key",
+      TRADEFLOW_BACKEND_TRANSCRIPT_POLICY: "store"
+    }
+  });
+
+  try {
+    const newJob = makeJob("job-encrypted-at-rest", {
+      customer: {
+        name: "Encrypted Customer",
+        phone: "555-0177",
+        address: "900 Hidden Lane"
+      },
+      rawTranscript: "Store this transcript encrypted at rest."
+    });
+
+    const saveResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(newJob.id)}`, {
+      method: "PUT",
+      headers: authHeaders(),
+      body: JSON.stringify(newJob)
+    });
+
+    assert.equal(saveResponse.status, 200);
+
+    const store = JSON.parse(await readFile(backend.workspace.dataFile, "utf8"));
+    const stored = (store.jobs || []).find((entry) => entry?.job?.id === newJob.id);
+    assert.ok(stored);
+    assert.equal(stored.job.customer.phone === newJob.customer.phone, false);
+    assert.equal(stored.job.customer.address === newJob.customer.address, false);
+    assert.equal(stored.job.rawTranscript === newJob.rawTranscript, false);
+    assert.equal(stored.job.customer.phone.startsWith("enc_v1:"), true);
+    assert.equal(stored.job.customer.address.startsWith("enc_v1:"), true);
+    assert.equal(stored.job.rawTranscript.startsWith("enc_v1:"), true);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("backend loads legacy plaintext records with encryption enabled and rewrites them encrypted at rest", async () => {
+  const legacyJob = makeJob("job-legacy-plaintext", {
+    customer: {
+      name: "Legacy Customer",
+      phone: "555-0188",
+      address: "17 Legacy Way"
+    },
+    rawTranscript: "Legacy transcript persisted before encryption rollout."
+  });
+
+  const backend = await startBackend({
+    seedJobs: [legacyJob],
+    envOverrides: {
+      TRADEFLOW_BACKEND_ENCRYPTION_KEY: "integration-test-encryption-key",
+      TRADEFLOW_BACKEND_TRANSCRIPT_POLICY: "store"
+    }
+  });
+
+  try {
+    const findResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(legacyJob.id)}`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+
+    assert.equal(findResponse.status, 200);
+    const findBody = await findResponse.json();
+    assert.equal(findBody.job?.customer?.phone, legacyJob.customer.phone);
+    assert.equal(findBody.job?.customer?.address, legacyJob.customer.address);
+    assert.equal(findBody.job?.rawTranscript, legacyJob.rawTranscript);
+
+    const store = JSON.parse(await readFile(backend.workspace.dataFile, "utf8"));
+    const stored = (store.jobs || []).find((entry) => entry?.job?.id === legacyJob.id);
+    assert.ok(stored);
+    assert.equal(stored.job.customer.phone.startsWith("enc_v1:"), true);
+    assert.equal(stored.job.customer.address.startsWith("enc_v1:"), true);
+    assert.equal(stored.job.rawTranscript.startsWith("enc_v1:"), true);
+    assert.equal(stored.job.customer.phone === legacyJob.customer.phone, false);
+    assert.equal(stored.job.customer.address === legacyJob.customer.address, false);
+    assert.equal(stored.job.rawTranscript === legacyJob.rawTranscript, false);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("backend safely redacts undecryptable encrypted payloads while keeping APIs operational", async () => {
+  const undecryptableRecord = {
+    version: 1,
+    jobs: [
+      {
+        orgId: "org-demo",
+        updatedAt: "2026-05-14T00:00:00.000Z",
+        job: {
+          ...makeJob("job-undecryptable"),
+          customer: {
+            name: "Corrupt Ciphertext Customer",
+            phone: "enc_v1:not-valid-base64",
+            address: "enc_v1:short"
+          },
+          rawTranscript: "enc_v1:also-not-valid-base64"
+        }
+      }
+    ]
+  };
+
+  const backend = await startBackend({
+    rawDataFileText: JSON.stringify(undecryptableRecord, null, 2),
+    envOverrides: {
+      TRADEFLOW_BACKEND_ENCRYPTION_KEY: "integration-test-encryption-key",
+      TRADEFLOW_BACKEND_TRANSCRIPT_POLICY: "store"
+    }
+  });
+
+  try {
+    const findResponse = await fetch(`${backend.baseUrl}/api/jobs/job-undecryptable`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+
+    assert.equal(findResponse.status, 200);
+    const findBody = await findResponse.json();
+    assert.equal(findBody.job?.customer?.phone, "");
+    assert.equal(findBody.job?.customer?.address, "");
+    assert.equal(findBody.job?.rawTranscript, "");
+
+    const listResponse = await fetch(`${backend.baseUrl}/api/jobs`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(listResponse.status, 200);
+
+    const saveResponse = await fetch(`${backend.baseUrl}/api/jobs/job-undecryptable-new`, {
+      method: "PUT",
+      headers: authHeaders(),
+      body: JSON.stringify(makeJob("job-undecryptable-new"))
+    });
+    assert.equal(saveResponse.status, 200);
+  } finally {
+    await backend.stop();
+  }
+});
+
 test("backend quarantines corrupt store files and keeps serving with empty recovered state", async () => {
   const backend = await startBackend({ rawDataFileText: "{ this is not valid json" });
 
