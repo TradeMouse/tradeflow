@@ -55,6 +55,11 @@ Data file defaults to:
 
 - `backend/data/jobs.json`
 
+Durability hardening:
+
+- Job snapshots are written atomically (temp file + rename).
+- Corrupt snapshot files are quarantined on startup as `jobs.json.corrupt-*` and the service recovers with an empty in-memory state.
+
 ## Provider pipeline behavior
 
 Selected stack (Task A Option 2):

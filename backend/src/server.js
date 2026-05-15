@@ -1,5 +1,5 @@
 ﻿import { createServer } from "node:http";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createProviderPipeline, ProviderRequestError } from "./provider-pipeline.js";
@@ -370,15 +370,10 @@ class FileBackedJobStore {
   async #loadFromDisk() {
     try {
       const raw = await readFile(this.#filePath, "utf8");
-      const parsed = JSON.parse(raw);
+      const parsed = tryParseJson(raw);
 
-      if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.jobs)) {
-        this.#records.clear();
-        this.#lastPersistence = createPersistenceStatus({
-          attempted: true,
-          persisted: false,
-          reason: "invalid_file_shape"
-        });
+      if (!parsed || !isStoreSnapshot(parsed)) {
+        await this.#recoverFromCorruptStore("corrupt_store_recovered");
         return;
       }
 
@@ -430,6 +425,16 @@ class FileBackedJobStore {
     }
   }
 
+  async #recoverFromCorruptStore(reason) {
+    this.#records.clear();
+    const recovered = await quarantineCorruptStoreFile(this.#filePath);
+    this.#lastPersistence = createPersistenceStatus({
+      attempted: true,
+      persisted: false,
+      reason: recovered ? reason : "corrupt_store_unrecoverable"
+    });
+  }
+
   async #persist() {
     const payload = {
       version: 1,
@@ -437,9 +442,11 @@ class FileBackedJobStore {
     };
 
     this.#writeQueue = this.#writeQueue.then(async () => {
+      const temporaryPath = buildTemporaryStorePath(this.#filePath);
       try {
         await mkdir(dirname(this.#filePath), { recursive: true });
-        await writeFile(this.#filePath, JSON.stringify(payload, null, 2), "utf8");
+        await writeFile(temporaryPath, JSON.stringify(payload, null, 2), "utf8");
+        await rename(temporaryPath, this.#filePath);
 
         return createPersistenceStatus({
           attempted: true,
@@ -447,6 +454,11 @@ class FileBackedJobStore {
           reason: "durable"
         });
       } catch {
+        try {
+          await unlink(temporaryPath);
+        } catch {
+          // Ignore cleanup failures; primary write error is already tracked.
+        }
         return createPersistenceStatus({
           attempted: true,
           persisted: false,
@@ -789,6 +801,37 @@ function createPersistenceStatus({ attempted, persisted, reason }) {
 
 function recordKey(orgId, id) {
   return `${orgId}:${id}`;
+}
+
+function tryParseJson(raw) {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+function isStoreSnapshot(value) {
+  return Boolean(value && typeof value === "object" && Array.isArray(value.jobs));
+}
+
+function buildTemporaryStorePath(filePath) {
+  return `${filePath}.tmp-${process.pid}-${Date.now()}`;
+}
+
+function buildCorruptStoreBackupPath(filePath) {
+  return `${filePath}.corrupt-${Date.now()}`;
+}
+
+async function quarantineCorruptStoreFile(filePath) {
+  const backupPath = buildCorruptStoreBackupPath(filePath);
+
+  try {
+    await rename(filePath, backupPath);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function setCorsHeaders(response) {

@@ -1,7 +1,7 @@
 ﻿import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -27,25 +27,37 @@ function makeJob(id, overrides = {}) {
   };
 }
 
-async function startBackend({ seedJobs = [] } = {}) {
-  const tempDir = await mkdtemp(join(tmpdir(), "tradeflow-backend-test-"));
-  const dataFile = join(tempDir, "jobs.json");
-  await writeFile(
-    dataFile,
-    JSON.stringify(
-      {
-        version: 1,
-        jobs: seedJobs.map((job) => ({
-          orgId: "org-demo",
-          job,
-          updatedAt: "2026-05-14T00:00:00.000Z"
-        }))
-      },
-      null,
-      2
-    ),
-    "utf8"
-  );
+async function startBackend({
+  seedJobs = [],
+  rawDataFileText = null,
+  workspace = null,
+  initializeDataFile = true
+} = {}) {
+  const tempDir = workspace?.tempDir || await mkdtemp(join(tmpdir(), "tradeflow-backend-test-"));
+  const dataFile = workspace?.dataFile || join(tempDir, "jobs.json");
+
+  if (initializeDataFile) {
+    if (typeof rawDataFileText === "string") {
+      await writeFile(dataFile, rawDataFileText, "utf8");
+    } else {
+      await writeFile(
+        dataFile,
+        JSON.stringify(
+          {
+            version: 1,
+            jobs: seedJobs.map((job) => ({
+              orgId: "org-demo",
+              job,
+              updatedAt: "2026-05-14T00:00:00.000Z"
+            }))
+          },
+          null,
+          2
+        ),
+        "utf8"
+      );
+    }
+  }
 
   const port = 4700 + Math.floor(Math.random() * 800);
   const baseUrl = `http://127.0.0.1:${port}`;
@@ -72,12 +84,18 @@ async function startBackend({ seedJobs = [] } = {}) {
 
   return {
     baseUrl,
-    async stop() {
+    workspace: {
+      tempDir,
+      dataFile
+    },
+    async stop({ cleanup = true } = {}) {
       if (!child.killed) {
         child.kill();
       }
       await waitForExit(child);
-      await rm(tempDir, { recursive: true, force: true });
+      if (cleanup) {
+        await rm(tempDir, { recursive: true, force: true });
+      }
     },
     logs() {
       return { stdout, stderr };
@@ -217,5 +235,72 @@ test("startup load is serialized so concurrent first requests preserve seeded an
     assert.equal(ids.has("job-new"), true);
   } finally {
     await backend.stop();
+  }
+});
+
+test("backend quarantines corrupt store files and keeps serving with empty recovered state", async () => {
+  const backend = await startBackend({ rawDataFileText: "{ this is not valid json" });
+
+  try {
+    const listResponse = await fetch(`${backend.baseUrl}/api/jobs`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+
+    assert.equal(listResponse.status, 200);
+    const listBody = await listResponse.json();
+    assert.deepEqual(listBody.jobs, []);
+    assert.equal(listBody.persistence.persisted, false);
+    assert.equal(listBody.persistence.reason, "corrupt_store_recovered");
+
+    const files = await readdir(backend.workspace.tempDir);
+    const hasCorruptBackup = files.some((name) => name.startsWith("jobs.json.corrupt-"));
+    assert.equal(hasCorruptBackup, true);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("backend persists jobs durably across restarts with no temporary file leakage", async () => {
+  const firstBackend = await startBackend();
+
+  try {
+    const newJob = makeJob("job-durable-restart");
+    const saveResponse = await fetch(`${firstBackend.baseUrl}/api/jobs/${encodeURIComponent(newJob.id)}`, {
+      method: "PUT",
+      headers: authHeaders(),
+      body: JSON.stringify(newJob)
+    });
+
+    assert.equal(saveResponse.status, 200);
+
+    const fileAfterSave = JSON.parse(await readFile(firstBackend.workspace.dataFile, "utf8"));
+    const savedIds = new Set((fileAfterSave.jobs || []).map((entry) => entry.job?.id));
+    assert.equal(savedIds.has(newJob.id), true);
+
+    const filesAfterSave = await readdir(firstBackend.workspace.tempDir);
+    const hasTemporaryFile = filesAfterSave.some((name) => name.includes(".tmp-"));
+    assert.equal(hasTemporaryFile, false);
+  } finally {
+    await firstBackend.stop({ cleanup: false });
+  }
+
+  const secondBackend = await startBackend({
+    workspace: firstBackend.workspace,
+    initializeDataFile: false
+  });
+
+  try {
+    const findResponse = await fetch(`${secondBackend.baseUrl}/api/jobs/job-durable-restart`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+
+    assert.equal(findResponse.status, 200);
+    const body = await findResponse.json();
+    assert.equal(body.job?.id, "job-durable-restart");
+    assert.equal(body.persistence.persisted, true);
+  } finally {
+    await secondBackend.stop();
   }
 });
