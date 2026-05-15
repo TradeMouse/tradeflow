@@ -45,6 +45,8 @@ export class ProviderRequestError extends Error {
 }
 
 export function createProviderPipeline({ env = process.env, fetchImpl = globalThis.fetch } = {}) {
+  const strictMode = parseBooleanEnv(env.TRADEFLOW_PROVIDER_STRICT_MODE, false);
+
   const deepgramTranscriptionClient = createDeepgramTranscriptionClient({
     fetchImpl,
     apiKey: env.TRADEFLOW_DEEPGRAM_API_KEY,
@@ -83,6 +85,10 @@ export function createProviderPipeline({ env = process.env, fetchImpl = globalTh
   });
 
   const heuristicFallback = new HeuristicAIExtractionAdapter();
+  const hasTranscriptionProvider =
+    Boolean(deepgramTranscriptionClient) || Boolean(legacyTranscriptionClient);
+  const hasExtractionProvider =
+    Boolean(openAiExtractionClient) || Boolean(legacyExtractionClient);
 
   return {
     async transcribe(input = {}) {
@@ -94,11 +100,20 @@ export function createProviderPipeline({ env = process.env, fetchImpl = globalTh
         throw new ProviderRequestError(400, "transcript or audioBase64 is required");
       }
 
+      if (strictMode && !hasTranscriptionProvider) {
+        throw new ProviderRequestError(
+          503,
+          "provider strict mode is enabled but transcription provider configuration is missing"
+        );
+      }
+
       let providerPayload;
       let providerReason = null;
       let providerName = "";
+      let providerAttempted = false;
 
       if (audioBase64 && deepgramTranscriptionClient) {
+        providerAttempted = true;
         try {
           providerPayload = await deepgramTranscriptionClient({
             audioBase64,
@@ -112,6 +127,7 @@ export function createProviderPipeline({ env = process.env, fetchImpl = globalTh
       }
 
       if (providerPayload === undefined && legacyTranscriptionClient) {
+        providerAttempted = true;
         try {
           providerPayload = await legacyTranscriptionClient({
             transcript,
@@ -135,6 +151,23 @@ export function createProviderPipeline({ env = process.env, fetchImpl = globalTh
             reason: providerName ? `validated_${providerName}_output` : "validated_provider_output"
           }
         };
+      }
+
+      if (strictMode) {
+        if (!providerAttempted) {
+          throw new ProviderRequestError(
+            422,
+            "strict mode requires provider-callable transcription input"
+          );
+        }
+
+        throw createStrictProviderFailureError({
+          capability: "transcription",
+          statusCode: providerPayload === undefined && !providerReason ? 503 : 502,
+          providerReason: providerPayload === undefined
+            ? providerReason || "provider_unavailable"
+            : validation.reason || "provider_output_invalid"
+        });
       }
 
       if (transcript) {
@@ -168,11 +201,20 @@ export function createProviderPipeline({ env = process.env, fetchImpl = globalTh
         throw new ProviderRequestError(400, "transcript is required");
       }
 
+      if (strictMode && !hasExtractionProvider) {
+        throw new ProviderRequestError(
+          503,
+          "provider strict mode is enabled but extraction provider configuration is missing"
+        );
+      }
+
       let providerPayload;
       let providerReason = null;
       let providerName = "";
+      let providerAttempted = false;
 
       if (openAiExtractionClient) {
+        providerAttempted = true;
         try {
           providerPayload = await openAiExtractionClient({
             job,
@@ -186,6 +228,7 @@ export function createProviderPipeline({ env = process.env, fetchImpl = globalTh
       }
 
       if (providerPayload === undefined && legacyExtractionClient) {
+        providerAttempted = true;
         try {
           providerPayload = await legacyExtractionClient({
             job,
@@ -212,6 +255,20 @@ export function createProviderPipeline({ env = process.env, fetchImpl = globalTh
         } catch (error) {
           providerReason = providerReason || reasonFromError(error);
         }
+      }
+
+      if (strictMode) {
+        if (!providerAttempted) {
+          throw new ProviderRequestError(503, "strict mode extraction provider was unavailable");
+        }
+
+        throw createStrictProviderFailureError({
+          capability: "extraction",
+          statusCode: extractionCandidate === undefined && !providerReason ? 503 : 502,
+          providerReason: extractionCandidate === undefined
+            ? providerReason || "provider_unavailable"
+            : providerReason || "provider_output_invalid"
+        });
       }
 
       const fallbackJob = normalizeFallbackJob(job, transcript);
@@ -640,6 +697,12 @@ function toFiniteNumber(value, fallback) {
 
 function reasonFromError(error) {
   return sanitizeReason(error?.message || "provider_error");
+}
+
+function createStrictProviderFailureError({ capability, statusCode, providerReason }) {
+  const reason = sanitizeReason(providerReason || "provider_error");
+  const message = `${capability} provider request failed in strict mode: ${reason}`;
+  return new ProviderRequestError(statusCode, message);
 }
 
 function sanitizeReason(value) {

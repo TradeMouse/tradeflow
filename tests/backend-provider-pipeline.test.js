@@ -1,6 +1,6 @@
 ﻿import test from "node:test";
 import assert from "node:assert/strict";
-import { createProviderPipeline } from "../backend/src/provider-pipeline.js";
+import { createProviderPipeline, ProviderRequestError } from "../backend/src/provider-pipeline.js";
 
 function createJsonResponse(status, payload) {
   return {
@@ -87,6 +87,48 @@ test("provider pipeline falls back to input transcript when Deepgram fails", asy
   assert.equal(result.meta.source, "transcript_input");
 });
 
+test("provider pipeline strict mode fails fast when transcription provider config is missing", async () => {
+  const pipeline = createProviderPipeline({
+    env: {
+      TRADEFLOW_PROVIDER_STRICT_MODE: "true"
+    },
+    fetchImpl: async () => {
+      throw new Error("fetch should not be called when provider config is missing");
+    }
+  });
+
+  await assert.rejects(
+    () => pipeline.transcribe({ transcript: "fallback transcript" }),
+    (error) => {
+      assert.equal(error instanceof ProviderRequestError, true);
+      assert.equal(error.statusCode, 503);
+      assert.match(error.message, /strict mode.*transcription provider configuration is missing/i);
+      return true;
+    }
+  );
+});
+
+test("provider pipeline strict mode disables transcript fallback when provider output is invalid", async () => {
+  const pipeline = createProviderPipeline({
+    env: {
+      TRADEFLOW_PROVIDER_STRICT_MODE: "true",
+      TRADEFLOW_TRANSCRIPTION_PROVIDER_URL: "https://legacy-provider.test/transcribe",
+      TRADEFLOW_TRANSCRIPTION_PROVIDER_KEY: "legacy-key"
+    },
+    fetchImpl: async () => createJsonResponse(200, { transcript: "" })
+  });
+
+  await assert.rejects(
+    () => pipeline.transcribe({ transcript: "fallback transcript" }),
+    (error) => {
+      assert.equal(error instanceof ProviderRequestError, true);
+      assert.equal(error.statusCode, 502);
+      assert.match(error.message, /strict mode/i);
+      return true;
+    }
+  );
+});
+
 test("provider pipeline maps OpenAI structured output into validated extraction", async () => {
   const calls = [];
   const pipeline = createProviderPipeline({
@@ -167,6 +209,66 @@ test("provider pipeline falls back to heuristic extraction when OpenAI output is
   assert.equal(result.meta.source, "heuristic_fallback");
   assert.ok(Array.isArray(result.extraction.lineItems));
   assert.ok(result.extraction.lineItems.length >= 1);
+});
+
+test("provider pipeline strict mode fails fast when extraction provider config is missing", async () => {
+  const pipeline = createProviderPipeline({
+    env: {
+      TRADEFLOW_PROVIDER_STRICT_MODE: "true"
+    },
+    fetchImpl: async () => {
+      throw new Error("fetch should not be called when provider config is missing");
+    }
+  });
+
+  await assert.rejects(
+    () =>
+      pipeline.extract({
+        job: makeJob(),
+        transcript: "Replaced valve."
+      }),
+    (error) => {
+      assert.equal(error instanceof ProviderRequestError, true);
+      assert.equal(error.statusCode, 503);
+      assert.match(error.message, /strict mode.*extraction provider configuration is missing/i);
+      return true;
+    }
+  );
+});
+
+test("provider pipeline strict mode disables heuristic fallback when provider output is invalid", async () => {
+  const pipeline = createProviderPipeline({
+    env: {
+      TRADEFLOW_PROVIDER_STRICT_MODE: "true",
+      TRADEFLOW_OPENAI_API_KEY: "openai-key"
+    },
+    fetchImpl: async () =>
+      createJsonResponse(200, {
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                summary: "missing required fields"
+              })
+            }
+          }
+        ]
+      })
+  });
+
+  await assert.rejects(
+    () =>
+      pipeline.extract({
+        job: makeJob(),
+        transcript: "Replaced valve. Labor took one hour. Parts were 30 dollars."
+      }),
+    (error) => {
+      assert.equal(error instanceof ProviderRequestError, true);
+      assert.equal(error.statusCode, 502);
+      assert.match(error.message, /strict mode/i);
+      return true;
+    }
+  );
 });
 
 test("provider pipeline keeps legacy extraction provider compatibility when OpenAI is unset", async () => {

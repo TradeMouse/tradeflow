@@ -1,6 +1,7 @@
 ﻿import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -145,6 +146,63 @@ function authHeaders({ token = "dev-local-token", orgId = "org-demo" } = {}) {
   };
 }
 
+const ENCRYPTED_VALUE_PREFIX = "enc_v1:";
+
+function deriveEncryptionKeyForTest(secret) {
+  if (typeof secret !== "string" || !secret.trim()) {
+    return null;
+  }
+
+  return createHash("sha256").update(secret.trim(), "utf8").digest();
+}
+
+function encryptSensitiveFieldForTest(value, secret) {
+  if (typeof value !== "string" || value.length === 0) {
+    return value;
+  }
+
+  const key = deriveEncryptionKeyForTest(secret);
+  if (!key) {
+    return value;
+  }
+
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+  const payload = Buffer.concat([iv, authTag, encrypted]).toString("base64");
+
+  return `${ENCRYPTED_VALUE_PREFIX}${payload}`;
+}
+
+function decryptSensitiveFieldForTest(value, secret) {
+  if (typeof value !== "string" || !value.startsWith(ENCRYPTED_VALUE_PREFIX)) {
+    return null;
+  }
+
+  const key = deriveEncryptionKeyForTest(secret);
+  if (!key) {
+    return null;
+  }
+
+  const payload = Buffer.from(value.slice(ENCRYPTED_VALUE_PREFIX.length), "base64");
+  if (payload.length < 29) {
+    return null;
+  }
+
+  const iv = payload.subarray(0, 12);
+  const authTag = payload.subarray(12, 28);
+  const encrypted = payload.subarray(28);
+
+  try {
+    const decipher = createDecipheriv("aes-256-gcm", key, iv);
+    decipher.setAuthTag(authTag);
+    return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8");
+  } catch {
+    return null;
+  }
+}
+
 test("provider endpoints require bearer auth", async () => {
   const backend = await startBackend();
 
@@ -201,6 +259,57 @@ test("provider transcription endpoint returns transcript fallback when provider 
     const body = await response.json();
     assert.equal(body.transcript, "normalized text");
     assert.equal(body.meta.usedFallback, true);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("provider endpoints fail fast in strict mode when transcription provider config is missing", async () => {
+  const backend = await startBackend({
+    envOverrides: {
+      TRADEFLOW_PROVIDER_STRICT_MODE: "true",
+      TRADEFLOW_DEEPGRAM_API_KEY: "",
+      TRADEFLOW_TRANSCRIPTION_PROVIDER_URL: ""
+    }
+  });
+
+  try {
+    const response = await fetch(`${backend.baseUrl}/api/providers/transcribe`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ transcript: "should not fallback in strict mode" })
+    });
+
+    assert.equal(response.status, 503);
+    const body = await response.json();
+    assert.match(body.error, /strict mode.*transcription provider configuration is missing/i);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("provider endpoints fail fast in strict mode when extraction provider config is missing", async () => {
+  const backend = await startBackend({
+    envOverrides: {
+      TRADEFLOW_PROVIDER_STRICT_MODE: "true",
+      TRADEFLOW_OPENAI_API_KEY: "",
+      TRADEFLOW_EXTRACTION_PROVIDER_URL: ""
+    }
+  });
+
+  try {
+    const response = await fetch(`${backend.baseUrl}/api/providers/extract`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({
+        job: makeJob("job-strict-missing-provider"),
+        transcript: "strict mode extraction should fail fast"
+      })
+    });
+
+    assert.equal(response.status, 503);
+    const body = await response.json();
+    assert.match(body.error, /strict mode.*extraction provider configuration is missing/i);
   } finally {
     await backend.stop();
   }
@@ -342,6 +451,18 @@ test("backend persists sensitive fields encrypted at rest when encryption key is
     assert.equal(stored.job.customer.phone.startsWith("enc_v1:"), true);
     assert.equal(stored.job.customer.address.startsWith("enc_v1:"), true);
     assert.equal(stored.job.rawTranscript.startsWith("enc_v1:"), true);
+    assert.equal(
+      decryptSensitiveFieldForTest(stored.job.customer.phone, "integration-test-encryption-key"),
+      newJob.customer.phone
+    );
+    assert.equal(
+      decryptSensitiveFieldForTest(stored.job.customer.address, "integration-test-encryption-key"),
+      newJob.customer.address
+    );
+    assert.equal(
+      decryptSensitiveFieldForTest(stored.job.rawTranscript, "integration-test-encryption-key"),
+      newJob.rawTranscript
+    );
   } finally {
     await backend.stop();
   }
@@ -386,6 +507,112 @@ test("backend loads legacy plaintext records with encryption enabled and rewrite
     assert.equal(stored.job.customer.phone === legacyJob.customer.phone, false);
     assert.equal(stored.job.customer.address === legacyJob.customer.address, false);
     assert.equal(stored.job.rawTranscript === legacyJob.rawTranscript, false);
+    assert.equal(
+      decryptSensitiveFieldForTest(stored.job.customer.phone, "integration-test-encryption-key"),
+      legacyJob.customer.phone
+    );
+    assert.equal(
+      decryptSensitiveFieldForTest(stored.job.customer.address, "integration-test-encryption-key"),
+      legacyJob.customer.address
+    );
+    assert.equal(
+      decryptSensitiveFieldForTest(stored.job.rawTranscript, "integration-test-encryption-key"),
+      legacyJob.rawTranscript
+    );
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("backend reads old-key encrypted records via key ring and rewrites them with primary key on durable write", async () => {
+  const oldKeySecret = "integration-test-encryption-key-old";
+  const primaryKeySecret = "integration-test-encryption-key-primary";
+  const legacyJob = makeJob("job-key-rotation", {
+    customer: {
+      name: "Rotation Customer",
+      phone: "555-0199",
+      address: "91 Rotation Road"
+    },
+    rawTranscript: "Encrypted with an old key before key rotation."
+  });
+
+  const encryptedWithOldKey = {
+    ...legacyJob,
+    customer: {
+      ...legacyJob.customer,
+      phone: encryptSensitiveFieldForTest(legacyJob.customer.phone, oldKeySecret),
+      address: encryptSensitiveFieldForTest(legacyJob.customer.address, oldKeySecret)
+    },
+    rawTranscript: encryptSensitiveFieldForTest(legacyJob.rawTranscript, oldKeySecret)
+  };
+
+  assert.equal(
+    decryptSensitiveFieldForTest(encryptedWithOldKey.customer.phone, oldKeySecret),
+    legacyJob.customer.phone
+  );
+
+  const backend = await startBackend({
+    rawDataFileText: JSON.stringify(
+      {
+        version: 1,
+        jobs: [
+          {
+            orgId: "org-demo",
+            updatedAt: "2026-05-14T00:00:00.000Z",
+            job: encryptedWithOldKey
+          }
+        ]
+      },
+      null,
+      2
+    ),
+    envOverrides: {
+      TRADEFLOW_BACKEND_ENCRYPTION_KEY: primaryKeySecret,
+      TRADEFLOW_BACKEND_ENCRYPTION_KEY_RING: oldKeySecret,
+      TRADEFLOW_BACKEND_TRANSCRIPT_POLICY: "store"
+    }
+  });
+
+  try {
+    const findResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(legacyJob.id)}`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+
+    assert.equal(findResponse.status, 200);
+    const findBody = await findResponse.json();
+    assert.equal(findBody.job?.customer?.phone, legacyJob.customer.phone);
+    assert.equal(findBody.job?.customer?.address, legacyJob.customer.address);
+    assert.equal(findBody.job?.rawTranscript, legacyJob.rawTranscript);
+
+    const upsertResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(legacyJob.id)}`, {
+      method: "PUT",
+      headers: authHeaders(),
+      body: JSON.stringify(findBody.job)
+    });
+    assert.equal(upsertResponse.status, 200);
+
+    const store = JSON.parse(await readFile(backend.workspace.dataFile, "utf8"));
+    const stored = (store.jobs || []).find((entry) => entry?.job?.id === legacyJob.id);
+    assert.ok(stored);
+    assert.equal(stored.job.customer.phone.startsWith("enc_v1:"), true);
+    assert.equal(stored.job.customer.address.startsWith("enc_v1:"), true);
+    assert.equal(stored.job.rawTranscript.startsWith("enc_v1:"), true);
+    assert.equal(
+      decryptSensitiveFieldForTest(stored.job.customer.phone, primaryKeySecret),
+      legacyJob.customer.phone
+    );
+    assert.equal(
+      decryptSensitiveFieldForTest(stored.job.customer.address, primaryKeySecret),
+      legacyJob.customer.address
+    );
+    assert.equal(
+      decryptSensitiveFieldForTest(stored.job.rawTranscript, primaryKeySecret),
+      legacyJob.rawTranscript
+    );
+    assert.equal(decryptSensitiveFieldForTest(stored.job.customer.phone, oldKeySecret), null);
+    assert.equal(decryptSensitiveFieldForTest(stored.job.customer.address, oldKeySecret), null);
+    assert.equal(decryptSensitiveFieldForTest(stored.job.rawTranscript, oldKeySecret), null);
   } finally {
     await backend.stop();
   }

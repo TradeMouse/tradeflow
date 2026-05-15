@@ -1,4 +1,4 @@
-﻿# Tradeflow Backend Scaffold
+# Tradeflow Backend Scaffold
 
 Backend authority baseline for jobs with:
 
@@ -63,12 +63,18 @@ Durability hardening:
 
 Encryption-at-rest (optional):
 
-- Controlled by `TRADEFLOW_BACKEND_ENCRYPTION_KEY`.
-- Default-off mode: when the key is unset/blank, sensitive fields are persisted as plaintext values.
-- Fields covered: `customer.phone`, `customer.address`, and `rawTranscript` (when transcript policy allows non-empty transcript persistence).
+- Primary key: `TRADEFLOW_BACKEND_ENCRYPTION_KEY`.
+- Previous-key ring: `TRADEFLOW_BACKEND_ENCRYPTION_KEY_RING` (decrypt-only; comma/newline/semicolon separated).
+- Writes use the primary key only. Covered sensitive fields: `customer.phone`, `customer.address`, and `rawTranscript` (when transcript policy allows storage).
 - Ciphertext marker/version: encrypted values are stored with `enc_v1:` prefix.
-- Decrypt-failure behavior: if ciphertext cannot be decrypted (missing/wrong key or invalid payload), the runtime value is redacted to `""` and the original ciphertext is retained for future writes if the field remains redacted.
-- Key stability caveat: existing `enc_v1` values require the same configured key material to decrypt; changing `TRADEFLOW_BACKEND_ENCRYPTION_KEY` is not a seamless rotation path in the current implementation.
+- Rotation behavior: values decrypted with a previous key are marked for rewrite and re-encrypted with the current primary key on the durable write path (including startup rewrite when needed).
+- Decrypt-failure behavior: if ciphertext cannot be decrypted (missing/wrong keys or invalid payload), runtime values are redacted to `""` and the original ciphertext is retained as persistence fallback for later recovery.
+
+Current caveats:
+
+- Keep a primary key configured during rotation. A key-ring without a primary key can decrypt old data for reads but does not encrypt new writes.
+- Remove retired keys from `TRADEFLOW_BACKEND_ENCRYPTION_KEY_RING` only after persistence rewrites are verified.
+- If all configured keys fail to decrypt a value, the redacted runtime value is returned until the correct key is restored.
 
 ## Provider pipeline behavior
 
@@ -77,11 +83,18 @@ Selected stack (Task A Option 2):
 - `POST /api/providers/transcribe`: Deepgram STT (`/v1/listen`) when audio payload is present
 - `POST /api/providers/extract`: OpenAI Chat Completions Structured Outputs (`response_format: json_schema`, `strict: true`)
 
-Fallback behavior is preserved:
+Fallback/default behavior (`TRADEFLOW_PROVIDER_STRICT_MODE=false`):
 
 - If provider output is invalid/unavailable and transcript text exists, transcription falls back to input transcript.
 - Extraction falls back to deterministic heuristic extraction.
 - Legacy generic provider endpoint env vars remain supported during migration.
+
+Strict-mode hardening (`TRADEFLOW_PROVIDER_STRICT_MODE=true`):
+
+- Missing provider configuration returns 503 for the affected capability.
+- Provider call failures or invalid provider output return strict-mode errors (no heuristic/transcript fallback response).
+- Transcription requests that are not provider-callable (for example transcript-only with Deepgram-only config) return a strict-mode 422.
+- Legacy provider endpoints can still satisfy strict mode when configured and returning valid output.
 
 ## Credential bootstrap
 
@@ -101,12 +114,14 @@ Fallback behavior is preserved:
 - `TRADEFLOW_OPENAI_URL` (optional, default `https://api.openai.com/v1/chat/completions`)
 - `TRADEFLOW_OPENAI_MODEL` (optional, default `gpt-4o-mini`)
 - `TRADEFLOW_OPENAI_TIMEOUT_MS` (optional)
+- `TRADEFLOW_PROVIDER_STRICT_MODE` (optional, default `false`; set `true` for fail-closed provider behavior in production-hardening rollouts)
 - `TRADEFLOW_BACKEND_PORT`
 - `TRADEFLOW_BACKEND_DATA_FILE`
 - `TRADEFLOW_REQUEST_BODY_LIMIT_BYTES` (optional, default `12000000`)
 - `TRADEFLOW_AUTH_TOKENS` (JSON object mapping token => orgId or `{orgId,userId}`)
 - `TRADEFLOW_BACKEND_TRANSCRIPT_POLICY` (optional, `scrubbed` default; set `store` only when explicitly needed)
-- `TRADEFLOW_BACKEND_ENCRYPTION_KEY` (optional; enables encryption-at-rest for sensitive fields when set; keep stable across restarts/environments that share persisted data)
+- `TRADEFLOW_BACKEND_ENCRYPTION_KEY` (optional; primary key used for encrypting all new/rewritten sensitive values)
+- `TRADEFLOW_BACKEND_ENCRYPTION_KEY_RING` (optional; previous keys used for decrypt-only migration reads)
 
 Legacy compatibility vars (optional during migration):
 

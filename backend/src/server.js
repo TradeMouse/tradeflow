@@ -27,6 +27,8 @@ const ALLOWED_STATUS = new Set(STATUS_SEQUENCE);
 const requestBodyLimit = readRequestBodyLimit(process.env.TRADEFLOW_REQUEST_BODY_LIMIT_BYTES);
 const transcriptPersistenceMode = readTranscriptPersistenceMode(process.env.TRADEFLOW_BACKEND_TRANSCRIPT_POLICY);
 const encryptionKey = readEncryptionKey(process.env.TRADEFLOW_BACKEND_ENCRYPTION_KEY);
+const encryptionKeyRing = readEncryptionKeyRing(process.env.TRADEFLOW_BACKEND_ENCRYPTION_KEY_RING);
+const decryptionKeys = buildDecryptionKeys({ primaryKey: encryptionKey, keyRing: encryptionKeyRing });
 
 const port = readPort(process.env.TRADEFLOW_BACKEND_PORT ?? process.env.PORT);
 const dataFile = resolve(process.env.TRADEFLOW_BACKEND_DATA_FILE || DEFAULT_DATA_FILE);
@@ -260,7 +262,11 @@ function handleProviderError(response, error) {
 
 function getStore() {
   if (!store) {
-    store = new FileBackedJobStore({ filePath: dataFile, encryptionKey });
+    store = new FileBackedJobStore({
+      filePath: dataFile,
+      encryptionKey,
+      decryptionKeys
+    });
   }
 
   return store;
@@ -269,6 +275,7 @@ function getStore() {
 class FileBackedJobStore {
   #filePath;
   #encryptionKey;
+  #decryptionKeys;
   #records = new Map();
   #loaded = false;
   #loadPromise = null;
@@ -283,9 +290,10 @@ class FileBackedJobStore {
     reason: "initial_state"
   });
 
-  constructor({ filePath, encryptionKey }) {
+  constructor({ filePath, encryptionKey, decryptionKeys }) {
     this.#filePath = filePath;
     this.#encryptionKey = encryptionKey || null;
+    this.#decryptionKeys = Array.isArray(decryptionKeys) ? decryptionKeys : [];
   }
 
   async listByOrg(orgId) {
@@ -397,7 +405,10 @@ class FileBackedJobStore {
           continue;
         }
 
-        const hydrated = hydratePersistedJob(entry.job, this.#encryptionKey);
+        const hydrated = hydratePersistedJob(entry.job, {
+          encryptionKey: this.#encryptionKey,
+          decryptionKeys: this.#decryptionKeys
+        });
         const orgId = sanitizeOrgId(entry.orgId);
         const sourceTranscript = sanitizeString(hydrated.job?.rawTranscript, 16_000) || "";
         const job = normalizeJob(hydrated.job);
@@ -540,6 +551,54 @@ function readEncryptionKey(value) {
   return createHash("sha256").update(normalized, "utf8").digest();
 }
 
+function readEncryptionKeyRing(value) {
+  if (typeof value !== "string") {
+    return [];
+  }
+
+  const tokens = value.split(/[,\n;\r]+/).map((token) => token.trim()).filter(Boolean);
+  const keys = [];
+
+  for (const token of tokens) {
+    const key = readEncryptionKey(token);
+    if (key) {
+      keys.push(key);
+    }
+  }
+
+  return keys;
+}
+
+function buildDecryptionKeys({ primaryKey, keyRing }) {
+  const keys = [];
+  const fingerprints = new Set();
+
+  if (primaryKey) {
+    keys.push(primaryKey);
+    fingerprints.add(primaryKey.toString("hex"));
+  }
+
+  if (!Array.isArray(keyRing)) {
+    return keys;
+  }
+
+  for (const key of keyRing) {
+    if (!Buffer.isBuffer(key)) {
+      continue;
+    }
+
+    const fingerprint = key.toString("hex");
+    if (fingerprints.has(fingerprint)) {
+      continue;
+    }
+
+    fingerprints.add(fingerprint);
+    keys.push(key);
+  }
+
+  return keys;
+}
+
 function readTranscriptPersistenceMode(value) {
   if (typeof value !== "string") {
     return "scrubbed";
@@ -549,7 +608,7 @@ function readTranscriptPersistenceMode(value) {
   return normalized === "store" ? "store" : "scrubbed";
 }
 
-function hydratePersistedJob(rawJob, encryptionKey) {
+function hydratePersistedJob(rawJob, { encryptionKey, decryptionKeys }) {
   const job = rawJob && typeof rawJob === "object" ? clone(rawJob) : {};
   const encryptedFallback = {};
   let needsEncryptionRewrite = false;
@@ -560,7 +619,10 @@ function hydratePersistedJob(rawJob, encryptionKey) {
       continue;
     }
 
-    const decrypted = decryptSensitiveFieldValue(currentValue, encryptionKey);
+    const decrypted = decryptSensitiveFieldValue(currentValue, {
+      encryptionKey,
+      decryptionKeys
+    });
     writeSensitiveField(job, fieldPath, decrypted.value);
 
     if (decrypted.encryptedSourceValue) {
@@ -622,7 +684,7 @@ function encryptSensitiveFieldValue(value, encryptionKey) {
   return `${ENCRYPTED_VALUE_PREFIX}${payload}`;
 }
 
-function decryptSensitiveFieldValue(value, encryptionKey) {
+function decryptSensitiveFieldValue(value, { encryptionKey, decryptionKeys }) {
   if (typeof value !== "string" || value.length === 0) {
     return {
       value,
@@ -639,7 +701,8 @@ function decryptSensitiveFieldValue(value, encryptionKey) {
     };
   }
 
-  if (!encryptionKey) {
+  const keys = Array.isArray(decryptionKeys) ? decryptionKeys : [];
+  if (keys.length === 0) {
     return {
       value: REDACTED_SENSITIVE_VALUE,
       needsEncryptionRewrite: false,
@@ -647,32 +710,42 @@ function decryptSensitiveFieldValue(value, encryptionKey) {
     };
   }
 
-  try {
-    const encoded = value.slice(ENCRYPTED_VALUE_PREFIX.length);
-    const payload = Buffer.from(encoded, "base64");
-    if (payload.length < 29) {
-      throw new Error("Invalid encrypted payload length");
+  const encoded = value.slice(ENCRYPTED_VALUE_PREFIX.length);
+  const payload = Buffer.from(encoded, "base64");
+  if (payload.length < 29) {
+    return {
+      value: REDACTED_SENSITIVE_VALUE,
+      needsEncryptionRewrite: false,
+      encryptedSourceValue: value
+    };
+  }
+
+  const iv = payload.subarray(0, 12);
+  const authTag = payload.subarray(12, 28);
+  const encrypted = payload.subarray(28);
+
+  for (const key of keys) {
+    try {
+      const decipher = createDecipheriv("aes-256-gcm", key, iv);
+      decipher.setAuthTag(authTag);
+      const decrypted = Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8");
+
+      const decryptedWithPrimary = Boolean(encryptionKey && Buffer.isBuffer(key) && key.equals(encryptionKey));
+      return {
+        value: decrypted,
+        needsEncryptionRewrite: Boolean(encryptionKey && !decryptedWithPrimary),
+        encryptedSourceValue: null
+      };
+    } catch {
+      // Continue trying remaining keys.
     }
-
-    const iv = payload.subarray(0, 12);
-    const authTag = payload.subarray(12, 28);
-    const encrypted = payload.subarray(28);
-    const decipher = createDecipheriv("aes-256-gcm", encryptionKey, iv);
-    decipher.setAuthTag(authTag);
-    const decrypted = Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8");
-
-    return {
-      value: decrypted,
-      needsEncryptionRewrite: false,
-      encryptedSourceValue: null
-    };
-  } catch {
-    return {
-      value: REDACTED_SENSITIVE_VALUE,
-      needsEncryptionRewrite: false,
-      encryptedSourceValue: value
-    };
   }
+
+  return {
+    value: REDACTED_SENSITIVE_VALUE,
+    needsEncryptionRewrite: false,
+    encryptedSourceValue: value
+  };
 }
 
 function readSensitiveField(job, fieldPath) {
