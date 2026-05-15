@@ -1,13 +1,13 @@
 # NEXT STEPS
 
-Updated: 2026-05-14 (late night)
+Updated: 2026-05-15
 Project root: `C:\Users\Nick\Documents\tradeflow`
 
 ## Goal
 
 Ship iOS + Android clients without rewriting core business logic by preserving the current domain/use-case/adapter architecture and moving authority to backend services.
 
-## Progress update (2026-05-14)
+## Progress update (2026-05-15)
 
 - Completed (initial slice): scaffolded `apps/mobile/` and `apps/backend/`.
 - Completed (initial slice): extracted shared domain/use-cases into `packages/core/` with web compatibility re-exports.
@@ -19,7 +19,11 @@ Ship iOS + Android clients without rewriting core business logic by preserving t
 - Completed (follow-up slice): implemented provider strict mode hardening via `TRADEFLOW_PROVIDER_STRICT_MODE` (fail-closed provider behavior for production rollout).
 - Completed (follow-up slice): implemented key-rotation migration controls via `TRADEFLOW_BACKEND_ENCRYPTION_KEY_RING` (decrypt with previous keys, re-encrypt with primary key on durable writes).
 - Completed (follow-up slice): documented backend encryption-at-rest operations (`TRADEFLOW_BACKEND_ENCRYPTION_KEY`, key-ring behavior, `enc_v1` marker, and decrypt-failure redaction semantics).
+- Completed (Phase 2 control slice): added `TRADEFLOW_BACKEND_PERSISTENCE_STRICT_MODE` fail-closed write gating for degraded durability and added `GET /health/ready` strict-readiness behavior.
+- Completed (verification slice): strict persistence/readiness tests passed (`backend-provider-endpoints.integration`: 17/17, `http-job-repository`: 6/6, full suite: 54/54).
+- Completed (Phase 2 storage-upgrade slice): introduced selectable backend storage mode with `TRADEFLOW_BACKEND_STORAGE_MODE` (`snapshot` default, optional `journal`), `TRADEFLOW_BACKEND_STORAGE_LOG_FILE`, and compaction controls (`TRADEFLOW_BACKEND_STORAGE_COMPACTION_MAX_OPS`, `TRADEFLOW_BACKEND_STORAGE_COMPACTION_MAX_BYTES`).
 - In progress: provider endpoints are wired (`/api/providers/transcribe`, `/api/providers/extract`) with schema validation + deterministic fallback; remaining work is production credential rollout, strict-mode cutover readiness checks, and non-demo contract/latency validation.
+- In progress: Phase 2 closure remains in review; storage-upgrade verification is complete and journal startup rewrite remediation is now in place.
 
 ## P0 (delivery-critical)
 
@@ -110,5 +114,5 @@ Ship iOS + Android clients without rewriting core business logic by preserving t
 2. Move `domain` + `use-cases` into shared core and keep web green. `Completed (initial)`
 3. Stand up server-backed job repository + auth/org model. `Completed (initial)`
 4. Connect real transcription and structured extraction providers behind backend endpoints. `In Progress` (Deepgram + OpenAI Structured Outputs wiring complete; strict-mode hardening complete; remaining: live credential rollout and production validation.)
-5. Move persistence authority from HTTP fallback cache behavior to durable backend job storage implementation. `In Progress` (queue/sync, durability, transcript policy, encryption-at-rest, and key-ring rotation migration are complete; remaining: storage backend upgrade and operational readiness controls).
+5. Move persistence authority from HTTP fallback cache behavior to durable backend job storage implementation. `In Progress` (queue/sync, durability, transcript policy, encryption-at-rest, key-ring rotation migration, strict persistence write gating, `/health/ready` controls, journal storage upgrade, and journal startup rewrite remediation are complete; verification passed after remediation; remaining: final reviewer sign-off to close Phase 2).
 

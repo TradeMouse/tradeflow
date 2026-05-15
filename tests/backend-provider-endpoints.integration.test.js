@@ -28,6 +28,19 @@ function makeJob(id, overrides = {}) {
   };
 }
 
+function makeWalUpsertEntry(job, overrides = {}) {
+  return {
+    version: 1,
+    type: "upsert",
+    timestamp: overrides.timestamp || "2026-05-14T00:00:00.000Z",
+    record: {
+      orgId: overrides.orgId || "org-demo",
+      job,
+      updatedAt: overrides.updatedAt || "2026-05-14T00:00:00.000Z"
+    }
+  };
+}
+
 async function startBackend({
   seedJobs = [],
   rawDataFileText = null,
@@ -344,6 +357,469 @@ test("startup load is serialized so concurrent first requests preserve seeded an
     const ids = new Set((listBody.jobs || []).map((job) => job.id));
     assert.equal(ids.has("job-seeded"), true);
     assert.equal(ids.has("job-new"), true);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("journal mode preserves job CRUD endpoint compatibility", async () => {
+  const backend = await startBackend({
+    envOverrides: {
+      TRADEFLOW_BACKEND_STORAGE_MODE: "journal"
+    }
+  });
+
+  try {
+    const newJob = makeJob("job-journal-crud");
+
+    const saveResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(newJob.id)}`, {
+      method: "PUT",
+      headers: authHeaders(),
+      body: JSON.stringify(newJob)
+    });
+    assert.equal(saveResponse.status, 200);
+    const saveBody = await saveResponse.json();
+    assert.equal(saveBody.job?.id, newJob.id);
+    assert.equal(saveBody.persistence?.persisted, true);
+
+    const findResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(newJob.id)}`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(findResponse.status, 200);
+    const findBody = await findResponse.json();
+    assert.equal(findBody.job?.id, newJob.id);
+
+    const listResponse = await fetch(`${backend.baseUrl}/api/jobs`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(listResponse.status, 200);
+    const listBody = await listResponse.json();
+    const ids = new Set((listBody.jobs || []).map((job) => job.id));
+    assert.equal(ids.has(newJob.id), true);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("journal mode bootstraps from legacy snapshot without API contract changes", async () => {
+  const seedJob = makeJob("job-journal-legacy-bootstrap");
+  const backend = await startBackend({
+    seedJobs: [seedJob],
+    envOverrides: {
+      TRADEFLOW_BACKEND_STORAGE_MODE: "journal"
+    }
+  });
+
+  try {
+    const findResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(seedJob.id)}`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(findResponse.status, 200);
+    const findBody = await findResponse.json();
+    assert.equal(findBody.job?.id, seedJob.id);
+    assert.equal(findBody.job?.customer?.name, seedJob.customer.name);
+
+    const listResponse = await fetch(`${backend.baseUrl}/api/jobs`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(listResponse.status, 200);
+    const listBody = await listResponse.json();
+    const ids = new Set((listBody.jobs || []).map((job) => job.id));
+    assert.equal(ids.has(seedJob.id), true);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("journal mode rewrites scrubbed transcript policy at rest on boot", async () => {
+  const legacyJob = makeJob("job-journal-boot-scrubbed", {
+    rawTranscript: "Legacy transcript should be scrubbed during journal startup rewrite."
+  });
+
+  const backend = await startBackend({
+    seedJobs: [legacyJob],
+    envOverrides: {
+      TRADEFLOW_BACKEND_STORAGE_MODE: "journal"
+    }
+  });
+
+  try {
+    const findResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(legacyJob.id)}`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(findResponse.status, 200);
+    const findBody = await findResponse.json();
+    assert.equal(findBody.job?.rawTranscript, "");
+
+    const store = JSON.parse(await readFile(backend.workspace.dataFile, "utf8"));
+    const stored = (store.jobs || []).find((entry) => entry?.job?.id === legacyJob.id);
+    assert.ok(stored);
+    assert.equal(stored.job.rawTranscript, "");
+
+    const walBody = await readFile(`${backend.workspace.dataFile}.wal.jsonl`, "utf8");
+    assert.equal(walBody, "");
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("journal mode rewrites key-migration records at rest on boot", async () => {
+  const oldKeySecret = "integration-test-encryption-key-old";
+  const primaryKeySecret = "integration-test-encryption-key-primary";
+  const legacyJob = makeJob("job-journal-key-rotation-boot", {
+    customer: {
+      name: "Rotation Customer",
+      phone: "555-0211",
+      address: "211 Rotation Avenue"
+    },
+    rawTranscript: "Encrypted with an old key before journal boot rewrite."
+  });
+
+  const encryptedWithOldKey = {
+    ...legacyJob,
+    customer: {
+      ...legacyJob.customer,
+      phone: encryptSensitiveFieldForTest(legacyJob.customer.phone, oldKeySecret),
+      address: encryptSensitiveFieldForTest(legacyJob.customer.address, oldKeySecret)
+    },
+    rawTranscript: encryptSensitiveFieldForTest(legacyJob.rawTranscript, oldKeySecret)
+  };
+
+  const backend = await startBackend({
+    rawDataFileText: JSON.stringify(
+      {
+        version: 1,
+        jobs: [
+          {
+            orgId: "org-demo",
+            updatedAt: "2026-05-14T00:00:00.000Z",
+            job: encryptedWithOldKey
+          }
+        ]
+      },
+      null,
+      2
+    ),
+    envOverrides: {
+      TRADEFLOW_BACKEND_STORAGE_MODE: "journal",
+      TRADEFLOW_BACKEND_ENCRYPTION_KEY: primaryKeySecret,
+      TRADEFLOW_BACKEND_ENCRYPTION_KEY_RING: oldKeySecret,
+      TRADEFLOW_BACKEND_TRANSCRIPT_POLICY: "store"
+    }
+  });
+
+  try {
+    const findResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(legacyJob.id)}`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(findResponse.status, 200);
+    const findBody = await findResponse.json();
+    assert.equal(findBody.job?.customer?.phone, legacyJob.customer.phone);
+    assert.equal(findBody.job?.customer?.address, legacyJob.customer.address);
+    assert.equal(findBody.job?.rawTranscript, legacyJob.rawTranscript);
+
+    const store = JSON.parse(await readFile(backend.workspace.dataFile, "utf8"));
+    const stored = (store.jobs || []).find((entry) => entry?.job?.id === legacyJob.id);
+    assert.ok(stored);
+    assert.equal(stored.job.customer.phone.startsWith("enc_v1:"), true);
+    assert.equal(stored.job.customer.address.startsWith("enc_v1:"), true);
+    assert.equal(stored.job.rawTranscript.startsWith("enc_v1:"), true);
+    assert.equal(
+      decryptSensitiveFieldForTest(stored.job.customer.phone, primaryKeySecret),
+      legacyJob.customer.phone
+    );
+    assert.equal(
+      decryptSensitiveFieldForTest(stored.job.customer.address, primaryKeySecret),
+      legacyJob.customer.address
+    );
+    assert.equal(
+      decryptSensitiveFieldForTest(stored.job.rawTranscript, primaryKeySecret),
+      legacyJob.rawTranscript
+    );
+    assert.equal(decryptSensitiveFieldForTest(stored.job.customer.phone, oldKeySecret), null);
+    assert.equal(decryptSensitiveFieldForTest(stored.job.customer.address, oldKeySecret), null);
+    assert.equal(decryptSensitiveFieldForTest(stored.job.rawTranscript, oldKeySecret), null);
+
+    const walBody = await readFile(`${backend.workspace.dataFile}.wal.jsonl`, "utf8");
+    assert.equal(walBody, "");
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("journal mode preserves durable writes across backend restarts", async () => {
+  const firstBackend = await startBackend({
+    envOverrides: {
+      TRADEFLOW_BACKEND_STORAGE_MODE: "journal"
+    }
+  });
+
+  try {
+    const newJob = makeJob("job-journal-restart");
+    const saveResponse = await fetch(`${firstBackend.baseUrl}/api/jobs/${encodeURIComponent(newJob.id)}`, {
+      method: "PUT",
+      headers: authHeaders(),
+      body: JSON.stringify(newJob)
+    });
+    assert.equal(saveResponse.status, 200);
+    const saveBody = await saveResponse.json();
+    assert.equal(saveBody.job?.id, newJob.id);
+    assert.equal(saveBody.persistence?.persisted, true);
+  } finally {
+    await firstBackend.stop({ cleanup: false });
+  }
+
+  const secondBackend = await startBackend({
+    workspace: firstBackend.workspace,
+    initializeDataFile: false,
+    envOverrides: {
+      TRADEFLOW_BACKEND_STORAGE_MODE: "journal"
+    }
+  });
+
+  try {
+    const findResponse = await fetch(`${secondBackend.baseUrl}/api/jobs/job-journal-restart`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(findResponse.status, 200);
+    const findBody = await findResponse.json();
+    assert.equal(findBody.job?.id, "job-journal-restart");
+    assert.equal(findBody.persistence?.persisted, true);
+  } finally {
+    await secondBackend.stop();
+  }
+});
+
+test("strict persistence mode rejects journal writes when WAL append fails", async () => {
+  const tempDir = await mkdtemp(join(tmpdir(), "tradeflow-backend-test-"));
+  const dataFile = join(tempDir, "jobs.json");
+  const backend = await startBackend({
+    workspace: {
+      tempDir,
+      dataFile
+    },
+    envOverrides: {
+      TRADEFLOW_BACKEND_STORAGE_MODE: "journal",
+      TRADEFLOW_BACKEND_STORAGE_LOG_FILE: tempDir,
+      TRADEFLOW_BACKEND_PERSISTENCE_STRICT_MODE: "true"
+    }
+  });
+
+  try {
+    const newJob = makeJob("job-journal-strict-write-fail");
+    const saveResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(newJob.id)}`, {
+      method: "PUT",
+      headers: authHeaders(),
+      body: JSON.stringify(newJob)
+    });
+
+    assert.equal(saveResponse.status, 503);
+    const saveBody = await saveResponse.json();
+    assert.match(saveBody.error, /Durable persistence required in strict mode/i);
+    assert.equal(saveBody.persistence?.persisted, false);
+    assert.equal(saveBody.persistence?.reason, "file_write_failed");
+
+    const findResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(newJob.id)}`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(findResponse.status, 404);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("journal mode safely recovers from WAL tail corruption and preserves valid entries", async () => {
+  const tempDir = await mkdtemp(join(tmpdir(), "tradeflow-backend-test-"));
+  const dataFile = join(tempDir, "jobs.json");
+  const walFile = `${dataFile}.wal.jsonl`;
+
+  const snapshotJob = makeJob("job-journal-snapshot");
+  const walJob = makeJob("job-journal-wal");
+  await writeFile(
+    dataFile,
+    JSON.stringify(
+      {
+        version: 1,
+        jobs: [
+          {
+            orgId: "org-demo",
+            updatedAt: "2026-05-14T00:00:00.000Z",
+            job: snapshotJob
+          }
+        ]
+      },
+      null,
+      2
+    ),
+    "utf8"
+  );
+  await writeFile(
+    walFile,
+    `${JSON.stringify(makeWalUpsertEntry(walJob))}\n{"version":1,"type":"upsert","record":`,
+    "utf8"
+  );
+
+  const backend = await startBackend({
+    workspace: {
+      tempDir,
+      dataFile
+    },
+    initializeDataFile: false,
+    envOverrides: {
+      TRADEFLOW_BACKEND_STORAGE_MODE: "journal"
+    }
+  });
+
+  try {
+    const listResponse = await fetch(`${backend.baseUrl}/api/jobs`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(listResponse.status, 200);
+    const listBody = await listResponse.json();
+    const ids = new Set((listBody.jobs || []).map((job) => job.id));
+    assert.equal(ids.has(snapshotJob.id), true);
+    assert.equal(ids.has(walJob.id), true);
+    assert.equal(listBody.persistence?.persisted, false);
+    assert.equal(listBody.persistence?.reason, "wal_tail_corrupt_recovered");
+
+    const files = await readdir(tempDir);
+    const hasWalBackup = files.some((name) => name.startsWith("jobs.json.wal.jsonl.corrupt-"));
+    assert.equal(hasWalBackup, true);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("strict persistence mode rejects writes when durable persistence fails and does not advance in-memory state", async () => {
+  const tempDir = await mkdtemp(join(tmpdir(), "tradeflow-backend-test-"));
+  const backend = await startBackend({
+    workspace: {
+      tempDir,
+      dataFile: tempDir
+    },
+    initializeDataFile: false,
+    envOverrides: {
+      TRADEFLOW_BACKEND_PERSISTENCE_STRICT_MODE: "true"
+    }
+  });
+
+  try {
+    const newJob = makeJob("job-strict-persistence-reject");
+    const saveResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(newJob.id)}`, {
+      method: "PUT",
+      headers: authHeaders(),
+      body: JSON.stringify(newJob)
+    });
+
+    assert.equal(saveResponse.status, 503);
+    const saveBody = await saveResponse.json();
+    assert.match(saveBody.error, /Durable persistence required in strict mode/i);
+    assert.equal(saveBody.persistence?.persisted, false);
+    assert.equal(saveBody.persistence?.reason, "file_write_failed");
+
+    const findResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(newJob.id)}`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(findResponse.status, 404);
+
+    const listResponse = await fetch(`${backend.baseUrl}/api/jobs`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(listResponse.status, 200);
+    const listBody = await listResponse.json();
+    assert.deepEqual(listBody.jobs, []);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("strict persistence mode reports not ready on /health/ready when persistence is degraded", async () => {
+  const tempDir = await mkdtemp(join(tmpdir(), "tradeflow-backend-test-"));
+  const backend = await startBackend({
+    workspace: {
+      tempDir,
+      dataFile: tempDir
+    },
+    initializeDataFile: false,
+    envOverrides: {
+      TRADEFLOW_BACKEND_PERSISTENCE_STRICT_MODE: "true"
+    }
+  });
+
+  try {
+    const saveResponse = await fetch(`${backend.baseUrl}/api/jobs/job-readiness-degraded`, {
+      method: "PUT",
+      headers: authHeaders(),
+      body: JSON.stringify(makeJob("job-readiness-degraded"))
+    });
+    assert.equal(saveResponse.status, 503);
+
+    const readyResponse = await fetch(`${backend.baseUrl}/health/ready`);
+    assert.equal(readyResponse.status, 503);
+    const readyBody = await readyResponse.json();
+    assert.equal(readyBody.ready, false);
+    assert.equal(readyBody.persistenceStrictMode, true);
+    assert.equal(readyBody.persistence?.persisted, false);
+    assert.equal(readyBody.persistence?.reason, "file_write_failed");
+
+    const healthResponse = await fetch(`${backend.baseUrl}/health`);
+    assert.equal(healthResponse.status, 200);
+    const healthBody = await healthResponse.json();
+    assert.equal(healthBody.ok, true);
+    assert.equal(healthBody.persistenceStrictMode, true);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("non-strict mode keeps backward-compatible write behavior when durable persistence fails", async () => {
+  const tempDir = await mkdtemp(join(tmpdir(), "tradeflow-backend-test-"));
+  const backend = await startBackend({
+    workspace: {
+      tempDir,
+      dataFile: tempDir
+    },
+    initializeDataFile: false
+  });
+
+  try {
+    const newJob = makeJob("job-nonstrict-persistence-failure");
+    const saveResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(newJob.id)}`, {
+      method: "PUT",
+      headers: authHeaders(),
+      body: JSON.stringify(newJob)
+    });
+
+    assert.equal(saveResponse.status, 200);
+    const saveBody = await saveResponse.json();
+    assert.equal(saveBody.job?.id, newJob.id);
+    assert.equal(saveBody.persistence?.persisted, false);
+    assert.equal(saveBody.persistence?.reason, "file_write_failed");
+
+    const findResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(newJob.id)}`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(findResponse.status, 200);
+    const findBody = await findResponse.json();
+    assert.equal(findBody.job?.id, newJob.id);
+
+    const readyResponse = await fetch(`${backend.baseUrl}/health/ready`);
+    assert.equal(readyResponse.status, 200);
+    const readyBody = await readyResponse.json();
+    assert.equal(readyBody.ready, true);
+    assert.equal(readyBody.persistenceStrictMode, false);
   } finally {
     await backend.stop();
   }

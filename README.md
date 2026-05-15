@@ -1,6 +1,6 @@
 # tradeflow
 
-## Current implementation status (2026-05-14)
+## Current implementation status (2026-05-15)
 
 tradeflow is currently a browser-first job-closeout demo rooted at `C:\Users\Nick\Documents\tradeflow`.
 
@@ -12,6 +12,9 @@ Current execution progress on next-platform work:
 - Initial `apps/backend/` API scaffold is in place.
 - Shared `packages/core/` extraction for domain/use-cases is in place.
 - HTTP repository mode is available behind configuration while browser storage remains default.
+- Backend persistence now supports selectable storage modes: `snapshot` (default) and `journal` (WAL + checkpoint compaction) via backend env configuration.
+- Backend persistence strict mode is available via `TRADEFLOW_BACKEND_PERSISTENCE_STRICT_MODE` for fail-closed write behavior when durable persistence is degraded.
+- Backend readiness probing is available via `GET /health/ready` for strict durability rollouts, while `GET /health` remains a compatibility/status endpoint.
 
 ## Architecture and workflow as implemented
 
@@ -25,7 +28,7 @@ Current execution progress on next-platform work:
 - `apps/web/src/infrastructure/browser-storage-job-repository.js`: browser persistence, sanitization, migration, and durability signaling.
 - `apps/web/src/infrastructure/http-job-repository.js`: server-backed repository client with auth/org headers and degraded fallback behavior.
 - `apps/web/src/infrastructure/http-provider-clients.js`: backend provider clients for transcription and structured extraction endpoints.
-- `apps/backend/src/server.js`: backend API with auth, org scoping, status transition enforcement, file-backed persistence, and provider endpoints (`/api/providers/transcribe`, `/api/providers/extract`).
+- `apps/backend/src/server.js`: backend API with auth, org scoping, status transition enforcement, selectable snapshot/journal persistence, and provider endpoints (`/api/providers/transcribe`, `/api/providers/extract`).
 - `apps/mobile/`: initial mobile workspace scaffold.
 - `apps/web/server.mjs`: local static server plus `/save-video` endpoint used by demo tooling.
 
@@ -55,6 +58,13 @@ Current limitation: approve updates workflow state only; no external send channe
 
 - Saves return `persistence` metadata (`attempted`, `persisted`, `degraded`, `reason`, `updatedAt`).
 - `apps/web/src/app.js` listens to persistence status and shows a warning banner when storage is degraded.
+- `TRADEFLOW_BACKEND_STORAGE_MODE=snapshot` remains the default backend storage behavior.
+- `TRADEFLOW_BACKEND_STORAGE_MODE=journal` enables append-only WAL writes with checkpoint compaction, configured by `TRADEFLOW_BACKEND_STORAGE_LOG_FILE`, `TRADEFLOW_BACKEND_STORAGE_COMPACTION_MAX_OPS`, and `TRADEFLOW_BACKEND_STORAGE_COMPACTION_MAX_BYTES`.
+- Journal mode is backward compatible: startup first loads the legacy snapshot file, then replays WAL entries.
+- Strict persistence write gating and readiness behavior apply in both storage modes.
+- `TRADEFLOW_BACKEND_PERSISTENCE_STRICT_MODE=false` (default) keeps backward-compatible behavior: writes still return `200` when persistence is degraded, with degradation reason in metadata.
+- `TRADEFLOW_BACKEND_PERSISTENCE_STRICT_MODE=true` enables fail-closed durability writes: `PUT /api/jobs/:id` returns `503` when durable persistence fails and includes the persistence reason.
+- `GET /health/ready` is the strict-mode readiness probe: it returns `503` with `ready=false` when strict mode is enabled and persistence is degraded; otherwise it returns `200` with `ready=true`.
 
 ### Security posture
 
@@ -99,6 +109,11 @@ Selected stack (Option 2):
 - `TRADEFLOW_OPENAI_MODEL` (optional, defaults to `gpt-4o-mini`)
 - `TRADEFLOW_OPENAI_TIMEOUT_MS` (optional)
 - `TRADEFLOW_REQUEST_BODY_LIMIT_BYTES` (optional backend request-size ceiling, default `12000000`)
+- `TRADEFLOW_BACKEND_PERSISTENCE_STRICT_MODE` (optional, default `false`; set `true` to fail closed on degraded backend durability)
+- `TRADEFLOW_BACKEND_STORAGE_MODE` (optional, default `snapshot`; set `journal` to enable WAL + checkpoint storage mode)
+- `TRADEFLOW_BACKEND_STORAGE_LOG_FILE` (optional, default `${TRADEFLOW_BACKEND_DATA_FILE}.wal.jsonl`)
+- `TRADEFLOW_BACKEND_STORAGE_COMPACTION_MAX_OPS` (optional, default `500`)
+- `TRADEFLOW_BACKEND_STORAGE_COMPACTION_MAX_BYTES` (optional, default `5242880`)
 
 Legacy compatibility env vars are still supported during migration (`TRADEFLOW_TRANSCRIPTION_PROVIDER_*` and `TRADEFLOW_EXTRACTION_PROVIDER_*`).
 
@@ -124,7 +139,7 @@ npm test
 node --test tests/*.test.js
 ```
 
-Current local run (2026-05-14): **51 passed, 0 failed**.
+Most recent remediation verification run (2026-05-15): `node --test tests/backend-provider-endpoints.integration.test.js` and `node --test tests/*.test.js` passed after journal startup rewrite remediation was added. Storage-upgrade verification is complete; residual risk remains low and is limited to production filesystem edge cases outside the integration harness.
 
 ### Run backend scaffold
 

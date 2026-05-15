@@ -1,0 +1,551 @@
+import { appendFile, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+
+const DEFAULT_COMPACTION_MAX_OPS = 500;
+const DEFAULT_COMPACTION_MAX_BYTES = 5_242_880;
+
+export class JournalBackedJobStore {
+  #filePath;
+  #walFilePath;
+  #strictPersistenceMode;
+  #compactionMaxOps;
+  #compactionMaxBytes;
+  #helpers;
+  #strictWriteQueue = Promise.resolve();
+  #records = new Map();
+  #loaded = false;
+  #loadPromise = null;
+  #writeQueue = Promise.resolve();
+  #lastPersistence;
+  #walOpsSinceCheckpoint = 0;
+  #walBytesSinceCheckpoint = 0;
+
+  constructor({
+    filePath,
+    walFilePath,
+    strictPersistenceMode,
+    compactionMaxOps,
+    compactionMaxBytes,
+    helpers
+  }) {
+    this.#filePath = filePath;
+    this.#walFilePath = walFilePath;
+    this.#strictPersistenceMode = Boolean(strictPersistenceMode);
+    this.#compactionMaxOps = Number.isFinite(compactionMaxOps) && compactionMaxOps > 0
+      ? Math.floor(compactionMaxOps)
+      : DEFAULT_COMPACTION_MAX_OPS;
+    this.#compactionMaxBytes = Number.isFinite(compactionMaxBytes) && compactionMaxBytes > 0
+      ? Math.floor(compactionMaxBytes)
+      : DEFAULT_COMPACTION_MAX_BYTES;
+    this.#helpers = helpers || {};
+
+    this.#lastPersistence = this.#createPersistenceStatus({
+      attempted: false,
+      persisted: true,
+      reason: "initial_state"
+    });
+    this.#writeQueue = Promise.resolve(this.#lastPersistence);
+  }
+
+  async listByOrg(orgId) {
+    await this.#ensureLoaded();
+
+    const jobs = [];
+    for (const record of this.#records.values()) {
+      if (record.orgId !== orgId) {
+        continue;
+      }
+      jobs.push(this.#clone(record.job));
+    }
+
+    return {
+      jobs,
+      persistence: this.#clone(this.#lastPersistence)
+    };
+  }
+
+  async findByOrgAndId(orgId, id) {
+    await this.#ensureLoaded();
+
+    const key = this.#helpers.recordKey(orgId, id);
+    const record = this.#records.get(key);
+
+    return {
+      job: record ? this.#clone(record.job) : null,
+      persistence: this.#clone(this.#lastPersistence)
+    };
+  }
+
+  async upsert(orgId, rawJob) {
+    await this.#ensureLoaded();
+
+    const normalizedJob = this.#helpers.normalizeJob(rawJob);
+    if (!normalizedJob) {
+      return {
+        ok: false,
+        status: 422,
+        error: "Invalid job payload",
+        persistence: this.#clone(this.#lastPersistence)
+      };
+    }
+
+    if (this.#strictPersistenceMode) {
+      return this.#runStrictUpsert(orgId, normalizedJob);
+    }
+
+    const validation = this.#validateUpsert(orgId, normalizedJob);
+    if (!validation.ok) {
+      return validation.result;
+    }
+
+    const record = this.#createRecord(orgId, normalizedJob);
+    this.#records.set(validation.key, record);
+    const persistence = await this.#appendUpsertOperation(record, this.#records);
+
+    return {
+      ok: true,
+      status: 200,
+      job: this.#clone(normalizedJob),
+      persistence
+    };
+  }
+
+  getPersistenceSnapshot() {
+    return this.#clone(this.#lastPersistence);
+  }
+
+  async getReadinessStatus() {
+    await this.#ensureLoaded();
+    return {
+      persistence: this.#clone(this.#lastPersistence)
+    };
+  }
+
+  #createRecord(orgId, job) {
+    return {
+      orgId,
+      job,
+      updatedAt: new Date().toISOString(),
+      encryptedFallback: null
+    };
+  }
+
+  #createPersistenceStatus(input) {
+    return this.#helpers.createPersistenceStatus(input);
+  }
+
+  #clone(value) {
+    return this.#helpers.clone(value);
+  }
+
+  #validateUpsert(orgId, normalizedJob) {
+    const key = this.#helpers.recordKey(orgId, normalizedJob.id);
+    const existing = this.#records.get(key);
+
+    if (!existing && normalizedJob.status !== "draft") {
+      return {
+        ok: false,
+        result: {
+          ok: false,
+          status: 409,
+          error: "New jobs must start in draft status",
+          persistence: this.#clone(this.#lastPersistence)
+        }
+      };
+    }
+
+    if (existing && !this.#helpers.isValidStatusTransition(existing.job.status, normalizedJob.status)) {
+      return {
+        ok: false,
+        result: {
+          ok: false,
+          status: 409,
+          error: `Invalid status transition: ${existing.job.status} -> ${normalizedJob.status}`,
+          persistence: this.#clone(this.#lastPersistence)
+        }
+      };
+    }
+
+    return {
+      ok: true,
+      key
+    };
+  }
+
+  async #runStrictUpsert(orgId, normalizedJob) {
+    const operation = this.#strictWriteQueue.then(async () => {
+      const validation = this.#validateUpsert(orgId, normalizedJob);
+      if (!validation.ok) {
+        return validation.result;
+      }
+
+      const candidateRecords = new Map(this.#records);
+      const candidateRecord = this.#createRecord(orgId, normalizedJob);
+      candidateRecords.set(validation.key, candidateRecord);
+
+      const persistence = await this.#appendUpsertOperation(candidateRecord, candidateRecords);
+      if (!persistence.persisted) {
+        return {
+          ok: false,
+          status: 503,
+          error: `Durable persistence required in strict mode (${persistence.reason})`,
+          persistence
+        };
+      }
+
+      this.#records = candidateRecords;
+
+      return {
+        ok: true,
+        status: 200,
+        job: this.#clone(normalizedJob),
+        persistence
+      };
+    });
+
+    this.#strictWriteQueue = operation.then(() => undefined, () => undefined);
+    return operation;
+  }
+
+  async #ensureLoaded() {
+    if (this.#loaded) {
+      return;
+    }
+
+    if (!this.#loadPromise) {
+      this.#loadPromise = this.#loadFromDisk();
+    }
+
+    await this.#loadPromise;
+  }
+
+  async #loadFromDisk() {
+    try {
+      const snapshotLoad = await this.#loadSnapshotRecords();
+      const walReplay = await this.#replayWalRecords(snapshotLoad.records);
+
+      this.#records = walReplay.records;
+      this.#walOpsSinceCheckpoint = walReplay.walOps;
+      this.#walBytesSinceCheckpoint = walReplay.walBytes;
+
+      if (walReplay.status) {
+        this.#lastPersistence = walReplay.status;
+      } else if (snapshotLoad.status.reason === "new_store" && walReplay.walOps > 0) {
+        this.#lastPersistence = this.#createPersistenceStatus({
+          attempted: true,
+          persisted: true,
+          reason: "durable"
+        });
+      } else {
+        this.#lastPersistence = snapshotLoad.status;
+      }
+
+      const needsPolicyRewrite = snapshotLoad.needsPolicyRewrite || walReplay.needsPolicyRewrite;
+      if (needsPolicyRewrite && snapshotLoad.status.persisted && !walReplay.status) {
+        await this.#rewriteLoadedRecordsForPolicy();
+      }
+    } finally {
+      this.#loaded = true;
+      this.#loadPromise = null;
+    }
+  }
+
+  async #loadSnapshotRecords() {
+    try {
+      const raw = await readFile(this.#filePath, "utf8");
+      const parsed = this.#helpers.tryParseJson(raw);
+
+      if (!parsed || !this.#helpers.isStoreSnapshot(parsed)) {
+        const recovered = await this.#helpers.quarantineCorruptStoreFile(this.#filePath);
+        return {
+          records: new Map(),
+          needsPolicyRewrite: false,
+          status: this.#createPersistenceStatus({
+            attempted: true,
+            persisted: false,
+            reason: recovered ? "corrupt_store_recovered" : "corrupt_store_unrecoverable"
+          })
+        };
+      }
+
+      const records = new Map();
+      let needsPolicyRewrite = false;
+      for (const entry of parsed.jobs) {
+        const resolved = this.#helpers.deserializePersistedRecord(entry);
+        if (!resolved.record) {
+          continue;
+        }
+        if (resolved.needsPolicyRewrite) {
+          needsPolicyRewrite = true;
+        }
+
+        records.set(this.#helpers.recordKey(resolved.record.orgId, resolved.record.job.id), resolved.record);
+      }
+
+      return {
+        records,
+        needsPolicyRewrite,
+        status: this.#createPersistenceStatus({
+          attempted: true,
+          persisted: true,
+          reason: "durable"
+        })
+      };
+    } catch (error) {
+      if (error && error.code === "ENOENT") {
+        return {
+          records: new Map(),
+          needsPolicyRewrite: false,
+          status: this.#createPersistenceStatus({
+            attempted: true,
+            persisted: true,
+            reason: "new_store"
+          })
+        };
+      }
+
+      return {
+        records: new Map(),
+        needsPolicyRewrite: false,
+        status: this.#createPersistenceStatus({
+          attempted: true,
+          persisted: false,
+          reason: "file_read_failed"
+        })
+      };
+    }
+  }
+
+  async #replayWalRecords(seedRecords) {
+    const records = new Map(seedRecords);
+
+    try {
+      const raw = await readFile(this.#walFilePath, "utf8");
+      const lines = raw.split(/\r?\n/u);
+      const validLines = [];
+      let walOps = 0;
+      let walBytes = 0;
+      let hasTailCorruption = false;
+      let needsPolicyRewrite = false;
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line) {
+          continue;
+        }
+
+        const parsed = this.#helpers.tryParseJson(line);
+        if (!isWalUpsertEntry(parsed)) {
+          hasTailCorruption = true;
+          break;
+        }
+
+        const resolved = this.#helpers.deserializePersistedRecord(parsed.record);
+        if (!resolved.record) {
+          hasTailCorruption = true;
+          break;
+        }
+        if (resolved.needsPolicyRewrite) {
+          needsPolicyRewrite = true;
+        }
+
+        validLines.push(line);
+        records.set(this.#helpers.recordKey(resolved.record.orgId, resolved.record.job.id), resolved.record);
+        walOps += 1;
+        walBytes += Buffer.byteLength(`${line}\n`, "utf8");
+      }
+
+      if (hasTailCorruption) {
+        const recovered = await this.#recoverWalTail(validLines);
+        return {
+          records,
+          walOps,
+          walBytes,
+          needsPolicyRewrite,
+          status: this.#createPersistenceStatus({
+            attempted: true,
+            persisted: false,
+            reason: recovered ? "wal_tail_corrupt_recovered" : "wal_tail_corrupt_unrecoverable"
+          })
+        };
+      }
+
+      return {
+        records,
+        walOps,
+        walBytes,
+        needsPolicyRewrite,
+        status: null
+      };
+    } catch (error) {
+      if (error && error.code === "ENOENT") {
+        return {
+          records,
+          walOps: 0,
+          walBytes: 0,
+          needsPolicyRewrite: false,
+          status: null
+        };
+      }
+
+      return {
+        records,
+        walOps: 0,
+        walBytes: 0,
+        needsPolicyRewrite: false,
+        status: this.#createPersistenceStatus({
+          attempted: true,
+          persisted: false,
+          reason: "file_read_failed"
+        })
+      };
+    }
+  }
+
+  async #recoverWalTail(validLines) {
+    const backupPath = this.#helpers.buildCorruptStoreBackupPath(this.#walFilePath);
+    try {
+      await rename(this.#walFilePath, backupPath);
+    } catch {
+      return false;
+    }
+
+    if (validLines.length === 0) {
+      return true;
+    }
+
+    return this.#writeAtomicFile(this.#walFilePath, `${validLines.join("\n")}\n`);
+  }
+
+  async #rewriteLoadedRecordsForPolicy() {
+    const payload = {
+      version: 1,
+      jobs: Array.from(this.#records.values(), (record) => this.#helpers.serializeRecordForPersistence(record))
+    };
+
+    this.#writeQueue = this.#writeQueue.then(async () => {
+      const snapshotWritten = await this.#writeAtomicFile(this.#filePath, JSON.stringify(payload, null, 2));
+      if (!snapshotWritten) {
+        return this.#createPersistenceStatus({
+          attempted: true,
+          persisted: false,
+          reason: "file_write_failed"
+        });
+      }
+
+      const walReset = await this.#writeAtomicFile(this.#walFilePath, "");
+      if (!walReset) {
+        return this.#createPersistenceStatus({
+          attempted: true,
+          persisted: false,
+          reason: "file_write_failed"
+        });
+      }
+
+      this.#walOpsSinceCheckpoint = 0;
+      this.#walBytesSinceCheckpoint = 0;
+      return this.#createPersistenceStatus({
+        attempted: true,
+        persisted: true,
+        reason: "durable"
+      });
+    });
+
+    const status = await this.#writeQueue;
+    this.#lastPersistence = status;
+    return this.#clone(status);
+  }
+
+  async #appendUpsertOperation(record, recordsForCheckpoint) {
+    const walEntry = {
+      version: 1,
+      type: "upsert",
+      timestamp: new Date().toISOString(),
+      record: this.#helpers.serializeRecordForPersistence(record)
+    };
+    const line = `${JSON.stringify(walEntry)}\n`;
+
+    this.#writeQueue = this.#writeQueue.then(async () => {
+      try {
+        await mkdir(dirname(this.#walFilePath), { recursive: true });
+        await appendFile(this.#walFilePath, line, "utf8");
+      } catch {
+        return this.#createPersistenceStatus({
+          attempted: true,
+          persisted: false,
+          reason: "file_write_failed"
+        });
+      }
+
+      this.#walOpsSinceCheckpoint += 1;
+      this.#walBytesSinceCheckpoint += Buffer.byteLength(line, "utf8");
+
+      if (this.#shouldCheckpoint()) {
+        const checkpointSource = recordsForCheckpoint instanceof Map ? recordsForCheckpoint : this.#records;
+        await this.#checkpointFromQueue(checkpointSource);
+      }
+
+      return this.#createPersistenceStatus({
+        attempted: true,
+        persisted: true,
+        reason: "durable"
+      });
+    });
+
+    const status = await this.#writeQueue;
+    this.#lastPersistence = status;
+    return this.#clone(status);
+  }
+
+  #shouldCheckpoint() {
+    return this.#walOpsSinceCheckpoint >= this.#compactionMaxOps
+      || this.#walBytesSinceCheckpoint >= this.#compactionMaxBytes;
+  }
+
+  async #checkpointFromQueue(sourceRecords) {
+    const payload = {
+      version: 1,
+      jobs: Array.from(sourceRecords.values(), (record) => this.#helpers.serializeRecordForPersistence(record))
+    };
+
+    const snapshotWritten = await this.#writeAtomicFile(this.#filePath, JSON.stringify(payload, null, 2));
+    if (!snapshotWritten) {
+      return false;
+    }
+
+    const walReset = await this.#writeAtomicFile(this.#walFilePath, "");
+    if (walReset) {
+      this.#walOpsSinceCheckpoint = 0;
+      this.#walBytesSinceCheckpoint = 0;
+    }
+
+    return true;
+  }
+
+  async #writeAtomicFile(filePath, body) {
+    const temporaryPath = this.#helpers.buildTemporaryStorePath(filePath);
+    try {
+      await mkdir(dirname(filePath), { recursive: true });
+      await writeFile(temporaryPath, body, "utf8");
+      await rename(temporaryPath, filePath);
+      return true;
+    } catch {
+      try {
+        await unlink(temporaryPath);
+      } catch {
+        // Ignore cleanup failure; original write error already handled.
+      }
+      return false;
+    }
+  }
+}
+
+function isWalUpsertEntry(value) {
+  return Boolean(
+    value
+    && typeof value === "object"
+    && value.type === "upsert"
+    && value.record
+    && typeof value.record === "object"
+  );
+}

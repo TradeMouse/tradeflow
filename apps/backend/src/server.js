@@ -4,6 +4,7 @@ import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createProviderPipeline, ProviderRequestError } from "./provider-pipeline.js";
+import { JournalBackedJobStore } from "./storage/journal-backed-job-store.js";
 
 const DEFAULT_PORT = 4180;
 const moduleDirectory = dirname(fileURLToPath(import.meta.url));
@@ -26,12 +27,27 @@ const REDACTED_SENSITIVE_VALUE = "";
 const ALLOWED_STATUS = new Set(STATUS_SEQUENCE);
 const requestBodyLimit = readRequestBodyLimit(process.env.TRADEFLOW_REQUEST_BODY_LIMIT_BYTES);
 const transcriptPersistenceMode = readTranscriptPersistenceMode(process.env.TRADEFLOW_BACKEND_TRANSCRIPT_POLICY);
+const persistenceStrictMode = readBooleanFlag(process.env.TRADEFLOW_BACKEND_PERSISTENCE_STRICT_MODE);
 const encryptionKey = readEncryptionKey(process.env.TRADEFLOW_BACKEND_ENCRYPTION_KEY);
 const encryptionKeyRing = readEncryptionKeyRing(process.env.TRADEFLOW_BACKEND_ENCRYPTION_KEY_RING);
 const decryptionKeys = buildDecryptionKeys({ primaryKey: encryptionKey, keyRing: encryptionKeyRing });
 
 const port = readPort(process.env.TRADEFLOW_BACKEND_PORT ?? process.env.PORT);
 const dataFile = resolve(process.env.TRADEFLOW_BACKEND_DATA_FILE || DEFAULT_DATA_FILE);
+const storageMode = readStorageMode(process.env.TRADEFLOW_BACKEND_STORAGE_MODE);
+const storageLogFile = resolve(
+  process.env.TRADEFLOW_BACKEND_STORAGE_LOG_FILE || `${dataFile}.wal.jsonl`
+);
+const storageCompactionMaxOps = readStorageCompactionLimit(
+  process.env.TRADEFLOW_BACKEND_STORAGE_COMPACTION_MAX_OPS,
+  500,
+  { min: 10, max: 1_000_000 }
+);
+const storageCompactionMaxBytes = readStorageCompactionLimit(
+  process.env.TRADEFLOW_BACKEND_STORAGE_COMPACTION_MAX_BYTES,
+  5_242_880,
+  { min: 1_024, max: 512_000_000 }
+);
 const tokenMap = resolveAuthTokenMap(process.env.TRADEFLOW_AUTH_TOKENS);
 const providerPipeline = createProviderPipeline({ env: process.env, fetchImpl: globalThis.fetch });
 let store = null;
@@ -48,11 +64,26 @@ const server = createServer(async (request, response) => {
   const url = new URL(request.url || "/", "http://localhost");
 
   try {
+    if (request.method === "GET" && url.pathname === "/health/ready") {
+      const readiness = await getStore().getReadinessStatus();
+      const ready = !persistenceStrictMode || readiness.persistence.persisted;
+      writeJson(response, ready ? 200 : 503, {
+        ready,
+        service: "tradeflow-backend",
+        time: new Date().toISOString(),
+        persistenceStrictMode,
+        persistence: readiness.persistence
+      });
+      return;
+    }
+
     if (request.method === "GET" && url.pathname === "/health") {
       writeJson(response, 200, {
         ok: true,
         service: "tradeflow-backend",
-        time: new Date().toISOString()
+        time: new Date().toISOString(),
+        persistenceStrictMode,
+        persistence: getStore().getPersistenceSnapshot()
       });
       return;
     }
@@ -175,6 +206,10 @@ const server = createServer(async (request, response) => {
 server.listen(port, () => {
   console.log(`tradeflow backend running at http://localhost:${port}`);
   console.log(`persistence file: ${dataFile}`);
+  console.log(`storage mode: ${storageMode}`);
+  if (storageMode === "journal") {
+    console.log(`journal log file: ${storageLogFile}`);
+  }
 });
 
 async function handleProviderTranscriptionRequest(request, response) {
@@ -262,11 +297,38 @@ function handleProviderError(response, error) {
 
 function getStore() {
   if (!store) {
-    store = new FileBackedJobStore({
-      filePath: dataFile,
-      encryptionKey,
-      decryptionKeys
-    });
+    if (storageMode === "journal") {
+      store = new JournalBackedJobStore({
+        filePath: dataFile,
+        walFilePath: storageLogFile,
+        strictPersistenceMode: persistenceStrictMode,
+        compactionMaxOps: storageCompactionMaxOps,
+        compactionMaxBytes: storageCompactionMaxBytes,
+        helpers: {
+          clone,
+          normalizeJob,
+          recordKey,
+          createPersistenceStatus,
+          isValidStatusTransition,
+          tryParseJson,
+          isStoreSnapshot,
+          deserializePersistedRecord: (entry) =>
+            deserializePersistedRecord(entry, { encryptionKey, decryptionKeys }),
+          serializeRecordForPersistence: (record) =>
+            serializeRecordForPersistence(record, encryptionKey),
+          buildTemporaryStorePath,
+          buildCorruptStoreBackupPath,
+          quarantineCorruptStoreFile
+        }
+      });
+    } else {
+      store = new FileBackedJobStore({
+        filePath: dataFile,
+        encryptionKey,
+        decryptionKeys,
+        strictPersistenceMode: persistenceStrictMode
+      });
+    }
   }
 
   return store;
@@ -276,6 +338,8 @@ class FileBackedJobStore {
   #filePath;
   #encryptionKey;
   #decryptionKeys;
+  #strictPersistenceMode;
+  #strictWriteQueue = Promise.resolve();
   #records = new Map();
   #loaded = false;
   #loadPromise = null;
@@ -290,10 +354,11 @@ class FileBackedJobStore {
     reason: "initial_state"
   });
 
-  constructor({ filePath, encryptionKey, decryptionKeys }) {
+  constructor({ filePath, encryptionKey, decryptionKeys, strictPersistenceMode }) {
     this.#filePath = filePath;
     this.#encryptionKey = encryptionKey || null;
     this.#decryptionKeys = Array.isArray(decryptionKeys) ? decryptionKeys : [];
+    this.#strictPersistenceMode = Boolean(strictPersistenceMode);
   }
 
   async listByOrg(orgId) {
@@ -338,35 +403,17 @@ class FileBackedJobStore {
       };
     }
 
-    const key = recordKey(orgId, normalizedJob.id);
-    const existing = this.#records.get(key);
-
-    if (!existing && normalizedJob.status !== "draft") {
-      return {
-        ok: false,
-        status: 409,
-        error: "New jobs must start in draft status",
-        persistence: clone(this.#lastPersistence)
-      };
+    if (this.#strictPersistenceMode) {
+      return this.#runStrictUpsert(orgId, normalizedJob);
     }
 
-    if (existing && !isValidStatusTransition(existing.job.status, normalizedJob.status)) {
-      return {
-        ok: false,
-        status: 409,
-        error: `Invalid status transition: ${existing.job.status} -> ${normalizedJob.status}`,
-        persistence: clone(this.#lastPersistence)
-      };
+    const validation = this.#validateUpsert(orgId, normalizedJob);
+    if (!validation.ok) {
+      return validation.result;
     }
 
-    this.#records.set(key, {
-      orgId,
-      job: normalizedJob,
-      updatedAt: new Date().toISOString(),
-      encryptedFallback: null
-    });
-
-    const persistence = await this.#persist();
+    this.#records.set(validation.key, this.#createRecord(orgId, normalizedJob));
+    const persistence = await this.#persist(this.#records);
 
     return {
       ok: true,
@@ -374,6 +421,94 @@ class FileBackedJobStore {
       job: clone(normalizedJob),
       persistence
     };
+  }
+
+  getPersistenceSnapshot() {
+    return clone(this.#lastPersistence);
+  }
+
+  async getReadinessStatus() {
+    await this.#ensureLoaded();
+    return {
+      persistence: clone(this.#lastPersistence)
+    };
+  }
+
+  #createRecord(orgId, job) {
+    return {
+      orgId,
+      job,
+      updatedAt: new Date().toISOString(),
+      encryptedFallback: null
+    };
+  }
+
+  #validateUpsert(orgId, normalizedJob) {
+    const key = recordKey(orgId, normalizedJob.id);
+    const existing = this.#records.get(key);
+
+    if (!existing && normalizedJob.status !== "draft") {
+      return {
+        ok: false,
+        result: {
+          ok: false,
+          status: 409,
+          error: "New jobs must start in draft status",
+          persistence: clone(this.#lastPersistence)
+        }
+      };
+    }
+
+    if (existing && !isValidStatusTransition(existing.job.status, normalizedJob.status)) {
+      return {
+        ok: false,
+        result: {
+          ok: false,
+          status: 409,
+          error: `Invalid status transition: ${existing.job.status} -> ${normalizedJob.status}`,
+          persistence: clone(this.#lastPersistence)
+        }
+      };
+    }
+
+    return {
+      ok: true,
+      key
+    };
+  }
+
+  async #runStrictUpsert(orgId, normalizedJob) {
+    const operation = this.#strictWriteQueue.then(async () => {
+      const validation = this.#validateUpsert(orgId, normalizedJob);
+      if (!validation.ok) {
+        return validation.result;
+      }
+
+      const candidateRecords = new Map(this.#records);
+      candidateRecords.set(validation.key, this.#createRecord(orgId, normalizedJob));
+
+      const persistence = await this.#persist(candidateRecords);
+      if (!persistence.persisted) {
+        return {
+          ok: false,
+          status: 503,
+          error: `Durable persistence required in strict mode (${persistence.reason})`,
+          persistence
+        };
+      }
+
+      this.#records = candidateRecords;
+
+      return {
+        ok: true,
+        status: 200,
+        job: clone(normalizedJob),
+        persistence
+      };
+    });
+
+    this.#strictWriteQueue = operation.then(() => undefined, () => undefined);
+    return operation;
   }
 
   async #ensureLoaded() {
@@ -401,33 +536,18 @@ class FileBackedJobStore {
       const records = new Map();
       let needsPolicyRewrite = false;
       for (const entry of parsed.jobs) {
-        if (!entry || typeof entry !== "object") {
-          continue;
-        }
-
-        const hydrated = hydratePersistedJob(entry.job, {
+        const resolved = deserializePersistedRecord(entry, {
           encryptionKey: this.#encryptionKey,
           decryptionKeys: this.#decryptionKeys
         });
-        const orgId = sanitizeOrgId(entry.orgId);
-        const sourceTranscript = sanitizeString(hydrated.job?.rawTranscript, 16_000) || "";
-        const job = normalizeJob(hydrated.job);
-        if (!orgId || !job) {
+        if (!resolved.record) {
           continue;
         }
-        if (sourceTranscript !== job.rawTranscript) {
-          needsPolicyRewrite = true;
-        }
-        if (hydrated.needsEncryptionRewrite) {
+        if (resolved.needsPolicyRewrite) {
           needsPolicyRewrite = true;
         }
 
-        records.set(recordKey(orgId, job.id), {
-          orgId,
-          job,
-          updatedAt: sanitizeString(entry.updatedAt, 64) || "",
-          encryptedFallback: hydrated.encryptedFallback
-        });
+        records.set(recordKey(resolved.record.orgId, resolved.record.job.id), resolved.record);
       }
 
       this.#records = records;
@@ -473,10 +593,11 @@ class FileBackedJobStore {
     });
   }
 
-  async #persist() {
+  async #persist(records) {
+    const sourceRecords = records instanceof Map ? records : this.#records;
     const payload = {
       version: 1,
-      jobs: Array.from(this.#records.values(), (record) =>
+      jobs: Array.from(sourceRecords.values(), (record) =>
         serializeRecordForPersistence(record, this.#encryptionKey)
       )
     };
@@ -536,6 +657,38 @@ function readRequestBodyLimit(value) {
   }
 
   return Math.floor(parsed);
+}
+
+function readBooleanFlag(value) {
+  if (typeof value !== "string") {
+    return false;
+  }
+
+  const normalized = value.trim().toLowerCase();
+  return normalized === "1" || normalized === "true" || normalized === "yes" || normalized === "on";
+}
+
+function readStorageMode(value) {
+  if (typeof value !== "string") {
+    return "snapshot";
+  }
+
+  const normalized = value.trim().toLowerCase();
+  return normalized === "journal" ? "journal" : "snapshot";
+}
+
+function readStorageCompactionLimit(value, fallback, { min, max }) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) {
+    return fallback;
+  }
+
+  const rounded = Math.floor(parsed);
+  if (rounded < min || rounded > max) {
+    return fallback;
+  }
+
+  return rounded;
 }
 
 function readEncryptionKey(value) {
@@ -637,6 +790,39 @@ function hydratePersistedJob(rawJob, { encryptionKey, decryptionKeys }) {
     job,
     needsEncryptionRewrite,
     encryptedFallback: Object.keys(encryptedFallback).length > 0 ? encryptedFallback : null
+  };
+}
+
+function deserializePersistedRecord(entry, { encryptionKey, decryptionKeys }) {
+  if (!entry || typeof entry !== "object") {
+    return {
+      record: null,
+      needsPolicyRewrite: false
+    };
+  }
+
+  const hydrated = hydratePersistedJob(entry.job, {
+    encryptionKey,
+    decryptionKeys
+  });
+  const orgId = sanitizeOrgId(entry.orgId);
+  const sourceTranscript = sanitizeString(hydrated.job?.rawTranscript, 16_000) || "";
+  const job = normalizeJob(hydrated.job);
+  if (!orgId || !job) {
+    return {
+      record: null,
+      needsPolicyRewrite: false
+    };
+  }
+
+  return {
+    record: {
+      orgId,
+      job,
+      updatedAt: sanitizeString(entry.updatedAt, 64) || "",
+      encryptedFallback: hydrated.encryptedFallback
+    },
+    needsPolicyRewrite: sourceTranscript !== job.rawTranscript || hydrated.needsEncryptionRewrite
   };
 }
 

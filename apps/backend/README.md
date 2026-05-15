@@ -4,7 +4,7 @@ Backend authority baseline for jobs with:
 
 - Bearer-token auth
 - Org scoping on all job endpoints
-- File-backed persistence with in-memory fallback behavior
+- Selectable snapshot/journal persistence with in-memory state and durability metadata
 - Provider pipeline endpoints for transcription and structured extraction
 
 ## Run
@@ -41,6 +41,7 @@ If `x-tradeflow-org` does not match the token org, request is denied.
 ## API
 
 - `GET /health`
+- `GET /health/ready`
 - `GET /api/jobs`
 - `GET /api/jobs/:id`
 - `PUT /api/jobs/:id`
@@ -55,11 +56,26 @@ Data file defaults to:
 
 - `apps/backend/data/jobs.json`
 
-Durability hardening:
+Storage modes:
 
-- Job snapshots are written atomically (temp file + rename).
+- `TRADEFLOW_BACKEND_STORAGE_MODE=snapshot` (default): writes full snapshots atomically (temp file + rename).
+- `TRADEFLOW_BACKEND_STORAGE_MODE=journal`: writes append-only WAL entries and checkpoints back into snapshot format during compaction.
+- Journal mode bootstraps from the same snapshot file used by snapshot mode, then replays WAL entries on startup.
+- WAL file path is configurable via `TRADEFLOW_BACKEND_STORAGE_LOG_FILE` (default `${TRADEFLOW_BACKEND_DATA_FILE}.wal.jsonl`).
+- Compaction thresholds are configurable via `TRADEFLOW_BACKEND_STORAGE_COMPACTION_MAX_OPS` (default `500`) and `TRADEFLOW_BACKEND_STORAGE_COMPACTION_MAX_BYTES` (default `5242880`).
 - Corrupt snapshot files are quarantined on startup as `jobs.json.corrupt-*` and the service recovers with an empty in-memory state.
 - Transcript persistence is policy-driven and defaults to scrubbed storage (`TRADEFLOW_BACKEND_TRANSCRIPT_POLICY=scrubbed`).
+
+Durability hardening:
+
+- `TRADEFLOW_BACKEND_PERSISTENCE_STRICT_MODE=false` (default) preserves existing behavior: writes can succeed with degraded persistence metadata when durable write fails.
+- `TRADEFLOW_BACKEND_PERSISTENCE_STRICT_MODE=true` enables fail-closed durability writes: `PUT /api/jobs/:id` returns `503` and does not advance in-memory state when durable write fails.
+- Strict-mode write/readiness semantics apply in both `snapshot` and `journal` storage modes.
+
+Readiness endpoints:
+
+- `GET /health` remains a compatibility/status endpoint and always responds `200` with persistence metadata.
+- `GET /health/ready` is the strict durability readiness probe: returns `503` when strict mode is on and persistence is degraded; returns `200` otherwise.
 
 Encryption-at-rest (optional):
 
@@ -115,8 +131,13 @@ Strict-mode hardening (`TRADEFLOW_PROVIDER_STRICT_MODE=true`):
 - `TRADEFLOW_OPENAI_MODEL` (optional, default `gpt-4o-mini`)
 - `TRADEFLOW_OPENAI_TIMEOUT_MS` (optional)
 - `TRADEFLOW_PROVIDER_STRICT_MODE` (optional, default `false`; set `true` for fail-closed provider behavior in production-hardening rollouts)
+- `TRADEFLOW_BACKEND_PERSISTENCE_STRICT_MODE` (optional, default `false`; set `true` for fail-closed backend writes when durable persistence is degraded)
 - `TRADEFLOW_BACKEND_PORT`
 - `TRADEFLOW_BACKEND_DATA_FILE`
+- `TRADEFLOW_BACKEND_STORAGE_MODE` (optional, default `snapshot`; set `journal` for WAL + checkpoint storage mode)
+- `TRADEFLOW_BACKEND_STORAGE_LOG_FILE` (optional, default `${TRADEFLOW_BACKEND_DATA_FILE}.wal.jsonl`)
+- `TRADEFLOW_BACKEND_STORAGE_COMPACTION_MAX_OPS` (optional, default `500`)
+- `TRADEFLOW_BACKEND_STORAGE_COMPACTION_MAX_BYTES` (optional, default `5242880`)
 - `TRADEFLOW_REQUEST_BODY_LIMIT_BYTES` (optional, default `12000000`)
 - `TRADEFLOW_AUTH_TOKENS` (JSON object mapping token => orgId or `{orgId,userId}`)
 - `TRADEFLOW_BACKEND_TRANSCRIPT_POLICY` (optional, `scrubbed` default; set `store` only when explicitly needed)
