@@ -26,29 +26,56 @@ function makeJob(overrides = {}) {
   };
 }
 
-test("provider pipeline returns validated provider transcript", async () => {
+test("provider pipeline maps Deepgram response into validated transcript", async () => {
+  const calls = [];
   const pipeline = createProviderPipeline({
     env: {
-      TRADEFLOW_TRANSCRIPTION_PROVIDER_URL: "https://provider.test/transcribe"
+      TRADEFLOW_DEEPGRAM_API_KEY: "deepgram-key",
+      TRADEFLOW_DEEPGRAM_MODEL: "nova-3",
+      TRADEFLOW_DEEPGRAM_LANGUAGE: "en"
     },
-    fetchImpl: async () => createJsonResponse(200, { transcript: "  normalized transcript  " })
+    fetchImpl: async (url, init = {}) => {
+      calls.push({ url, init });
+      return createJsonResponse(200, {
+        results: {
+          channels: [
+            {
+              alternatives: [
+                { transcript: "  repaired outdoor faucet and tested pressure  " }
+              ]
+            }
+          ]
+        }
+      });
+    }
   });
 
   const result = await pipeline.transcribe({
-    transcript: "raw"
+    audioBase64: Buffer.from("fake-audio-bytes").toString("base64"),
+    mimeType: "audio/wav"
   });
 
-  assert.equal(result.transcript, "normalized transcript");
+  assert.equal(result.transcript, "repaired outdoor faucet and tested pressure");
   assert.equal(result.meta.usedFallback, false);
   assert.equal(result.meta.source, "provider");
+  assert.match(result.meta.reason, /deepgram/);
+
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].url, /^https:\/\/api\.deepgram\.com\/v1\/listen\?/);
+  assert.match(calls[0].url, /model=nova-3/);
+  assert.match(calls[0].url, /language=en/);
+  assert.equal(calls[0].init.headers.Authorization, "Token deepgram-key");
+  assert.equal(calls[0].init.headers["Content-Type"], "audio/wav");
 });
 
-test("provider pipeline falls back to input transcript when provider output is invalid", async () => {
+test("provider pipeline falls back to input transcript when Deepgram fails", async () => {
   const pipeline = createProviderPipeline({
     env: {
-      TRADEFLOW_TRANSCRIPTION_PROVIDER_URL: "https://provider.test/transcribe"
+      TRADEFLOW_DEEPGRAM_API_KEY: "deepgram-key"
     },
-    fetchImpl: async () => createJsonResponse(200, { value: "not-supported" })
+    fetchImpl: async () => {
+      throw new Error("deepgram down");
+    }
   });
 
   const result = await pipeline.transcribe({
@@ -60,21 +87,33 @@ test("provider pipeline falls back to input transcript when provider output is i
   assert.equal(result.meta.source, "transcript_input");
 });
 
-test("provider pipeline validates extraction provider output", async () => {
+test("provider pipeline maps OpenAI structured output into validated extraction", async () => {
+  const calls = [];
   const pipeline = createProviderPipeline({
     env: {
-      TRADEFLOW_EXTRACTION_PROVIDER_URL: "https://provider.test/extract"
+      TRADEFLOW_OPENAI_API_KEY: "openai-key",
+      TRADEFLOW_OPENAI_MODEL: "gpt-4o-mini"
     },
-    fetchImpl: async () =>
-      createJsonResponse(200, {
-        summary: " Completed faucet repair ",
-        lineItems: [
-          { description: " Labor ", quantity: "2", unitPrice: "95" },
-          { description: "Parts", quantity: 1, unitPrice: "$28.50" }
-        ],
-        recommendedFollowUp: " Check pressure next visit ",
-        customerMessage: "Hi Sarah, this is complete."
-      })
+    fetchImpl: async (url, init = {}) => {
+      calls.push({ url, init });
+      return createJsonResponse(200, {
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                summary: " Completed faucet repair ",
+                lineItems: [
+                  { description: " Labor ", quantity: 2, unitPrice: 95 },
+                  { description: "Parts", quantity: 1, unitPrice: 28.5 }
+                ],
+                recommendedFollowUp: " Check pressure next visit ",
+                customerMessage: "Hi Sarah, this is complete."
+              })
+            }
+          }
+        ]
+      });
+    }
   });
 
   const result = await pipeline.extract({
@@ -83,20 +122,39 @@ test("provider pipeline validates extraction provider output", async () => {
   });
 
   assert.equal(result.meta.usedFallback, false);
+  assert.equal(result.meta.source, "provider");
+  assert.match(result.meta.reason, /openai/);
   assert.equal(result.extraction.summary, "Completed faucet repair");
   assert.equal(result.extraction.lineItems.length, 2);
   assert.equal(result.extraction.lineItems[0].total, 190);
   assert.equal(result.extraction.lineItems[1].total, 28.5);
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "https://api.openai.com/v1/chat/completions");
+  assert.equal(calls[0].init.headers.Authorization, "Bearer openai-key");
+
+  const body = JSON.parse(calls[0].init.body);
+  assert.equal(body.model, "gpt-4o-mini");
+  assert.equal(body.response_format.type, "json_schema");
+  assert.equal(body.response_format.json_schema.strict, true);
 });
 
-test("provider pipeline falls back to heuristic extraction when provider shape is invalid", async () => {
+test("provider pipeline falls back to heuristic extraction when OpenAI output is invalid", async () => {
   const pipeline = createProviderPipeline({
     env: {
-      TRADEFLOW_EXTRACTION_PROVIDER_URL: "https://provider.test/extract"
+      TRADEFLOW_OPENAI_API_KEY: "openai-key"
     },
     fetchImpl: async () =>
       createJsonResponse(200, {
-        summary: "missing fields"
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                summary: "missing required fields"
+              })
+            }
+          }
+        ]
       })
   });
 
@@ -109,4 +167,31 @@ test("provider pipeline falls back to heuristic extraction when provider shape i
   assert.equal(result.meta.source, "heuristic_fallback");
   assert.ok(Array.isArray(result.extraction.lineItems));
   assert.ok(result.extraction.lineItems.length >= 1);
+});
+
+test("provider pipeline keeps legacy extraction provider compatibility when OpenAI is unset", async () => {
+  const pipeline = createProviderPipeline({
+    env: {
+      TRADEFLOW_EXTRACTION_PROVIDER_URL: "https://legacy-provider.test/extract",
+      TRADEFLOW_EXTRACTION_PROVIDER_KEY: "legacy-key"
+    },
+    fetchImpl: async () =>
+      createJsonResponse(200, {
+        summary: "Legacy output",
+        lineItems: [
+          { description: "Labor", quantity: 1, unitPrice: 95 }
+        ],
+        recommendedFollowUp: "No follow-up needed.",
+        customerMessage: "Done."
+      })
+  });
+
+  const result = await pipeline.extract({
+    job: makeJob(),
+    transcript: "Labor took one hour."
+  });
+
+  assert.equal(result.meta.usedFallback, false);
+  assert.equal(result.extraction.summary, "Legacy output");
+  assert.equal(result.extraction.lineItems[0].total, 95);
 });

@@ -57,31 +57,47 @@ Data file defaults to:
 
 ## Provider pipeline behavior
 
-- Provider responses are schema-validated before being returned to web clients.
-- Invalid or unavailable transcription provider output falls back to request transcript when transcript input is present (audio-only requests still require provider success).
-- Invalid or unavailable extraction provider output falls back to deterministic heuristic extraction.
+Selected stack (Task A Option 2):
 
+- `POST /api/providers/transcribe`: Deepgram STT (`/v1/listen`) when audio payload is present
+- `POST /api/providers/extract`: OpenAI Chat Completions Structured Outputs (`response_format: json_schema`, `strict: true`)
 
-Credential bootstrap:
+Fallback behavior is preserved:
+
+- If provider output is invalid/unavailable and transcript text exists, transcription falls back to input transcript.
+- Extraction falls back to deterministic heuristic extraction.
+- Legacy generic provider endpoint env vars remain supported during migration.
+
+## Credential bootstrap
 
 1. Copy `backend/.env.example` to a local `.env` (do not commit it).
-2. Fill provider URLs/keys for transcription and extraction.
+2. Fill provider URLs/keys for Deepgram + OpenAI.
 3. Export env vars in your shell before `npm start`.
 
 ## Environment variables
 
+- `TRADEFLOW_DEEPGRAM_API_KEY`
+- `TRADEFLOW_DEEPGRAM_URL` (optional, default `https://api.deepgram.com/v1/listen`)
+- `TRADEFLOW_DEEPGRAM_MODEL` (optional, default `nova-3`)
+- `TRADEFLOW_DEEPGRAM_LANGUAGE` (optional)
+- `TRADEFLOW_DEEPGRAM_SMART_FORMAT` (optional, default `true`)
+- `TRADEFLOW_DEEPGRAM_TIMEOUT_MS` (optional)
+- `TRADEFLOW_OPENAI_API_KEY`
+- `TRADEFLOW_OPENAI_URL` (optional, default `https://api.openai.com/v1/chat/completions`)
+- `TRADEFLOW_OPENAI_MODEL` (optional, default `gpt-4o-mini`)
+- `TRADEFLOW_OPENAI_TIMEOUT_MS` (optional)
 - `TRADEFLOW_BACKEND_PORT`
 - `TRADEFLOW_BACKEND_DATA_FILE`
 - `TRADEFLOW_REQUEST_BODY_LIMIT_BYTES` (optional, default `12000000`)
 - `TRADEFLOW_AUTH_TOKENS` (JSON object mapping token => orgId or `{orgId,userId}`)
+
+Legacy compatibility vars (optional during migration):
+
 - `TRADEFLOW_TRANSCRIPTION_PROVIDER_URL`
 - `TRADEFLOW_TRANSCRIPTION_PROVIDER_KEY`
-- `TRADEFLOW_TRANSCRIPTION_PROVIDER_AUTH_HEADER` (optional, default `Authorization`)
-- `TRADEFLOW_TRANSCRIPTION_PROVIDER_TIMEOUT_MS` (optional)
+- `TRADEFLOW_TRANSCRIPTION_PROVIDER_AUTH_HEADER`
+- `TRADEFLOW_TRANSCRIPTION_PROVIDER_TIMEOUT_MS`
 - `TRADEFLOW_EXTRACTION_PROVIDER_URL`
 - `TRADEFLOW_EXTRACTION_PROVIDER_KEY`
-- `TRADEFLOW_EXTRACTION_PROVIDER_AUTH_HEADER` (optional, default `Authorization`)
-- `TRADEFLOW_EXTRACTION_PROVIDER_TIMEOUT_MS` (optional)
-
-
-
+- `TRADEFLOW_EXTRACTION_PROVIDER_AUTH_HEADER`
+- `TRADEFLOW_EXTRACTION_PROVIDER_TIMEOUT_MS`

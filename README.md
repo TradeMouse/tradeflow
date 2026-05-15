@@ -84,17 +84,23 @@ Current limitation: approve updates workflow state only; no external send channe
 
 Optional backend env configuration for live providers:
 
-Use ackend/.env.example as the local credential template (copy to an untracked local .env).
+Use `backend/.env.example` as the local credential template (copy to an untracked local `.env`).
 
-- `TRADEFLOW_TRANSCRIPTION_PROVIDER_URL`
-- `TRADEFLOW_TRANSCRIPTION_PROVIDER_KEY`
-- `TRADEFLOW_TRANSCRIPTION_PROVIDER_AUTH_HEADER` (optional, defaults to `Authorization`)
-- `TRADEFLOW_TRANSCRIPTION_PROVIDER_TIMEOUT_MS` (optional)
-- `TRADEFLOW_EXTRACTION_PROVIDER_URL`
-- `TRADEFLOW_EXTRACTION_PROVIDER_KEY`
-- `TRADEFLOW_EXTRACTION_PROVIDER_AUTH_HEADER` (optional, defaults to `Authorization`)
-- `TRADEFLOW_EXTRACTION_PROVIDER_TIMEOUT_MS` (optional)
+Selected stack (Option 2):
+
+- `TRADEFLOW_DEEPGRAM_API_KEY`
+- `TRADEFLOW_DEEPGRAM_URL` (optional, defaults to `https://api.deepgram.com/v1/listen`)
+- `TRADEFLOW_DEEPGRAM_MODEL` (optional, defaults to `nova-3`)
+- `TRADEFLOW_DEEPGRAM_LANGUAGE` (optional)
+- `TRADEFLOW_DEEPGRAM_SMART_FORMAT` (optional, defaults to `true`)
+- `TRADEFLOW_DEEPGRAM_TIMEOUT_MS` (optional)
+- `TRADEFLOW_OPENAI_API_KEY`
+- `TRADEFLOW_OPENAI_URL` (optional, defaults to `https://api.openai.com/v1/chat/completions`)
+- `TRADEFLOW_OPENAI_MODEL` (optional, defaults to `gpt-4o-mini`)
+- `TRADEFLOW_OPENAI_TIMEOUT_MS` (optional)
 - `TRADEFLOW_REQUEST_BODY_LIMIT_BYTES` (optional backend request-size ceiling, default `12000000`)
+
+Legacy compatibility env vars are still supported during migration (`TRADEFLOW_TRANSCRIPTION_PROVIDER_*` and `TRADEFLOW_EXTRACTION_PROVIDER_*`).
 
 ## Test coverage and local test execution
 
@@ -118,7 +124,7 @@ npm test
 node --test tests/*.test.js
 ```
 
-Current local run (2026-05-14): **29 passed, 0 failed**.
+Current local run (2026-05-14): **30 passed, 0 failed**.
 
 ### Run backend scaffold
 
@@ -131,6 +137,8 @@ Default backend URL: `http://localhost:4180`
 ## Handoff
 
 See `docs/NEXT_STEPS.md` for prioritized execution work (P0/P1).
+
+
 
 
 

@@ -102,5 +102,6 @@ Ship iOS + Android clients without rewriting core business logic by preserving t
 1. Scaffold `mobile/`, `backend/`, and `packages/core/`. `Completed (initial)`
 2. Move `domain` + `use-cases` into shared core and keep web green. `Completed (initial)`
 3. Stand up server-backed job repository + auth/org model. `Completed (initial)`
-4. Connect real transcription and structured extraction providers behind backend endpoints. `In Progress`
+4. Connect real transcription and structured extraction providers behind backend endpoints. `In Progress` (selected: Deepgram + OpenAI Structured Outputs).
+
 

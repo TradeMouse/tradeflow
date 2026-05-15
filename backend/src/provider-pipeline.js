@@ -5,6 +5,36 @@
 } from "../../src/adapters.js";
 
 const DEFAULT_TIMEOUT_MS = 20_000;
+const DEEPGRAM_DEFAULT_URL = "https://api.deepgram.com/v1/listen";
+const DEEPGRAM_DEFAULT_MODEL = "nova-3";
+const OPENAI_DEFAULT_URL = "https://api.openai.com/v1/chat/completions";
+const OPENAI_DEFAULT_MODEL = "gpt-4o-mini";
+
+const EXTRACTION_RESPONSE_SCHEMA = Object.freeze({
+  type: "object",
+  additionalProperties: false,
+  required: ["summary", "lineItems", "recommendedFollowUp", "customerMessage"],
+  properties: {
+    summary: { type: "string" },
+    lineItems: {
+      type: "array",
+      minItems: 1,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["description", "quantity", "unitPrice"],
+        properties: {
+          description: { type: "string" },
+          quantity: { type: "number" },
+          unitPrice: { type: "number" },
+          total: { type: "number" }
+        }
+      }
+    },
+    recommendedFollowUp: { type: "string" },
+    customerMessage: { type: "string" }
+  }
+});
 
 export class ProviderRequestError extends Error {
   constructor(statusCode, message) {
@@ -15,7 +45,26 @@ export class ProviderRequestError extends Error {
 }
 
 export function createProviderPipeline({ env = process.env, fetchImpl = globalThis.fetch } = {}) {
-  const transcriptionClient = createRemoteProviderClient({
+  const deepgramTranscriptionClient = createDeepgramTranscriptionClient({
+    fetchImpl,
+    apiKey: env.TRADEFLOW_DEEPGRAM_API_KEY,
+    url: env.TRADEFLOW_DEEPGRAM_URL,
+    model: env.TRADEFLOW_DEEPGRAM_MODEL,
+    language: env.TRADEFLOW_DEEPGRAM_LANGUAGE,
+    smartFormat: env.TRADEFLOW_DEEPGRAM_SMART_FORMAT,
+    timeoutMs: env.TRADEFLOW_DEEPGRAM_TIMEOUT_MS
+  });
+
+  const openAiExtractionClient = createOpenAiExtractionClient({
+    fetchImpl,
+    apiKey: env.TRADEFLOW_OPENAI_API_KEY,
+    url: env.TRADEFLOW_OPENAI_URL,
+    model: env.TRADEFLOW_OPENAI_MODEL,
+    timeoutMs: env.TRADEFLOW_OPENAI_TIMEOUT_MS
+  });
+
+  // Keep legacy generic endpoints as compatibility fallback while migrating.
+  const legacyTranscriptionClient = createRemoteProviderClient({
     fetchImpl,
     url: env.TRADEFLOW_TRANSCRIPTION_PROVIDER_URL,
     apiKey: env.TRADEFLOW_TRANSCRIPTION_PROVIDER_KEY,
@@ -24,7 +73,7 @@ export function createProviderPipeline({ env = process.env, fetchImpl = globalTh
     name: "transcription"
   });
 
-  const extractionClient = createRemoteProviderClient({
+  const legacyExtractionClient = createRemoteProviderClient({
     fetchImpl,
     url: env.TRADEFLOW_EXTRACTION_PROVIDER_URL,
     apiKey: env.TRADEFLOW_EXTRACTION_PROVIDER_KEY,
@@ -47,15 +96,30 @@ export function createProviderPipeline({ env = process.env, fetchImpl = globalTh
 
       let providerPayload;
       let providerReason = null;
+      let providerName = "";
 
-      if (transcriptionClient) {
+      if (audioBase64 && deepgramTranscriptionClient) {
         try {
-          providerPayload = await transcriptionClient({
+          providerPayload = await deepgramTranscriptionClient({
+            audioBase64,
+            mimeType,
+            orgId: sanitizeString(input.orgId, 128) || ""
+          });
+          providerName = "deepgram";
+        } catch (error) {
+          providerReason = reasonFromError(error);
+        }
+      }
+
+      if (providerPayload === undefined && legacyTranscriptionClient) {
+        try {
+          providerPayload = await legacyTranscriptionClient({
             transcript,
             audioBase64,
             mimeType,
             orgId: sanitizeString(input.orgId, 128) || ""
           });
+          providerName = "legacy_provider";
         } catch (error) {
           providerReason = reasonFromError(error);
         }
@@ -68,7 +132,7 @@ export function createProviderPipeline({ env = process.env, fetchImpl = globalTh
           meta: {
             source: "provider",
             usedFallback: false,
-            reason: "validated_provider_output"
+            reason: providerName ? `validated_${providerName}_output` : "validated_provider_output"
           }
         };
       }
@@ -106,14 +170,29 @@ export function createProviderPipeline({ env = process.env, fetchImpl = globalTh
 
       let providerPayload;
       let providerReason = null;
+      let providerName = "";
 
-      if (extractionClient) {
+      if (openAiExtractionClient) {
         try {
-          providerPayload = await extractionClient({
+          providerPayload = await openAiExtractionClient({
             job,
             transcript,
             orgId: sanitizeString(input.orgId, 128) || ""
           });
+          providerName = "openai";
+        } catch (error) {
+          providerReason = reasonFromError(error);
+        }
+      }
+
+      if (providerPayload === undefined && legacyExtractionClient) {
+        try {
+          providerPayload = await legacyExtractionClient({
+            job,
+            transcript,
+            orgId: sanitizeString(input.orgId, 128) || ""
+          });
+          providerName = "legacy_provider";
         } catch (error) {
           providerReason = reasonFromError(error);
         }
@@ -127,7 +206,7 @@ export function createProviderPipeline({ env = process.env, fetchImpl = globalTh
             meta: {
               source: "provider",
               usedFallback: false,
-              reason: "validated_provider_output"
+              reason: providerName ? `validated_${providerName}_output` : "validated_provider_output"
             }
           };
         } catch (error) {
@@ -149,6 +228,149 @@ export function createProviderPipeline({ env = process.env, fetchImpl = globalTh
           reason: providerReason || "provider_unavailable"
         }
       };
+    }
+  };
+}
+
+function createDeepgramTranscriptionClient({
+  fetchImpl,
+  apiKey,
+  url,
+  model,
+  language,
+  smartFormat,
+  timeoutMs
+}) {
+  if (typeof fetchImpl !== "function") {
+    return null;
+  }
+
+  const key = sanitizeString(apiKey, 2048) || "";
+  if (!key) {
+    return null;
+  }
+
+  const endpoint = sanitizeUrl(url) || DEEPGRAM_DEFAULT_URL;
+  const resolvedModel = sanitizeString(model, 128) || DEEPGRAM_DEFAULT_MODEL;
+  const resolvedLanguage = sanitizeString(language, 64) || "";
+  const resolvedSmartFormat = parseBooleanEnv(smartFormat, true);
+  const timeout = parseTimeout(timeoutMs, DEFAULT_TIMEOUT_MS);
+
+  return async ({ audioBase64, mimeType }) => {
+    const audioBuffer = decodeBase64Audio(audioBase64);
+    if (!audioBuffer || audioBuffer.length === 0) {
+      throw new Error("deepgram_audio_missing");
+    }
+
+    const requestUrl = new URL(endpoint);
+    requestUrl.searchParams.set("model", resolvedModel);
+    requestUrl.searchParams.set("smart_format", String(resolvedSmartFormat));
+    if (resolvedLanguage) {
+      requestUrl.searchParams.set("language", resolvedLanguage);
+    }
+
+    const response = await fetchWithTimeout({
+      fetchImpl,
+      timeout,
+      url: requestUrl.toString(),
+      init: {
+        method: "POST",
+        headers: {
+          "Authorization": `Token ${key}`,
+          "Content-Type": sanitizeMimeType(mimeType) || "audio/wav"
+        },
+        body: audioBuffer
+      },
+      timeoutLabel: "deepgram_timeout"
+    });
+
+    if (!response.ok) {
+      throw new Error(`deepgram_http_${response.status}`);
+    }
+
+    const json = await safeJson(response);
+    if (!json || typeof json !== "object") {
+      throw new Error("deepgram_invalid_json");
+    }
+
+    const transcript = extractDeepgramTranscript(json);
+    if (!transcript) {
+      throw new Error("deepgram_empty_transcript");
+    }
+
+    return { transcript };
+  };
+}
+
+function createOpenAiExtractionClient({
+  fetchImpl,
+  apiKey,
+  url,
+  model,
+  timeoutMs
+}) {
+  if (typeof fetchImpl !== "function") {
+    return null;
+  }
+
+  const key = sanitizeString(apiKey, 2048) || "";
+  if (!key) {
+    return null;
+  }
+
+  const endpoint = sanitizeUrl(url) || OPENAI_DEFAULT_URL;
+  const resolvedModel = sanitizeString(model, 128) || OPENAI_DEFAULT_MODEL;
+  const timeout = parseTimeout(timeoutMs, DEFAULT_TIMEOUT_MS);
+
+  return async ({ job, transcript, orgId }) => {
+    const payload = {
+      model: resolvedModel,
+      temperature: 0,
+      messages: buildOpenAiMessages({ job, transcript, orgId }),
+      response_format: {
+        type: "json_schema",
+        json_schema: {
+          name: "tradeflow_extraction",
+          strict: true,
+          schema: EXTRACTION_RESPONSE_SCHEMA
+        }
+      }
+    };
+
+    const response = await fetchWithTimeout({
+      fetchImpl,
+      timeout,
+      url: endpoint,
+      init: {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${key}`,
+          "Content-Type": "application/json",
+          "Accept": "application/json"
+        },
+        body: JSON.stringify(payload)
+      },
+      timeoutLabel: "openai_timeout"
+    });
+
+    if (!response.ok) {
+      throw new Error(`openai_http_${response.status}`);
+    }
+
+    const json = await safeJson(response);
+    if (!json || typeof json !== "object") {
+      throw new Error("openai_invalid_json");
+    }
+
+    const content = json?.choices?.[0]?.message?.content;
+    if (typeof content !== "string" || !content.trim()) {
+      throw new Error("openai_empty_content");
+    }
+
+    try {
+      return JSON.parse(content);
+    } catch {
+      throw new Error("openai_content_not_json");
     }
   };
 }
@@ -175,11 +397,6 @@ function createRemoteProviderClient({
   const timeout = parseTimeout(timeoutMs, DEFAULT_TIMEOUT_MS);
 
   return async (payload) => {
-    const controller = typeof AbortController === "function" ? new AbortController() : null;
-    const timeoutHandle = controller
-      ? setTimeout(() => controller.abort(), timeout)
-      : null;
-
     const headers = {
       "Content-Type": "application/json",
       "Accept": "application/json"
@@ -191,36 +408,53 @@ function createRemoteProviderClient({
         : token;
     }
 
-    try {
-      const response = await fetchImpl(normalizedUrl, {
+    const response = await fetchWithTimeout({
+      fetchImpl,
+      timeout,
+      url: normalizedUrl,
+      init: {
         method: "POST",
         headers,
-        body: JSON.stringify(payload),
-        signal: controller ? controller.signal : undefined
-      });
+        body: JSON.stringify(payload)
+      },
+      timeoutLabel: `${name}_timeout`
+    });
 
-      if (!response.ok) {
-        throw new Error(`${name}_http_${response.status}`);
-      }
-
-      const json = await safeJson(response);
-      if (json === undefined) {
-        throw new Error(`${name}_invalid_json`);
-      }
-
-      return json;
-    } catch (error) {
-      if (error && typeof error === "object" && error.name === "AbortError") {
-        throw new Error(`${name}_timeout`);
-      }
-
-      throw error;
-    } finally {
-      if (timeoutHandle) {
-        clearTimeout(timeoutHandle);
-      }
+    if (!response.ok) {
+      throw new Error(`${name}_http_${response.status}`);
     }
+
+    const json = await safeJson(response);
+    if (json === undefined) {
+      throw new Error(`${name}_invalid_json`);
+    }
+
+    return json;
   };
+}
+
+async function fetchWithTimeout({ fetchImpl, timeout, url, init, timeoutLabel }) {
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  const timeoutHandle = controller
+    ? setTimeout(() => controller.abort(), timeout)
+    : null;
+
+  try {
+    return await fetchImpl(url, {
+      ...init,
+      signal: controller ? controller.signal : undefined
+    });
+  } catch (error) {
+    if (error && typeof error === "object" && error.name === "AbortError") {
+      throw new Error(timeoutLabel || "request_timeout");
+    }
+
+    throw error;
+  } finally {
+    if (timeoutHandle) {
+      clearTimeout(timeoutHandle);
+    }
+  }
 }
 
 function unwrapExtractionPayload(payload) {
@@ -233,6 +467,80 @@ function unwrapExtractionPayload(payload) {
   }
 
   return payload;
+}
+
+function buildOpenAiMessages({ job, transcript, orgId }) {
+  const customerName = sanitizeString(job?.customer?.name, 256) || "Customer";
+  const tradeType = sanitizeString(job?.tradeType, 128) || "Service";
+  const laborRate = toFiniteNumber(job?.laborRate, 0);
+
+  const context = {
+    orgId: sanitizeString(orgId, 128) || "",
+    customerName,
+    tradeType,
+    laborRate,
+    transcript
+  };
+
+  return [
+    {
+      role: "system",
+      content: [
+        "You convert field-service job transcripts into structured estimate/invoice drafts.",
+        "Return only JSON that matches the supplied schema.",
+        "Line item totals should be implied by quantity * unitPrice; do not hallucinate fields."
+      ].join(" ")
+    },
+    {
+      role: "user",
+      content: JSON.stringify(context)
+    }
+  ];
+}
+
+function extractDeepgramTranscript(payload) {
+  const channels = payload?.results?.channels;
+  if (!Array.isArray(channels) || channels.length === 0) {
+    return "";
+  }
+
+  const alternatives = channels[0]?.alternatives;
+  if (!Array.isArray(alternatives) || alternatives.length === 0) {
+    return "";
+  }
+
+  return sanitizeString(alternatives[0]?.transcript, 64_000) || "";
+}
+
+function decodeBase64Audio(value) {
+  const base64 = sanitizeString(value, 12_000_000) || "";
+  if (!base64) {
+    return null;
+  }
+
+  const compact = base64.replace(/\s+/g, "");
+  if (!/^[A-Za-z0-9+/=]+$/.test(compact)) {
+    return null;
+  }
+
+  try {
+    return Buffer.from(compact, "base64");
+  } catch {
+    return null;
+  }
+}
+
+function sanitizeMimeType(value) {
+  const normalized = sanitizeString(value, 128) || "";
+  if (!normalized) {
+    return "";
+  }
+
+  if (!/^[a-z]+\/[a-z0-9.+-]+$/i.test(normalized)) {
+    return "";
+  }
+
+  return normalized.toLowerCase();
 }
 
 function normalizeFallbackJob(job, transcript) {
@@ -277,6 +585,27 @@ function sanitizeHeaderName(value) {
   }
 
   return /^[A-Za-z0-9-]+$/.test(trimmed) ? trimmed : "";
+}
+
+function parseBooleanEnv(value, defaultValue) {
+  if (typeof value === "boolean") {
+    return value;
+  }
+
+  if (typeof value !== "string") {
+    return defaultValue;
+  }
+
+  const normalized = value.trim().toLowerCase();
+  if (["1", "true", "yes", "on"].includes(normalized)) {
+    return true;
+  }
+
+  if (["0", "false", "no", "off"].includes(normalized)) {
+    return false;
+  }
+
+  return defaultValue;
 }
 
 function parseTimeout(value, fallback) {
