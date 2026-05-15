@@ -17,6 +17,7 @@ const STATUS_SEQUENCE = Object.freeze([
 ]);
 const ALLOWED_STATUS = new Set(STATUS_SEQUENCE);
 const requestBodyLimit = readRequestBodyLimit(process.env.TRADEFLOW_REQUEST_BODY_LIMIT_BYTES);
+const transcriptPersistenceMode = readTranscriptPersistenceMode(process.env.TRADEFLOW_BACKEND_TRANSCRIPT_POLICY);
 
 const port = readPort(process.env.TRADEFLOW_BACKEND_PORT ?? process.env.PORT);
 const dataFile = resolve(process.env.TRADEFLOW_BACKEND_DATA_FILE || DEFAULT_DATA_FILE);
@@ -378,15 +379,20 @@ class FileBackedJobStore {
       }
 
       const records = new Map();
+      let needsPolicyRewrite = false;
       for (const entry of parsed.jobs) {
         if (!entry || typeof entry !== "object") {
           continue;
         }
 
         const orgId = sanitizeOrgId(entry.orgId);
+        const sourceTranscript = sanitizeString(entry?.job?.rawTranscript, 16_000) || "";
         const job = normalizeJob(entry.job);
         if (!orgId || !job) {
           continue;
+        }
+        if (sourceTranscript !== job.rawTranscript) {
+          needsPolicyRewrite = true;
         }
 
         records.set(recordKey(orgId, job.id), {
@@ -402,6 +408,10 @@ class FileBackedJobStore {
         persisted: true,
         reason: "durable"
       });
+
+      if (needsPolicyRewrite) {
+        await this.#persist();
+      }
     } catch (error) {
       if (error && error.code === "ENOENT") {
         this.#records.clear();
@@ -496,6 +506,15 @@ function readRequestBodyLimit(value) {
   }
 
   return Math.floor(parsed);
+}
+
+function readTranscriptPersistenceMode(value) {
+  if (typeof value !== "string") {
+    return "scrubbed";
+  }
+
+  const normalized = value.trim().toLowerCase();
+  return normalized === "store" ? "store" : "scrubbed";
 }
 
 async function readJsonBody(request) {
@@ -640,7 +659,9 @@ function normalizeJob(rawJob) {
   const customer = normalizeCustomer(rawJob.customer);
   const tradeType = sanitizeString(rawJob.tradeType, 128);
   const laborRate = sanitizeMoney(rawJob.laborRate);
-  const rawTranscript = sanitizeString(rawJob.rawTranscript, 16_000) || "";
+  const rawTranscript = applyTranscriptPersistencePolicy(
+    sanitizeString(rawJob.rawTranscript, 16_000) || ""
+  );
   const photos = normalizePhotos(rawJob.photos);
   const status = sanitizeStatus(rawJob.status);
   const summary = sanitizeString(rawJob.summary, 16_000) || "";
@@ -761,6 +782,10 @@ function roundMoney(value) {
 
 function sanitizeOrgId(value) {
   return sanitizeString(value, 128);
+}
+
+function applyTranscriptPersistencePolicy(rawTranscript) {
+  return transcriptPersistenceMode === "store" ? rawTranscript : "";
 }
 
 function sanitizeString(value, maxLength) {

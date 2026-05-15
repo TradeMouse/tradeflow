@@ -31,7 +31,8 @@ async function startBackend({
   seedJobs = [],
   rawDataFileText = null,
   workspace = null,
-  initializeDataFile = true
+  initializeDataFile = true,
+  envOverrides = {}
 } = {}) {
   const tempDir = workspace?.tempDir || await mkdtemp(join(tmpdir(), "tradeflow-backend-test-"));
   const dataFile = workspace?.dataFile || join(tempDir, "jobs.json");
@@ -65,6 +66,7 @@ async function startBackend({
     cwd: process.cwd(),
     env: {
       ...process.env,
+      ...envOverrides,
       TRADEFLOW_BACKEND_PORT: String(port),
       TRADEFLOW_BACKEND_DATA_FILE: dataFile
     },
@@ -233,6 +235,73 @@ test("startup load is serialized so concurrent first requests preserve seeded an
     const ids = new Set((listBody.jobs || []).map((job) => job.id));
     assert.equal(ids.has("job-seeded"), true);
     assert.equal(ids.has("job-new"), true);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("backend scrubs transcripts from persisted jobs by default policy", async () => {
+  const backend = await startBackend();
+
+  try {
+    const newJob = makeJob("job-privacy-default", {
+      rawTranscript: "Sensitive customer transcript should not persist."
+    });
+
+    const saveResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(newJob.id)}`, {
+      method: "PUT",
+      headers: authHeaders(),
+      body: JSON.stringify(newJob)
+    });
+
+    assert.equal(saveResponse.status, 200);
+    const saveBody = await saveResponse.json();
+    assert.equal(saveBody.job?.rawTranscript, "");
+
+    const findResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(newJob.id)}`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+
+    assert.equal(findResponse.status, 200);
+    const findBody = await findResponse.json();
+    assert.equal(findBody.job?.rawTranscript, "");
+
+    const store = JSON.parse(await readFile(backend.workspace.dataFile, "utf8"));
+    const stored = (store.jobs || []).find((entry) => entry?.job?.id === newJob.id);
+    assert.ok(stored);
+    assert.equal(stored.job.rawTranscript, "");
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("backend allows transcript persistence when policy is explicitly set to store", async () => {
+  const backend = await startBackend({
+    envOverrides: {
+      TRADEFLOW_BACKEND_TRANSCRIPT_POLICY: "store"
+    }
+  });
+
+  try {
+    const newJob = makeJob("job-privacy-store", {
+      rawTranscript: "Keep transcript for explicit debugging mode."
+    });
+
+    const saveResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(newJob.id)}`, {
+      method: "PUT",
+      headers: authHeaders(),
+      body: JSON.stringify(newJob)
+    });
+
+    assert.equal(saveResponse.status, 200);
+    const saveBody = await saveResponse.json();
+    assert.equal(saveBody.job?.rawTranscript, "Keep transcript for explicit debugging mode.");
+
+    const store = JSON.parse(await readFile(backend.workspace.dataFile, "utf8"));
+    const stored = (store.jobs || []).find((entry) => entry?.job?.id === newJob.id);
+    assert.ok(stored);
+    assert.equal(stored.job.rawTranscript, "Keep transcript for explicit debugging mode.");
   } finally {
     await backend.stop();
   }

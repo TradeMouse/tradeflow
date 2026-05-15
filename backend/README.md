@@ -59,6 +59,7 @@ Durability hardening:
 
 - Job snapshots are written atomically (temp file + rename).
 - Corrupt snapshot files are quarantined on startup as `jobs.json.corrupt-*` and the service recovers with an empty in-memory state.
+- Transcript persistence is policy-driven and defaults to scrubbed storage (`TRADEFLOW_BACKEND_TRANSCRIPT_POLICY=scrubbed`).
 
 ## Provider pipeline behavior
 
@@ -95,6 +96,7 @@ Fallback behavior is preserved:
 - `TRADEFLOW_BACKEND_DATA_FILE`
 - `TRADEFLOW_REQUEST_BODY_LIMIT_BYTES` (optional, default `12000000`)
 - `TRADEFLOW_AUTH_TOKENS` (JSON object mapping token => orgId or `{orgId,userId}`)
+- `TRADEFLOW_BACKEND_TRANSCRIPT_POLICY` (optional, `scrubbed` default; set `store` only when explicitly needed)
 
 Legacy compatibility vars (optional during migration):
 
