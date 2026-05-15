@@ -1,10 +1,10 @@
-﻿import test from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
 import {
   HttpProviderRequestError,
   HttpStructuredExtractionProvider,
   HttpTranscriptionProvider
-} from "../src/infrastructure/http-provider-clients.js";
+} from "../apps/web/src/infrastructure/http-provider-clients.js";
 
 function createJsonResponse(status, payload) {
   return {
@@ -93,3 +93,4 @@ test("http provider client throws typed error on non-2xx response", async () => 
     }
   );
 });
+

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { HttpJobRepository } from "../src/infrastructure/http-job-repository.js";
-import { InMemoryJobRepository } from "../src/repository.js";
+import { HttpJobRepository } from "../apps/web/src/infrastructure/http-job-repository.js";
+import { InMemoryJobRepository } from "../apps/web/src/repository.js";
 
 function createFixtureJob(overrides = {}) {
   return {
@@ -400,3 +400,4 @@ test("http repository flushes queued writes before a new successful save", async
   assert.equal(repository.getPersistenceStatus().persisted, true);
   assert.equal(repository.isPersistenceDegraded(), false);
 });
+

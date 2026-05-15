@@ -5,8 +5,8 @@ Owner: tester
 
 ## Scope
 
-- `src/infrastructure/browser-storage-job-repository.js`
-- `src/app.js`
+- `apps/web/src/infrastructure/browser-storage-job-repository.js`
+- `apps/web/src/app.js`
 - `tests/persistent-repository.integration.test.js`
 
 ## Runtime Execution Summary
@@ -48,3 +48,4 @@ Commands executed from project root:
 Rationale:
 - Persistence integration and full suite both passed at runtime in the current environment.
 - Scoped remediation behavior is validated by executable test evidence, not only static inspection.
+

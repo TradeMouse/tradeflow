@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { HeuristicAIExtractionAdapter, MockTranscriptionAdapter } from "../src/adapters.js";
-import { JobStatus, calculateInvoiceTotal } from "../src/domain.js";
-import { InMemoryJobRepository } from "../src/repository.js";
-import { ApproveAndSendJobUseCase, CreateJobUseCase, ProcessJobVoiceNoteUseCase } from "../src/use-cases.js";
+import { HeuristicAIExtractionAdapter, MockTranscriptionAdapter } from "../apps/web/src/adapters.js";
+import { JobStatus, calculateInvoiceTotal } from "../apps/web/src/domain.js";
+import { InMemoryJobRepository } from "../apps/web/src/repository.js";
+import { ApproveAndSendJobUseCase, CreateJobUseCase, ProcessJobVoiceNoteUseCase } from "../apps/web/src/use-cases.js";
 
 test("processes a voice note through the job pipeline", async () => {
   const repository = new InMemoryJobRepository();
@@ -71,3 +71,4 @@ test("throws when processing an unknown job", async () => {
     /Job not found/
   );
 });
+

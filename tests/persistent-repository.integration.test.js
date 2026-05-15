@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { HeuristicAIExtractionAdapter, MockTranscriptionAdapter } from "../src/adapters.js";
-import { JobStatus } from "../src/domain.js";
-import { BrowserStorageJobRepository } from "../src/infrastructure/browser-storage-job-repository.js";
-import { ApproveAndSendJobUseCase, CreateJobUseCase, ProcessJobVoiceNoteUseCase } from "../src/use-cases.js";
+import { HeuristicAIExtractionAdapter, MockTranscriptionAdapter } from "../apps/web/src/adapters.js";
+import { JobStatus } from "../apps/web/src/domain.js";
+import { BrowserStorageJobRepository } from "../apps/web/src/infrastructure/browser-storage-job-repository.js";
+import { ApproveAndSendJobUseCase, CreateJobUseCase, ProcessJobVoiceNoteUseCase } from "../apps/web/src/use-cases.js";
 
 class FakeStorage {
   #items = new Map();
@@ -230,3 +230,4 @@ test("scrubs stored transcripts during read migration and rewrites sanitized pay
   const rewritten = JSON.parse(storage.getItem(storageKey));
   assert.equal(rewritten.jobs[0].rawTranscript, "");
 });
+

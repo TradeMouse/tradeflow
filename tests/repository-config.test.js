@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { resolveRepositoryConfig, shouldUseHttpRepository } from "../src/infrastructure/repository-config.js";
+import { resolveRepositoryConfig, shouldUseHttpRepository } from "../apps/web/src/infrastructure/repository-config.js";
 
 test("repository config defaults to http-first mode", () => {
   const config = resolveRepositoryConfig({});
@@ -27,3 +27,4 @@ test("repository config honors explicit useHttpRepository flag", () => {
   assert.equal(shouldUseHttpRepository(forcedHttpConfig), true);
   assert.equal(shouldUseHttpRepository(forcedLocalConfig), false);
 });
+

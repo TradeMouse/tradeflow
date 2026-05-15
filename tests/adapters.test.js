@@ -6,8 +6,8 @@ import {
   ProviderReadyTranscriptionAdapter,
   normalizeLineItems,
   validateAndNormalizeStructuredExtraction
-} from "../src/adapters.js";
-import { createCustomer, createJob } from "../src/domain.js";
+} from "../apps/web/src/adapters.js";
+import { createCustomer, createJob } from "../apps/web/src/domain.js";
 
 function makeJob() {
   return createJob({
@@ -128,3 +128,4 @@ test("line-item normalization helper recalculates totals deterministically", () 
   assert.equal(items[0].total, 150);
   assert.equal(items[1].total, 30);
 });
+

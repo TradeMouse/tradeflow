@@ -1,4 +1,4 @@
-﻿import test from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
@@ -63,7 +63,7 @@ async function startBackend({
 
   const port = 4700 + Math.floor(Math.random() * 800);
   const baseUrl = `http://127.0.0.1:${port}`;
-  const child = spawn(process.execPath, ["backend/src/server.js"], {
+  const child = spawn(process.execPath, ["apps/backend/src/server.js"], {
     cwd: process.cwd(),
     env: {
       ...process.env,
@@ -741,3 +741,4 @@ test("backend persists jobs durably across restarts with no temporary file leaka
     await secondBackend.stop();
   }
 });
+

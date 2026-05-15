@@ -9,7 +9,7 @@ Ship iOS + Android clients without rewriting core business logic by preserving t
 
 ## Progress update (2026-05-14)
 
-- Completed (initial slice): scaffolded `mobile/` and `backend/`.
+- Completed (initial slice): scaffolded `apps/mobile/` and `apps/backend/`.
 - Completed (initial slice): extracted shared domain/use-cases into `packages/core/` with web compatibility re-exports.
 - Completed (initial slice): stood up backend authority baseline with auth + org scoping and wired optional HTTP repository mode in web app.
 - Completed (initial slice): switched web composition to HTTP-first repository mode with explicit browser/local override support and added backend-authoritative fallback guardrail tests.
@@ -25,8 +25,8 @@ Ship iOS + Android clients without rewriting core business logic by preserving t
 
 ### 1) Phase 0: Platform scaffolding
 
-- Add `mobile/` app shell (React Native + Expo recommended).
-- Add `backend/` service (Node) for provider calls and persistence APIs.
+- Add `apps/mobile/` app shell (React Native + Expo recommended).
+- Add `apps/backend/` service (Node) for provider calls and persistence APIs.
 - Add `packages/core/` for shared domain/use-case logic used by web + mobile.
 - Done when:
   - Mobile app boots on iOS/Android simulators.
@@ -35,9 +35,9 @@ Ship iOS + Android clients without rewriting core business logic by preserving t
 
 ### 2) Phase 1: Extract shared core
 
-- Move business logic from `src/domain.js` and `src/use-cases.js` to `packages/core/`.
-- Keep `src/app.js` as a composition root that imports shared core.
-- Preserve adapter contracts in `src/adapters.js`.
+- Move business logic from `apps/web/src/domain.js` and `apps/web/src/use-cases.js` to `packages/core/`.
+- Keep `apps/web/src/app.js` as a composition root that imports shared core.
+- Preserve adapter contracts in `apps/web/src/adapters.js`.
 - Done when:
   - Web app behavior is unchanged.
   - Existing test suite still passes.
@@ -66,7 +66,7 @@ Ship iOS + Android clients without rewriting core business logic by preserving t
 
 ### 5) Phase 4: Mobile capture + approve/send flow
 
-- Implement native mic/photo capture and permission handling in `mobile/`.
+- Implement native mic/photo capture and permission handling in `apps/mobile/`.
 - Wire mobile pipeline statuses and review/approve UX to backend APIs.
 - Replace status-only approve with real outbound send channel (SMS/email).
 - Done when:
@@ -106,8 +106,9 @@ Ship iOS + Android clients without rewriting core business logic by preserving t
 
 ## Immediate execution order
 
-1. Scaffold `mobile/`, `backend/`, and `packages/core/`. `Completed (initial)`
+1. Scaffold `apps/mobile/`, `apps/backend/`, and `packages/core/`. `Completed (initial)`
 2. Move `domain` + `use-cases` into shared core and keep web green. `Completed (initial)`
 3. Stand up server-backed job repository + auth/org model. `Completed (initial)`
 4. Connect real transcription and structured extraction providers behind backend endpoints. `In Progress` (Deepgram + OpenAI Structured Outputs wiring complete; strict-mode hardening complete; remaining: live credential rollout and production validation.)
 5. Move persistence authority from HTTP fallback cache behavior to durable backend job storage implementation. `In Progress` (queue/sync, durability, transcript policy, encryption-at-rest, and key-ring rotation migration are complete; remaining: storage backend upgrade and operational readiness controls).
+
