@@ -1,5 +1,9 @@
 import { calculateInvoiceTotal } from "./domain.js";
-import { HeuristicAIExtractionAdapter, HtmlDocumentAdapter, MockTranscriptionAdapter } from "./adapters.js";
+import {
+  HtmlDocumentAdapter,
+  ProviderReadyStructuredExtractionAdapter,
+  ProviderReadyTranscriptionAdapter
+} from "./adapters.js";
 import { BrowserStorageJobRepository } from "./infrastructure/browser-storage-job-repository.js";
 import { ApproveAndSendJobUseCase, CreateJobUseCase, ProcessJobVoiceNoteUseCase } from "./use-cases.js";
 
@@ -10,11 +14,17 @@ const repository = new BrowserStorageJobRepository({
   }
 });
 const documentAdapter = new HtmlDocumentAdapter();
+const transcriptionProvider = globalThis.tradeflowProviders?.transcription;
+const extractionProvider = globalThis.tradeflowProviders?.extraction;
 const createJob = new CreateJobUseCase({ repository });
 const processJobVoiceNote = new ProcessJobVoiceNoteUseCase({
   repository,
-  transcriptionAdapter: new MockTranscriptionAdapter(),
-  aiExtractionAdapter: new HeuristicAIExtractionAdapter()
+  transcriptionAdapter: new ProviderReadyTranscriptionAdapter({
+    provider: transcriptionProvider
+  }),
+  aiExtractionAdapter: new ProviderReadyStructuredExtractionAdapter({
+    provider: extractionProvider
+  })
 });
 const approveAndSendJob = new ApproveAndSendJobUseCase({ repository });
 

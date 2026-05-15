@@ -15,10 +15,38 @@ const numberWords = new Map([
   ["eighty five", 85]
 ]);
 
+const NO_FOLLOW_UP = "No follow-up needed.";
+const EXTRACTION_REQUIRED_FIELDS = [
+  "summary",
+  "lineItems",
+  "recommendedFollowUp",
+  "customerMessage"
+];
+const EXTRACTION_OPTIONAL_FIELDS = ["total"];
+const LINE_ITEM_REQUIRED_FIELDS = ["description", "quantity", "unitPrice"];
+const LINE_ITEM_OPTIONAL_FIELDS = ["total"];
+
 export class MockTranscriptionAdapter {
   async transcribe({ transcript }) {
     await wait(250);
     return transcript.trim();
+  }
+}
+
+export class ProviderReadyTranscriptionAdapter {
+  constructor({ provider } = {}) {
+    this.provider = provider;
+    this.fallback = new MockTranscriptionAdapter();
+  }
+
+  async transcribe({ transcript }) {
+    const rawTranscript = coerceString(transcript);
+    const providerResult = await callTranscriptionProvider(this.provider, { transcript: rawTranscript });
+    const validation = validateTranscriptionOutput(providerResult);
+    if (validation.ok) {
+      return validation.value;
+    }
+    return this.fallback.transcribe({ transcript: rawTranscript });
   }
 }
 
@@ -64,6 +92,28 @@ export class HeuristicAIExtractionAdapter {
   }
 }
 
+export class ProviderReadyStructuredExtractionAdapter {
+  constructor({ provider, fallbackAdapter } = {}) {
+    this.provider = provider;
+    this.fallbackAdapter = fallbackAdapter || new HeuristicAIExtractionAdapter();
+  }
+
+  async extract({ job, transcript }) {
+    const fallbackDraft = () => this.fallbackAdapter.extract({ job, transcript });
+    const providerResult = await callStructuredExtractionProvider(this.provider, { job, transcript });
+
+    if (providerResult === undefined) {
+      return fallbackDraft();
+    }
+
+    try {
+      return validateAndNormalizeStructuredExtraction(providerResult);
+    } catch {
+      return fallbackDraft();
+    }
+  }
+}
+
 export class HtmlDocumentAdapter {
   formatCurrency(value) {
     return new Intl.NumberFormat("en-US", {
@@ -72,6 +122,214 @@ export class HtmlDocumentAdapter {
       maximumFractionDigits: 0
     }).format(value);
   }
+}
+
+export function validateTranscriptionOutput(payload) {
+  if (typeof payload === "string") {
+    const clean = payload.trim();
+    if (clean) {
+      return { ok: true, value: clean };
+    }
+    return { ok: false, reason: "Transcription string is empty." };
+  }
+
+  if (isObject(payload)) {
+    const transcript = typeof payload.transcript === "string"
+      ? payload.transcript
+      : payload.text;
+    if (typeof transcript === "string" && transcript.trim()) {
+      return { ok: true, value: transcript.trim() };
+    }
+  }
+
+  return { ok: false, reason: "Transcription output did not match expected schema." };
+}
+
+export function validateAndNormalizeStructuredExtraction(payload) {
+  const parsedPayload = parseStructuredExtractionPayload(payload);
+  const requiredFields = new Set(EXTRACTION_REQUIRED_FIELDS);
+  const allowedFields = new Set([...EXTRACTION_REQUIRED_FIELDS, ...EXTRACTION_OPTIONAL_FIELDS]);
+
+  for (const key of Object.keys(parsedPayload)) {
+    if (!allowedFields.has(key)) {
+      throw new Error(`Unexpected extraction field: ${key}`);
+    }
+  }
+
+  for (const key of requiredFields) {
+    if (!(key in parsedPayload)) {
+      throw new Error(`Missing extraction field: ${key}`);
+    }
+  }
+
+  const summary = normalizeTextField(parsedPayload.summary, "summary");
+  const recommendedFollowUp = normalizeTextField(parsedPayload.recommendedFollowUp, "recommendedFollowUp", {
+    allowEmpty: true,
+    emptyFallback: NO_FOLLOW_UP
+  });
+  const customerMessage = normalizeTextField(parsedPayload.customerMessage, "customerMessage");
+  const lineItems = normalizeLineItems(parsedPayload.lineItems);
+
+  if ("total" in parsedPayload) {
+    coerceFiniteNumber(parsedPayload.total, "total");
+  }
+
+  return {
+    summary,
+    lineItems,
+    recommendedFollowUp,
+    customerMessage
+  };
+}
+
+export function parseStructuredExtractionPayload(payload) {
+  if (typeof payload === "string") {
+    try {
+      const parsed = JSON.parse(payload);
+      if (!isObject(parsed)) {
+        throw new Error("Extraction payload JSON must be an object.");
+      }
+      return parsed;
+    } catch (error) {
+      throw new Error(`Invalid structured extraction JSON: ${error.message}`);
+    }
+  }
+
+  if (!isObject(payload)) {
+    throw new Error("Structured extraction payload must be an object.");
+  }
+
+  return payload;
+}
+
+export function normalizeLineItems(lineItems) {
+  if (!Array.isArray(lineItems) || lineItems.length === 0) {
+    throw new Error("lineItems must be a non-empty array.");
+  }
+
+  return lineItems.map((item, index) => normalizeLineItem(item, index));
+}
+
+function normalizeLineItem(item, index) {
+  if (!isObject(item)) {
+    throw new Error(`lineItems[${index}] must be an object.`);
+  }
+
+  const requiredFields = new Set(LINE_ITEM_REQUIRED_FIELDS);
+  const allowedFields = new Set([...LINE_ITEM_REQUIRED_FIELDS, ...LINE_ITEM_OPTIONAL_FIELDS]);
+
+  for (const key of Object.keys(item)) {
+    if (!allowedFields.has(key)) {
+      throw new Error(`Unexpected line item field: ${key}`);
+    }
+  }
+
+  for (const key of requiredFields) {
+    if (!(key in item)) {
+      throw new Error(`Missing line item field: ${key}`);
+    }
+  }
+
+  const description = normalizeTextField(item.description, `lineItems[${index}].description`);
+  const quantity = coerceFiniteNumber(item.quantity, `lineItems[${index}].quantity`);
+  const unitPrice = coerceFiniteNumber(item.unitPrice, `lineItems[${index}].unitPrice`);
+
+  if ("total" in item) {
+    coerceFiniteNumber(item.total, `lineItems[${index}].total`);
+  }
+
+  return createLineItem({
+    description,
+    quantity,
+    unitPrice
+  });
+}
+
+async function callTranscriptionProvider(provider, input) {
+  if (!provider) {
+    return undefined;
+  }
+
+  try {
+    if (typeof provider === "function") {
+      return await provider(input);
+    }
+
+    if (typeof provider.transcribe === "function") {
+      return await provider.transcribe(input);
+    }
+  } catch {
+    return undefined;
+  }
+
+  return undefined;
+}
+
+async function callStructuredExtractionProvider(provider, input) {
+  if (!provider) {
+    return undefined;
+  }
+
+  try {
+    if (typeof provider === "function") {
+      return await provider(input);
+    }
+
+    if (typeof provider.extract === "function") {
+      return await provider.extract(input);
+    }
+  } catch {
+    return undefined;
+  }
+
+  return undefined;
+}
+
+function normalizeTextField(value, fieldName, { allowEmpty = false, emptyFallback = "" } = {}) {
+  if (typeof value !== "string") {
+    throw new Error(`${fieldName} must be a string.`);
+  }
+
+  const normalized = value.trim();
+  if (!normalized && !allowEmpty) {
+    throw new Error(`${fieldName} cannot be empty.`);
+  }
+
+  if (!normalized) {
+    return emptyFallback;
+  }
+
+  return normalized;
+}
+
+function coerceFiniteNumber(value, fieldName) {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value;
+  }
+
+  if (typeof value === "string") {
+    const sanitized = value.replace(/\$/g, "").replace(/,/g, "").trim();
+    const parsed = Number(sanitized);
+    if (sanitized && Number.isFinite(parsed)) {
+      return parsed;
+    }
+  }
+
+  throw new Error(`${fieldName} must be a finite number.`);
+}
+
+function coerceString(value) {
+  if (typeof value === "string") {
+    return value;
+  }
+  if (value === null || value === undefined) {
+    return "";
+  }
+  return String(value);
+}
+
+function isObject(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
 function extractLaborHours(transcript) {
@@ -112,7 +370,7 @@ function summarizeWork(transcript) {
 
 function extractFollowUp(transcript) {
   const match = transcript.match(/recommend(?:ed)?\s+([^.!?]+)/i);
-  if (!match) return "No follow-up needed.";
+  if (!match) return NO_FOLLOW_UP;
   return sentenceCase(match[1].trim());
 }
 
@@ -123,7 +381,7 @@ function buildCustomerMessage({ customerName, summary, followUp, total }) {
     currency: "USD",
     maximumFractionDigits: 0
   }).format(total);
-  const followUpText = followUp === "No follow-up needed." ? "" : ` I also recommend: ${followUp.toLowerCase()}.`;
+  const followUpText = followUp === NO_FOLLOW_UP ? "" : ` I also recommend: ${followUp.toLowerCase()}.`;
   return `Hi ${firstName}, the job is complete. ${summary}. Total comes to ${totalText}.${followUpText}`;
 }
 
