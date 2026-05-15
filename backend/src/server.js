@@ -1,7 +1,8 @@
-import { createServer } from "node:http";
+﻿import { createServer } from "node:http";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createProviderPipeline, ProviderRequestError } from "./provider-pipeline.js";
 
 const DEFAULT_PORT = 4180;
 const moduleDirectory = dirname(fileURLToPath(import.meta.url));
@@ -15,10 +16,12 @@ const STATUS_SEQUENCE = Object.freeze([
   "approved"
 ]);
 const ALLOWED_STATUS = new Set(STATUS_SEQUENCE);
+const requestBodyLimit = readRequestBodyLimit(process.env.TRADEFLOW_REQUEST_BODY_LIMIT_BYTES);
 
 const port = readPort(process.env.TRADEFLOW_BACKEND_PORT ?? process.env.PORT);
 const dataFile = resolve(process.env.TRADEFLOW_BACKEND_DATA_FILE || DEFAULT_DATA_FILE);
 const tokenMap = resolveAuthTokenMap(process.env.TRADEFLOW_AUTH_TOKENS);
+const providerPipeline = createProviderPipeline({ env: process.env, fetchImpl: globalThis.fetch });
 let store = null;
 
 const server = createServer(async (request, response) => {
@@ -39,6 +42,26 @@ const server = createServer(async (request, response) => {
         service: "tradeflow-backend",
         time: new Date().toISOString()
       });
+      return;
+    }
+
+    if (url.pathname === "/api/providers/transcribe") {
+      if (request.method !== "POST") {
+        writeJson(response, 405, { error: "Method not allowed" });
+        return;
+      }
+
+      await handleProviderTranscriptionRequest(request, response);
+      return;
+    }
+
+    if (url.pathname === "/api/providers/extract") {
+      if (request.method !== "POST") {
+        writeJson(response, 405, { error: "Method not allowed" });
+        return;
+      }
+
+      await handleProviderExtractionRequest(request, response);
       return;
     }
 
@@ -142,6 +165,88 @@ server.listen(port, () => {
   console.log(`persistence file: ${dataFile}`);
 });
 
+async function handleProviderTranscriptionRequest(request, response) {
+  const auth = authenticate(request, tokenMap);
+  if (!auth.ok) {
+    writeJson(response, auth.status, { error: auth.error });
+    return;
+  }
+
+  const orgResolution = resolveRequestOrg(request, auth.principal.orgId);
+  if (!orgResolution.ok) {
+    writeJson(response, 403, { error: orgResolution.error });
+    return;
+  }
+
+  let payload;
+  try {
+    payload = await readJsonBody(request);
+  } catch (error) {
+    writeJson(response, 400, { error: error.message });
+    return;
+  }
+
+  try {
+    const result = await providerPipeline.transcribe({
+      transcript: payload?.transcript,
+      audioBase64: payload?.audioBase64,
+      mimeType: payload?.mimeType,
+      orgId: orgResolution.orgId
+    });
+
+    writeJson(response, 200, result);
+  } catch (error) {
+    handleProviderError(response, error);
+  }
+}
+
+async function handleProviderExtractionRequest(request, response) {
+  const auth = authenticate(request, tokenMap);
+  if (!auth.ok) {
+    writeJson(response, auth.status, { error: auth.error });
+    return;
+  }
+
+  const orgResolution = resolveRequestOrg(request, auth.principal.orgId);
+  if (!orgResolution.ok) {
+    writeJson(response, 403, { error: orgResolution.error });
+    return;
+  }
+
+  let payload;
+  try {
+    payload = await readJsonBody(request);
+  } catch (error) {
+    writeJson(response, 400, { error: error.message });
+    return;
+  }
+
+  try {
+    const result = await providerPipeline.extract({
+      job: payload?.job,
+      transcript: payload?.transcript,
+      orgId: orgResolution.orgId
+    });
+
+    writeJson(response, 200, result);
+  } catch (error) {
+    handleProviderError(response, error);
+  }
+}
+
+function handleProviderError(response, error) {
+  if (error instanceof ProviderRequestError) {
+    writeJson(response, error.statusCode, {
+      error: sanitizeString(error.message, 240) || "Provider request failed"
+    });
+    return;
+  }
+
+  writeJson(response, 502, {
+    error: "Provider request failed",
+    detail: sanitizeString(error?.message, 240) || "unknown"
+  });
+}
 
 function getStore() {
   if (!store) {
@@ -150,10 +255,12 @@ function getStore() {
 
   return store;
 }
+
 class FileBackedJobStore {
   #filePath;
   #records = new Map();
   #loaded = false;
+  #loadPromise = null;
   #writeQueue = Promise.resolve(createPersistenceStatus({
     attempted: false,
     persisted: true,
@@ -253,8 +360,14 @@ class FileBackedJobStore {
       return;
     }
 
-    this.#loaded = true;
+    if (!this.#loadPromise) {
+      this.#loadPromise = this.#loadFromDisk();
+    }
 
+    await this.#loadPromise;
+  }
+
+  async #loadFromDisk() {
     try {
       const raw = await readFile(this.#filePath, "utf8");
       const parsed = JSON.parse(raw);
@@ -311,6 +424,9 @@ class FileBackedJobStore {
         persisted: false,
         reason: "file_read_failed"
       });
+    } finally {
+      this.#loaded = true;
+      this.#loadPromise = null;
     }
   }
 
@@ -361,10 +477,19 @@ function readPort(value) {
   return Math.floor(parsed);
 }
 
+function readRequestBodyLimit(value) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 100_000 || parsed > 50_000_000) {
+    return 12_000_000;
+  }
+
+  return Math.floor(parsed);
+}
+
 async function readJsonBody(request) {
   const chunks = [];
   let size = 0;
-  const limit = 1_000_000;
+  const limit = requestBodyLimit;
 
   for await (const chunk of request) {
     size += chunk.length;
@@ -668,7 +793,7 @@ function recordKey(orgId, id) {
 
 function setCorsHeaders(response) {
   response.setHeader("Access-Control-Allow-Origin", "*");
-  response.setHeader("Access-Control-Allow-Methods", "GET, PUT, OPTIONS");
+  response.setHeader("Access-Control-Allow-Methods", "GET, PUT, POST, OPTIONS");
   response.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, x-tradeflow-org");
 }
 
@@ -686,6 +811,5 @@ function clone(value) {
 
   return JSON.parse(JSON.stringify(value));
 }
-
 
 

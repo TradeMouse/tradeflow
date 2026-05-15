@@ -1,4 +1,4 @@
-# tradeflow
+﻿# tradeflow
 
 ## Current implementation status (2026-05-14)
 
@@ -24,7 +24,8 @@ Current execution progress on next-platform work:
 - `src/adapters.js`: transcription and extraction adapters (provider-ready + fallback logic).
 - `src/infrastructure/browser-storage-job-repository.js`: browser persistence, sanitization, migration, and durability signaling.
 - `src/infrastructure/http-job-repository.js`: server-backed repository client with auth/org headers and degraded fallback behavior.
-- `backend/src/server.js`: starter backend API with auth, org scoping, status transition enforcement, and file-backed persistence.
+- `src/infrastructure/http-provider-clients.js`: backend provider clients for transcription and structured extraction endpoints.
+- `backend/src/server.js`: backend API with auth, org scoping, status transition enforcement, file-backed persistence, and provider endpoints (`/api/providers/transcribe`, `/api/providers/extract`).
 - `mobile/`: initial mobile workspace scaffold.
 - `server.mjs`: local static server plus `/save-video` endpoint used by demo tooling.
 
@@ -69,6 +70,30 @@ Current limitation: approve updates workflow state only; no external send channe
 - `ProviderReadyTranscriptionAdapter` accepts provider function or `.transcribe()`, validates output shape, and falls back to deterministic `MockTranscriptionAdapter` when missing/invalid/error.
 - `ProviderReadyStructuredExtractionAdapter` accepts provider function or `.extract()`, enforces strict extraction schema normalization, and falls back to `HeuristicAIExtractionAdapter` when provider output is missing/invalid/error.
 
+
+### Backend provider endpoints and configuration
+
+- In HTTP mode, `src/app.js` now defaults provider wiring to backend clients unless explicit `globalThis.tradeflowProviders` overrides are supplied.
+- Provider endpoints require the same bearer auth + org scope headers as job endpoints.
+- Backend provider pipeline enforces response validation before returning results to the web adapter layer:
+  - Transcription output is validated by schema (`transcript`/`text` string contract).
+  - Structured extraction output is validated and normalized against the strict extraction schema.
+- If provider responses are invalid/unavailable, deterministic fallback behavior remains active:
+  - Transcription falls back to input transcript when transcript text is provided (audio-only requests still depend on provider success).
+  - Extraction falls back to heuristic extraction.
+
+Optional backend env configuration for live providers:
+
+- `TRADEFLOW_TRANSCRIPTION_PROVIDER_URL`
+- `TRADEFLOW_TRANSCRIPTION_PROVIDER_KEY`
+- `TRADEFLOW_TRANSCRIPTION_PROVIDER_AUTH_HEADER` (optional, defaults to `Authorization`)
+- `TRADEFLOW_TRANSCRIPTION_PROVIDER_TIMEOUT_MS` (optional)
+- `TRADEFLOW_EXTRACTION_PROVIDER_URL`
+- `TRADEFLOW_EXTRACTION_PROVIDER_KEY`
+- `TRADEFLOW_EXTRACTION_PROVIDER_AUTH_HEADER` (optional, defaults to `Authorization`)
+- `TRADEFLOW_EXTRACTION_PROVIDER_TIMEOUT_MS` (optional)
+- `TRADEFLOW_REQUEST_BODY_LIMIT_BYTES` (optional backend request-size ceiling, default `12000000`)
+
 ## Test coverage and local test execution
 
 ### Covered areas
@@ -77,6 +102,9 @@ Current limitation: approve updates workflow state only; no external send channe
 - `tests/adapters.test.js`: provider schema validation, normalization, and fallback behavior.
 - `tests/persistent-repository.integration.test.js`: persistence durability, degraded-write signaling, transcript scrubbing, tamper/malformed payload handling.
 - `tests/http-job-repository.test.js`: server-backed repository client behavior, auth/org header usage, and fallback on backend outage.
+- `tests/http-provider-clients.test.js`: backend provider client request/response contracts and error behavior.
+- `tests/backend-provider-pipeline.test.js`: backend provider schema validation and deterministic fallback behavior.
+- `tests/backend-provider-endpoints.integration.test.js`: backend endpoint auth/org enforcement and startup load serialization safety checks.
 
 ### Run locally
 
@@ -88,7 +116,7 @@ npm test
 node --test tests/*.test.js
 ```
 
-Current local run (2026-05-14): **18 passed, 0 failed**.
+Current local run (2026-05-14): **29 passed, 0 failed**.
 
 ### Run backend scaffold
 
@@ -101,3 +129,11 @@ Default backend URL: `http://localhost:4180`
 ## Handoff
 
 See `docs/NEXT_STEPS.md` for prioritized execution work (P0/P1).
+
+
+
+
+
+
+
+

@@ -1,4 +1,4 @@
-import { calculateInvoiceTotal } from "./domain.js";
+﻿import { calculateInvoiceTotal } from "./domain.js";
 import {
   HtmlDocumentAdapter,
   ProviderReadyStructuredExtractionAdapter,
@@ -6,25 +6,31 @@ import {
 } from "./adapters.js";
 import { BrowserStorageJobRepository } from "./infrastructure/browser-storage-job-repository.js";
 import { HttpJobRepository } from "./infrastructure/http-job-repository.js";
+import {
+  HttpStructuredExtractionProvider,
+  HttpTranscriptionProvider
+} from "./infrastructure/http-provider-clients.js";
 import { ApproveAndSendJobUseCase, CreateJobUseCase, ProcessJobVoiceNoteUseCase } from "./use-cases.js";
 
 let persistenceWarning = null;
+const repositoryConfig = resolveRepositoryConfig();
+const providerConfig = resolveProviderConfig(repositoryConfig);
 const repository = createRepository({
+  repositoryConfig,
   onPersistenceStatusChange: (status) => {
     applyPersistenceStatus(status);
   }
 });
+const resolvedProviders = resolveProviders({ repositoryConfig, providerConfig });
 const documentAdapter = new HtmlDocumentAdapter();
-const transcriptionProvider = globalThis.tradeflowProviders?.transcription;
-const extractionProvider = globalThis.tradeflowProviders?.extraction;
 const createJob = new CreateJobUseCase({ repository });
 const processJobVoiceNote = new ProcessJobVoiceNoteUseCase({
   repository,
   transcriptionAdapter: new ProviderReadyTranscriptionAdapter({
-    provider: transcriptionProvider
+    provider: resolvedProviders.transcription
   }),
   aiExtractionAdapter: new ProviderReadyStructuredExtractionAdapter({
-    provider: extractionProvider
+    provider: resolvedProviders.extraction
   })
 });
 const approveAndSendJob = new ApproveAndSendJobUseCase({ repository });
@@ -255,15 +261,8 @@ async function refreshPersistenceWarning() {
   renderPersistenceWarning(isLocalStorageDurable() === false);
 }
 
-function createRepository({ onPersistenceStatusChange }) {
-  const repositoryConfig = globalThis.tradeflowConfig?.repository || {};
-  const mode = typeof repositoryConfig.mode === "string"
-    ? repositoryConfig.mode.toLowerCase()
-    : "";
-
-  const useHttpRepository = mode === "http" || repositoryConfig.useHttpRepository === true;
-
-  if (useHttpRepository) {
+function createRepository({ repositoryConfig, onPersistenceStatusChange }) {
+  if (shouldUseHttpRepository(repositoryConfig)) {
     return new HttpJobRepository({
       baseUrl: repositoryConfig.baseUrl,
       authToken: repositoryConfig.authToken,
@@ -274,6 +273,80 @@ function createRepository({ onPersistenceStatusChange }) {
 
   return new BrowserStorageJobRepository({ onPersistenceStatusChange });
 }
+
+function shouldUseHttpRepository(repositoryConfig) {
+  return repositoryConfig.mode === "http" || repositoryConfig.useHttpRepository === true;
+}
+
+function resolveProviders({ repositoryConfig, providerConfig }) {
+  const explicitProviders = globalThis.tradeflowProviders || {};
+  const hasExplicitTranscription = Boolean(explicitProviders.transcription);
+  const hasExplicitExtraction = Boolean(explicitProviders.extraction);
+
+  if (!shouldUseBackendProviders({ repositoryConfig, providerConfig })) {
+    return {
+      transcription: explicitProviders.transcription,
+      extraction: explicitProviders.extraction
+    };
+  }
+
+  const backendProviders = {
+    transcription: new HttpTranscriptionProvider({
+      baseUrl: providerConfig.baseUrl,
+      authToken: providerConfig.authToken,
+      orgId: providerConfig.orgId
+    }),
+    extraction: new HttpStructuredExtractionProvider({
+      baseUrl: providerConfig.baseUrl,
+      authToken: providerConfig.authToken,
+      orgId: providerConfig.orgId
+    })
+  };
+
+  return {
+    transcription: hasExplicitTranscription ? explicitProviders.transcription : backendProviders.transcription,
+    extraction: hasExplicitExtraction ? explicitProviders.extraction : backendProviders.extraction
+  };
+}
+
+function shouldUseBackendProviders({ repositoryConfig, providerConfig }) {
+  return providerConfig.mode === "http"
+    || providerConfig.useBackendProviders === true
+    || shouldUseHttpRepository(repositoryConfig);
+}
+
+function resolveRepositoryConfig() {
+  const repositoryConfig = globalThis.tradeflowConfig?.repository || {};
+
+  return {
+    mode: sanitizeString(repositoryConfig.mode).toLowerCase(),
+    useHttpRepository: repositoryConfig.useHttpRepository === true,
+    baseUrl: sanitizeString(repositoryConfig.baseUrl) || "http://localhost:4180",
+    authToken: sanitizeString(repositoryConfig.authToken) || "dev-local-token",
+    orgId: sanitizeString(repositoryConfig.orgId) || "org-demo"
+  };
+}
+
+function resolveProviderConfig(repositoryConfig) {
+  const providersConfig = globalThis.tradeflowConfig?.providers || {};
+
+  return {
+    mode: sanitizeString(providersConfig.mode).toLowerCase(),
+    useBackendProviders: providersConfig.useBackendProviders === true,
+    baseUrl: sanitizeString(providersConfig.baseUrl) || repositoryConfig.baseUrl,
+    authToken: sanitizeString(providersConfig.authToken) || repositoryConfig.authToken,
+    orgId: sanitizeString(providersConfig.orgId) || repositoryConfig.orgId
+  };
+}
+
+function sanitizeString(value) {
+  if (typeof value !== "string") {
+    return "";
+  }
+
+  return value.trim();
+}
+
 function isLocalStorageDurable() {
   try {
     if (!globalThis.localStorage) {
@@ -288,4 +361,3 @@ function isLocalStorageDurable() {
     return false;
   }
 }
-
