@@ -6,6 +6,7 @@ import {
 } from "./adapters.js";
 import { BrowserStorageJobRepository } from "./infrastructure/browser-storage-job-repository.js";
 import { HttpJobRepository } from "./infrastructure/http-job-repository.js";
+import { resolveRepositoryConfig, shouldUseHttpRepository } from "./infrastructure/repository-config.js";
 import {
   HttpStructuredExtractionProvider,
   HttpTranscriptionProvider
@@ -274,10 +275,6 @@ function createRepository({ repositoryConfig, onPersistenceStatusChange }) {
   return new BrowserStorageJobRepository({ onPersistenceStatusChange });
 }
 
-function shouldUseHttpRepository(repositoryConfig) {
-  return repositoryConfig.mode === "http" || repositoryConfig.useHttpRepository === true;
-}
-
 function resolveProviders({ repositoryConfig, providerConfig }) {
   const explicitProviders = globalThis.tradeflowProviders || {};
   const hasExplicitTranscription = Boolean(explicitProviders.transcription);
@@ -313,18 +310,6 @@ function shouldUseBackendProviders({ repositoryConfig, providerConfig }) {
   return providerConfig.mode === "http"
     || providerConfig.useBackendProviders === true
     || shouldUseHttpRepository(repositoryConfig);
-}
-
-function resolveRepositoryConfig() {
-  const repositoryConfig = globalThis.tradeflowConfig?.repository || {};
-
-  return {
-    mode: sanitizeString(repositoryConfig.mode).toLowerCase(),
-    useHttpRepository: repositoryConfig.useHttpRepository === true,
-    baseUrl: sanitizeString(repositoryConfig.baseUrl) || "http://localhost:4180",
-    authToken: sanitizeString(repositoryConfig.authToken) || "dev-local-token",
-    orgId: sanitizeString(repositoryConfig.orgId) || "org-demo"
-  };
 }
 
 function resolveProviderConfig(repositoryConfig) {

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { HttpJobRepository } from "../src/infrastructure/http-job-repository.js";
+import { InMemoryJobRepository } from "../src/repository.js";
 
 function createFixtureJob(overrides = {}) {
   return {
@@ -169,4 +170,103 @@ test("http repository degrades to fallback repository when backend is unavailabl
   assert.equal(persistence.persisted, false);
   assert.equal(repository.isPersistenceDegraded(), true);
   assert.equal(persistence.reason, "backend_down");
+});
+
+test("http repository prefers backend canonical job over stale fallback copy", async () => {
+  const fallbackRepository = new InMemoryJobRepository();
+  const staleJob = createFixtureJob({
+    id: "job-http-canonical",
+    summary: "Stale fallback summary",
+    status: "approved"
+  });
+
+  await fallbackRepository.save(staleJob);
+
+  const canonicalJob = createFixtureJob({
+    id: "job-http-canonical",
+    summary: "Canonical server summary",
+    status: "ready_for_review"
+  });
+
+  const fetchImpl = async (url, init = {}) => {
+    const parsedUrl = new URL(url);
+    if (init.method === "GET" && parsedUrl.pathname === "/api/jobs/job-http-canonical") {
+      return createJsonResponse(200, {
+        job: canonicalJob,
+        persistence: durablePersistence()
+      });
+    }
+
+    return createJsonResponse(404, {
+      error: "Not found",
+      persistence: durablePersistence()
+    });
+  };
+
+  const repository = new HttpJobRepository({
+    baseUrl: "http://backend.test",
+    authToken: "token-a",
+    orgId: "org-a",
+    fetchImpl,
+    fallbackRepository
+  });
+
+  const found = await repository.findById("job-http-canonical");
+  assert.ok(found);
+  assert.equal(found.summary, "Canonical server summary");
+  assert.equal(found.status, "ready_for_review");
+
+  const fallbackCopy = await fallbackRepository.findById("job-http-canonical");
+  assert.ok(fallbackCopy);
+  assert.equal(fallbackCopy.summary, "Canonical server summary");
+  assert.equal(fallbackCopy.status, "ready_for_review");
+  assert.equal(repository.isPersistenceDegraded(), false);
+});
+
+test("http repository does not surface stale fallback state when backend responds successfully", async () => {
+  const fallbackRepository = new InMemoryJobRepository();
+  await fallbackRepository.save(createFixtureJob({
+    id: "job-http-stale-only",
+    summary: "Only in fallback cache"
+  }));
+
+  const fetchImpl = async (url, init = {}) => {
+    const parsedUrl = new URL(url);
+
+    if (init.method === "GET" && parsedUrl.pathname === "/api/jobs/job-http-stale-only") {
+      return createJsonResponse(404, {
+        error: "Job not found",
+        persistence: durablePersistence()
+      });
+    }
+
+    if (init.method === "GET" && parsedUrl.pathname === "/api/jobs") {
+      return createJsonResponse(200, {
+        jobs: [],
+        persistence: durablePersistence()
+      });
+    }
+
+    return createJsonResponse(404, {
+      error: "Not found",
+      persistence: durablePersistence()
+    });
+  };
+
+  const repository = new HttpJobRepository({
+    baseUrl: "http://backend.test",
+    authToken: "token-a",
+    orgId: "org-a",
+    fetchImpl,
+    fallbackRepository
+  });
+
+  const found = await repository.findById("job-http-stale-only");
+  assert.equal(found, null);
+
+  const listed = await repository.list();
+  assert.deepEqual(listed, []);
+
+  assert.equal(repository.getPersistenceStatus().persisted, true);
+  assert.equal(repository.isPersistenceDegraded(), false);
 });
