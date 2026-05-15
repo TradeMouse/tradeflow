@@ -1,0 +1,691 @@
+import { createServer } from "node:http";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const DEFAULT_PORT = 4180;
+const moduleDirectory = dirname(fileURLToPath(import.meta.url));
+const DEFAULT_DATA_FILE = resolve(moduleDirectory, "../data/jobs.json");
+const STATUS_SEQUENCE = Object.freeze([
+  "draft",
+  "recording_added",
+  "transcribing",
+  "extracting",
+  "ready_for_review",
+  "approved"
+]);
+const ALLOWED_STATUS = new Set(STATUS_SEQUENCE);
+
+const port = readPort(process.env.TRADEFLOW_BACKEND_PORT ?? process.env.PORT);
+const dataFile = resolve(process.env.TRADEFLOW_BACKEND_DATA_FILE || DEFAULT_DATA_FILE);
+const tokenMap = resolveAuthTokenMap(process.env.TRADEFLOW_AUTH_TOKENS);
+let store = null;
+
+const server = createServer(async (request, response) => {
+  setCorsHeaders(response);
+
+  if (request.method === "OPTIONS") {
+    response.writeHead(204);
+    response.end();
+    return;
+  }
+
+  const url = new URL(request.url || "/", "http://localhost");
+
+  try {
+    if (request.method === "GET" && url.pathname === "/health") {
+      writeJson(response, 200, {
+        ok: true,
+        service: "tradeflow-backend",
+        time: new Date().toISOString()
+      });
+      return;
+    }
+
+    if (url.pathname === "/api/jobs" && request.method === "GET") {
+      const auth = authenticate(request, tokenMap);
+      if (!auth.ok) {
+        writeJson(response, auth.status, { error: auth.error });
+        return;
+      }
+
+      const orgResolution = resolveRequestOrg(request, auth.principal.orgId);
+      if (!orgResolution.ok) {
+        writeJson(response, 403, { error: orgResolution.error });
+        return;
+      }
+
+      const result = await getStore().listByOrg(orgResolution.orgId);
+      writeJson(response, 200, result);
+      return;
+    }
+
+    const jobId = parseJobId(url.pathname);
+    if (jobId) {
+      const auth = authenticate(request, tokenMap);
+      if (!auth.ok) {
+        writeJson(response, auth.status, { error: auth.error });
+        return;
+      }
+
+      const orgResolution = resolveRequestOrg(request, auth.principal.orgId);
+      if (!orgResolution.ok) {
+        writeJson(response, 403, { error: orgResolution.error });
+        return;
+      }
+
+      if (request.method === "GET") {
+        const result = await getStore().findByOrgAndId(orgResolution.orgId, jobId);
+        if (!result.job) {
+          writeJson(response, 404, {
+            error: "Job not found",
+            persistence: result.persistence
+          });
+          return;
+        }
+
+        writeJson(response, 200, result);
+        return;
+      }
+
+      if (request.method === "PUT") {
+        let payload;
+        try {
+          payload = await readJsonBody(request);
+        } catch (error) {
+          writeJson(response, 400, { error: error.message });
+          return;
+        }
+
+        if (payload && typeof payload === "object" && payload.id && String(payload.id) !== jobId) {
+          writeJson(response, 409, {
+            error: "Job id in payload must match path id"
+          });
+          return;
+        }
+
+        const result = await getStore().upsert(orgResolution.orgId, {
+          ...payload,
+          id: jobId
+        });
+
+        if (!result.ok) {
+          writeJson(response, result.status, {
+            error: result.error,
+            persistence: result.persistence
+          });
+          return;
+        }
+
+        writeJson(response, 200, {
+          job: result.job,
+          persistence: result.persistence
+        });
+        return;
+      }
+
+      writeJson(response, 405, { error: "Method not allowed" });
+      return;
+    }
+
+    writeJson(response, 404, { error: "Not found" });
+  } catch (error) {
+    writeJson(response, 500, {
+      error: "Internal server error",
+      detail: sanitizeString(error?.message, 240) || "unknown"
+    });
+  }
+});
+
+server.listen(port, () => {
+  console.log(`tradeflow backend running at http://localhost:${port}`);
+  console.log(`persistence file: ${dataFile}`);
+});
+
+
+function getStore() {
+  if (!store) {
+    store = new FileBackedJobStore({ filePath: dataFile });
+  }
+
+  return store;
+}
+class FileBackedJobStore {
+  #filePath;
+  #records = new Map();
+  #loaded = false;
+  #writeQueue = Promise.resolve(createPersistenceStatus({
+    attempted: false,
+    persisted: true,
+    reason: "initial_state"
+  }));
+  #lastPersistence = createPersistenceStatus({
+    attempted: false,
+    persisted: true,
+    reason: "initial_state"
+  });
+
+  constructor({ filePath }) {
+    this.#filePath = filePath;
+  }
+
+  async listByOrg(orgId) {
+    await this.#ensureLoaded();
+
+    const jobs = [];
+    for (const record of this.#records.values()) {
+      if (record.orgId !== orgId) {
+        continue;
+      }
+      jobs.push(clone(record.job));
+    }
+
+    return {
+      jobs,
+      persistence: clone(this.#lastPersistence)
+    };
+  }
+
+  async findByOrgAndId(orgId, id) {
+    await this.#ensureLoaded();
+
+    const key = recordKey(orgId, id);
+    const record = this.#records.get(key);
+
+    return {
+      job: record ? clone(record.job) : null,
+      persistence: clone(this.#lastPersistence)
+    };
+  }
+
+  async upsert(orgId, rawJob) {
+    await this.#ensureLoaded();
+
+    const normalizedJob = normalizeJob(rawJob);
+    if (!normalizedJob) {
+      return {
+        ok: false,
+        status: 422,
+        error: "Invalid job payload",
+        persistence: clone(this.#lastPersistence)
+      };
+    }
+
+    const key = recordKey(orgId, normalizedJob.id);
+    const existing = this.#records.get(key);
+
+    if (!existing && normalizedJob.status !== "draft") {
+      return {
+        ok: false,
+        status: 409,
+        error: "New jobs must start in draft status",
+        persistence: clone(this.#lastPersistence)
+      };
+    }
+
+    if (existing && !isValidStatusTransition(existing.job.status, normalizedJob.status)) {
+      return {
+        ok: false,
+        status: 409,
+        error: `Invalid status transition: ${existing.job.status} -> ${normalizedJob.status}`,
+        persistence: clone(this.#lastPersistence)
+      };
+    }
+
+    this.#records.set(key, {
+      orgId,
+      job: normalizedJob,
+      updatedAt: new Date().toISOString()
+    });
+
+    const persistence = await this.#persist();
+
+    return {
+      ok: true,
+      status: 200,
+      job: clone(normalizedJob),
+      persistence
+    };
+  }
+
+  async #ensureLoaded() {
+    if (this.#loaded) {
+      return;
+    }
+
+    this.#loaded = true;
+
+    try {
+      const raw = await readFile(this.#filePath, "utf8");
+      const parsed = JSON.parse(raw);
+
+      if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.jobs)) {
+        this.#records.clear();
+        this.#lastPersistence = createPersistenceStatus({
+          attempted: true,
+          persisted: false,
+          reason: "invalid_file_shape"
+        });
+        return;
+      }
+
+      const records = new Map();
+      for (const entry of parsed.jobs) {
+        if (!entry || typeof entry !== "object") {
+          continue;
+        }
+
+        const orgId = sanitizeOrgId(entry.orgId);
+        const job = normalizeJob(entry.job);
+        if (!orgId || !job) {
+          continue;
+        }
+
+        records.set(recordKey(orgId, job.id), {
+          orgId,
+          job,
+          updatedAt: sanitizeString(entry.updatedAt, 64) || ""
+        });
+      }
+
+      this.#records = records;
+      this.#lastPersistence = createPersistenceStatus({
+        attempted: true,
+        persisted: true,
+        reason: "durable"
+      });
+    } catch (error) {
+      if (error && error.code === "ENOENT") {
+        this.#records.clear();
+        this.#lastPersistence = createPersistenceStatus({
+          attempted: true,
+          persisted: true,
+          reason: "new_store"
+        });
+        return;
+      }
+
+      this.#records.clear();
+      this.#lastPersistence = createPersistenceStatus({
+        attempted: true,
+        persisted: false,
+        reason: "file_read_failed"
+      });
+    }
+  }
+
+  async #persist() {
+    const payload = {
+      version: 1,
+      jobs: Array.from(this.#records.values())
+    };
+
+    this.#writeQueue = this.#writeQueue.then(async () => {
+      try {
+        await mkdir(dirname(this.#filePath), { recursive: true });
+        await writeFile(this.#filePath, JSON.stringify(payload, null, 2), "utf8");
+
+        return createPersistenceStatus({
+          attempted: true,
+          persisted: true,
+          reason: "durable"
+        });
+      } catch {
+        return createPersistenceStatus({
+          attempted: true,
+          persisted: false,
+          reason: "file_write_failed"
+        });
+      }
+    });
+
+    const status = await this.#writeQueue;
+    this.#lastPersistence = status;
+    return clone(status);
+  }
+}
+
+function parseJobId(pathname) {
+  const match = /^\/api\/jobs\/([^/]+)$/.exec(pathname);
+  if (!match) {
+    return null;
+  }
+  return decodeURIComponent(match[1]);
+}
+
+function readPort(value) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return DEFAULT_PORT;
+  }
+  return Math.floor(parsed);
+}
+
+async function readJsonBody(request) {
+  const chunks = [];
+  let size = 0;
+  const limit = 1_000_000;
+
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > limit) {
+      throw new Error("Request body too large");
+    }
+    chunks.push(chunk);
+  }
+
+  if (chunks.length === 0) {
+    throw new Error("Request body is required");
+  }
+
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw new Error("Request body must be valid JSON");
+  }
+}
+
+function resolveAuthTokenMap(raw) {
+  const defaults = new Map([
+    ["dev-local-token", { orgId: "org-demo", userId: "user-dev" }],
+    ["dev-other-token", { orgId: "org-other", userId: "user-other" }]
+  ]);
+
+  if (!raw) {
+    return defaults;
+  }
+
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") {
+      return defaults;
+    }
+
+    const resolved = new Map();
+    for (const [token, principalInput] of Object.entries(parsed)) {
+      const normalizedToken = sanitizeString(token, 256);
+      if (!normalizedToken) {
+        continue;
+      }
+
+      const principal = normalizePrincipal(principalInput);
+      if (!principal) {
+        continue;
+      }
+
+      resolved.set(normalizedToken, principal);
+    }
+
+    return resolved.size > 0 ? resolved : defaults;
+  } catch {
+    return defaults;
+  }
+}
+
+function normalizePrincipal(input) {
+  if (typeof input === "string") {
+    const orgId = sanitizeOrgId(input);
+    if (!orgId) {
+      return null;
+    }
+
+    return {
+      orgId,
+      userId: "configured-user"
+    };
+  }
+
+  if (!input || typeof input !== "object") {
+    return null;
+  }
+
+  const orgId = sanitizeOrgId(input.orgId);
+  const userId = sanitizeString(input.userId, 256) || "configured-user";
+  if (!orgId) {
+    return null;
+  }
+
+  return {
+    orgId,
+    userId
+  };
+}
+
+function authenticate(request, tokenMap) {
+  const authorization = request.headers.authorization;
+  if (typeof authorization !== "string" || !authorization.startsWith("Bearer ")) {
+    return {
+      ok: false,
+      status: 401,
+      error: "Missing bearer token"
+    };
+  }
+
+  const token = authorization.slice("Bearer ".length).trim();
+  const principal = tokenMap.get(token);
+
+  if (!principal) {
+    return {
+      ok: false,
+      status: 401,
+      error: "Invalid bearer token"
+    };
+  }
+
+  return {
+    ok: true,
+    principal
+  };
+}
+
+function resolveRequestOrg(request, tokenOrgId) {
+  const requestOrgId = sanitizeOrgId(request.headers["x-tradeflow-org"]);
+
+  if (requestOrgId && requestOrgId !== tokenOrgId) {
+    return {
+      ok: false,
+      error: "Cross-org access denied"
+    };
+  }
+
+  return {
+    ok: true,
+    orgId: requestOrgId || tokenOrgId
+  };
+}
+
+function normalizeJob(rawJob) {
+  if (!rawJob || typeof rawJob !== "object") {
+    return null;
+  }
+
+  const id = sanitizeString(rawJob.id, 128);
+  const customer = normalizeCustomer(rawJob.customer);
+  const tradeType = sanitizeString(rawJob.tradeType, 128);
+  const laborRate = sanitizeMoney(rawJob.laborRate);
+  const rawTranscript = sanitizeString(rawJob.rawTranscript, 16_000) || "";
+  const photos = normalizePhotos(rawJob.photos);
+  const status = sanitizeStatus(rawJob.status);
+  const summary = sanitizeString(rawJob.summary, 16_000) || "";
+  const lineItems = normalizeLineItems(rawJob.lineItems);
+  const recommendedFollowUp = sanitizeString(rawJob.recommendedFollowUp, 16_000) || "";
+  const customerMessage = sanitizeString(rawJob.customerMessage, 16_000) || "";
+  const createdAt = sanitizeString(rawJob.createdAt, 64) || new Date().toISOString();
+
+  if (!id || !customer || !tradeType || laborRate === null || !status || !lineItems) {
+    return null;
+  }
+
+  return {
+    id,
+    customer,
+    tradeType,
+    laborRate,
+    rawTranscript,
+    photos,
+    status,
+    summary,
+    lineItems,
+    recommendedFollowUp,
+    customerMessage,
+    createdAt
+  };
+}
+
+function normalizeCustomer(value) {
+  if (!value || typeof value !== "object") {
+    return null;
+  }
+
+  const name = sanitizeString(value.name, 256);
+  const phone = sanitizeString(value.phone, 128) || "";
+  const address = sanitizeString(value.address, 2_000) || "";
+
+  if (!name) {
+    return null;
+  }
+
+  return { name, phone, address };
+}
+
+function normalizeLineItems(value) {
+  if (!Array.isArray(value)) {
+    return null;
+  }
+
+  const normalized = [];
+
+  for (const item of value) {
+    if (!item || typeof item !== "object") {
+      return null;
+    }
+
+    const description = sanitizeString(item.description, 256);
+    const quantity = sanitizeMoney(item.quantity);
+    const unitPrice = sanitizeMoney(item.unitPrice);
+
+    if (!description || quantity === null || unitPrice === null || quantity < 0 || unitPrice < 0) {
+      return null;
+    }
+
+    normalized.push({
+      description,
+      quantity,
+      unitPrice,
+      total: roundMoney(quantity * unitPrice)
+    });
+  }
+
+  return normalized;
+}
+
+function normalizePhotos(value) {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  const normalized = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") {
+      continue;
+    }
+
+    const name = sanitizeString(item.name, 256);
+    const url = sanitizeString(item.url, 2_000);
+    if (!name || !url) {
+      continue;
+    }
+
+    normalized.push({ name, url });
+  }
+
+  return normalized;
+}
+
+function sanitizeStatus(value) {
+  if (typeof value !== "string") {
+    return null;
+  }
+  return ALLOWED_STATUS.has(value) ? value : null;
+}
+
+function sanitizeMoney(value) {
+  const number = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(number)) {
+    return null;
+  }
+
+  return roundMoney(number);
+}
+
+function roundMoney(value) {
+  return Math.round(value * 100) / 100;
+}
+
+function sanitizeOrgId(value) {
+  return sanitizeString(value, 128);
+}
+
+function sanitizeString(value, maxLength) {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed.slice(0, maxLength);
+  }
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return String(value).slice(0, maxLength);
+  }
+  return null;
+}
+
+function isValidStatusTransition(previousStatus, nextStatus) {
+  if (previousStatus === nextStatus) {
+    return true;
+  }
+
+  const previousIndex = STATUS_SEQUENCE.indexOf(previousStatus);
+  const nextIndex = STATUS_SEQUENCE.indexOf(nextStatus);
+
+  if (previousIndex === -1 || nextIndex === -1) {
+    return false;
+  }
+
+  return nextIndex === previousIndex + 1;
+}
+
+function createPersistenceStatus({ attempted, persisted, reason }) {
+  return {
+    attempted: Boolean(attempted),
+    persisted: Boolean(persisted),
+    degraded: !persisted,
+    reason: sanitizeString(reason, 128) || "unknown",
+    updatedAt: new Date().toISOString()
+  };
+}
+
+function recordKey(orgId, id) {
+  return `${orgId}:${id}`;
+}
+
+function setCorsHeaders(response) {
+  response.setHeader("Access-Control-Allow-Origin", "*");
+  response.setHeader("Access-Control-Allow-Methods", "GET, PUT, OPTIONS");
+  response.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, x-tradeflow-org");
+}
+
+function writeJson(response, statusCode, payload) {
+  response.writeHead(statusCode, {
+    "Content-Type": "application/json; charset=utf-8"
+  });
+  response.end(JSON.stringify(payload));
+}
+
+function clone(value) {
+  if (typeof structuredClone === "function") {
+    return structuredClone(value);
+  }
+
+  return JSON.parse(JSON.stringify(value));
+}
+
+
+

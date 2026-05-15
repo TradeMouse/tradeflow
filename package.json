@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node server.mjs",
+    "start:backend": "node backend/src/server.js",
     "test": "node --test tests/*.test.js"
   }
 }

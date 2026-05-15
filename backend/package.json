@@ -1,0 +1,12 @@
+{
+  "name": "tradeflow-backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Server-backed persistence and auth/org scoping baseline for Tradeflow.",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node src/server.js",
+    "test": "node --test tests/*.test.js"
+  }
+}

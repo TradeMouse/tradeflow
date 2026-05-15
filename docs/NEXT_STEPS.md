@@ -3,58 +3,103 @@
 Updated: 2026-05-14
 Project root: `C:\Users\Nick\Documents\tradeflow`
 
-## P0 (next delivery-critical work)
+## Goal
 
-### 1) Real provider integrations (transcription + structured extraction)
+Ship iOS + Android clients without rewriting core business logic by preserving the current domain/use-case/adapter architecture and moving authority to backend services.
 
-- Wire production providers behind server-side endpoints (do not expose provider secrets in browser code).
-- Keep existing adapter contracts in `src/adapters.js` so fallback behavior remains intact.
-- Add environment-based provider selection for local/staging/prod.
+## Progress update (2026-05-14)
+
+- Completed (initial slice): scaffolded `mobile/` and `backend/`.
+- Completed (initial slice): extracted shared domain/use-cases into `packages/core/` with web compatibility re-exports.
+- Completed (initial slice): stood up backend authority baseline with auth + org scoping and wired optional HTTP repository mode in web app.
+- Remaining: connect real providers through backend endpoints and continue full server-authoritative rollout.
+
+## P0 (delivery-critical)
+
+### 1) Phase 0: Platform scaffolding
+
+- Add `mobile/` app shell (React Native + Expo recommended).
+- Add `backend/` service (Node) for provider calls and persistence APIs.
+- Add `packages/core/` for shared domain/use-case logic used by web + mobile.
 - Done when:
-  - Voice-note processing calls live provider paths by default.
-  - Provider failures degrade cleanly to existing fallback adapters.
-  - Contract tests cover valid, malformed, and error responses.
+  - Mobile app boots on iOS/Android simulators.
+  - Backend service starts locally.
+  - Shared core package is importable by both clients.
 
-### 2) Server-backed persistence and authoritative workflow state
+### 2) Phase 1: Extract shared core
 
-- Add a backend job store and move repository authority from browser-only storage to server APIs.
-- Keep transcript scrubbing/privacy policy explicit at the persistence boundary.
-- Enforce valid status transitions server-side (`draft -> ... -> approved`).
+- Move business logic from `src/domain.js` and `src/use-cases.js` to `packages/core/`.
+- Keep `src/app.js` as a composition root that imports shared core.
+- Preserve adapter contracts in `src/adapters.js`.
 - Done when:
-  - Jobs survive browser/device loss.
-  - Browser storage is cache-only (or removed) for canonical records.
-  - Server rejects invalid/tampered status or payload updates.
+  - Web app behavior is unchanged.
+  - Existing test suite still passes.
+  - No duplicated business logic across web/mobile.
 
-### 3) Auth and organization scoping
+### 3) Phase 2: Backend authority (persistence + auth + org scoping)
 
-- Add authentication and tenant/org scoping to every job read/write.
-- Ensure user-to-org membership checks gate API access.
+- Replace browser-authoritative storage with server-backed persistence.
+- Add auth and org scoping on all job read/write endpoints.
+- Enforce server-side status transition rules (`draft -> ... -> approved`).
+- Keep client transcript scrubbing and add server-side privacy policy enforcement.
 - Done when:
-  - Every persisted record has org ownership metadata.
-  - Cross-org access attempts are denied and tested.
+  - Canonical job state lives server-side.
+  - Cross-org data access is denied and tested.
+  - Browser/mobile local state is cache/queue only.
 
-### 4) Send channel implementation after approve
+### 4) Phase 3: Real providers (transcription + extraction)
 
-- Replace `ApproveAndSendJobUseCase` status-only behavior with real outbound dispatch (SMS/email/provider API).
-- Capture send attempts, delivery status, and retry-safe idempotency keys.
+- Implement production transcription and extraction paths in backend adapters.
+- Keep current provider-ready fallback behavior as resilience path.
+- Enforce strict structured extraction schema validation before persistence.
 - Done when:
-  - Approve action triggers a tracked outbound message.
-  - Failures surface actionable status in UI and logs.
+  - Live provider path is default.
+  - Invalid provider output is rejected or downgraded safely.
+  - Contract tests cover valid, malformed, and timeout/error scenarios.
 
-## P1 (hardening and scale-up)
+### 5) Phase 4: Mobile capture + approve/send flow
 
-### 1) CI evolution
-
-- Extend `.github/workflows/node-tests.yml` beyond basic unit/integration execution.
-- Add checks for lint/style, coverage thresholds, and security/static analysis.
-- Add a matrix for supported Node versions and fail-fast reporting for adapter/provider contract tests.
+- Implement native mic/photo capture and permission handling in `mobile/`.
+- Wire mobile pipeline statuses and review/approve UX to backend APIs.
+- Replace status-only approve with real outbound send channel (SMS/email).
 - Done when:
-  - PRs block on quality + security gates.
-  - CI output clearly separates unit, integration, and provider-contract failures.
+  - End-to-end mobile flow works: capture -> process -> review -> approve/send.
+  - Delivery status is stored and visible.
+  - Retry/idempotency exists for send failures.
 
-### 2) Operational readiness for provider + send paths
+## P1 (hardening and release)
 
-- Add structured logging, request correlation IDs, and basic metrics (provider latency, fallback rate, send success rate).
-- Add runbooks for degraded mode (provider outage, storage outage, send outage).
+### 1) CI/CD evolution
+
+- Keep `.github/workflows/node-tests.yml` as baseline.
+- Add lint/type checks and coverage gates.
+- Add backend test job and mobile validation job.
+- Add provider contract test job and optional Node version matrix.
 - Done when:
-  - On-call can identify and triage failures from logs/metrics without local reproduction.
+  - Every PR is blocked on quality gates.
+  - CI output is segmented (core/web/backend/provider/mobile).
+
+### 2) Reliability and operations
+
+- Add structured logs, correlation IDs, and metrics.
+- Add monitoring for fallback rates, provider latency/errors, and send success rate.
+- Add runbooks for provider outages, storage degradation, and send failures.
+- Done when:
+  - Failures are diagnosable without local reproduction.
+  - Alerts map directly to known mitigation steps.
+
+### 3) Store readiness
+
+- Add mobile signing/release pipeline and app metadata.
+- Complete privacy/permission disclosures for microphone/photos/customer data.
+- Add crash reporting and release versioning strategy.
+- Done when:
+  - Builds are publishable to TestFlight + Play Internal Testing.
+  - Submission blockers are cleared before pilot rollout.
+
+## Immediate execution order
+
+1. Scaffold `mobile/`, `backend/`, and `packages/core/`. `Completed (initial)`
+2. Move `domain` + `use-cases` into shared core and keep web green. `Completed (initial)`
+3. Stand up server-backed job repository + auth/org model. `Completed (initial)`
+4. Connect real transcription and structured extraction providers behind backend endpoints. `Pending`

@@ -5,10 +5,11 @@ import {
   ProviderReadyTranscriptionAdapter
 } from "./adapters.js";
 import { BrowserStorageJobRepository } from "./infrastructure/browser-storage-job-repository.js";
+import { HttpJobRepository } from "./infrastructure/http-job-repository.js";
 import { ApproveAndSendJobUseCase, CreateJobUseCase, ProcessJobVoiceNoteUseCase } from "./use-cases.js";
 
 let persistenceWarning = null;
-const repository = new BrowserStorageJobRepository({
+const repository = createRepository({
   onPersistenceStatusChange: (status) => {
     applyPersistenceStatus(status);
   }
@@ -254,6 +255,25 @@ async function refreshPersistenceWarning() {
   renderPersistenceWarning(isLocalStorageDurable() === false);
 }
 
+function createRepository({ onPersistenceStatusChange }) {
+  const repositoryConfig = globalThis.tradeflowConfig?.repository || {};
+  const mode = typeof repositoryConfig.mode === "string"
+    ? repositoryConfig.mode.toLowerCase()
+    : "";
+
+  const useHttpRepository = mode === "http" || repositoryConfig.useHttpRepository === true;
+
+  if (useHttpRepository) {
+    return new HttpJobRepository({
+      baseUrl: repositoryConfig.baseUrl,
+      authToken: repositoryConfig.authToken,
+      orgId: repositoryConfig.orgId,
+      onPersistenceStatusChange
+    });
+  }
+
+  return new BrowserStorageJobRepository({ onPersistenceStatusChange });
+}
 function isLocalStorageDurable() {
   try {
     if (!globalThis.localStorage) {
@@ -268,3 +288,4 @@ function isLocalStorageDurable() {
     return false;
   }
 }
+

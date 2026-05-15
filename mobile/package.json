@@ -1,0 +1,10 @@
+{
+  "name": "tradeflow-mobile",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Initial mobile scaffold placeholder for Tradeflow.",
+  "scripts": {
+    "start": "node -e \"console.log('tradeflow mobile scaffold: replace with Expo bootstrap')\"",
+    "test": "node -e \"console.log('no mobile tests configured yet')\""
+  }
+}

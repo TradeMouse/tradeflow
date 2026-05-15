@@ -1,0 +1,172 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { HttpJobRepository } from "../src/infrastructure/http-job-repository.js";
+
+function createFixtureJob(overrides = {}) {
+  return {
+    id: overrides.id || "job-http-1",
+    customer: {
+      name: "A. Customer",
+      phone: "555-0101",
+      address: "10 Oak Street",
+      ...(overrides.customer || {})
+    },
+    tradeType: overrides.tradeType || "Plumbing",
+    laborRate: overrides.laborRate ?? 95,
+    rawTranscript: overrides.rawTranscript || "Repaired valve and tested pressure.",
+    photos: overrides.photos || [],
+    status: overrides.status || "draft",
+    summary: overrides.summary || "Draft summary",
+    lineItems: overrides.lineItems || [
+      { description: "Labor", quantity: 1.5, unitPrice: 95, total: 142.5 }
+    ],
+    recommendedFollowUp: overrides.recommendedFollowUp || "Inspect in 30 days.",
+    customerMessage: overrides.customerMessage || "Work complete.",
+    createdAt: overrides.createdAt || "2026-05-14T00:00:00.000Z"
+  };
+}
+
+function createJsonResponse(status, payload) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    async json() {
+      return payload;
+    }
+  };
+}
+
+function durablePersistence() {
+  return {
+    attempted: true,
+    persisted: true,
+    degraded: false,
+    reason: "durable",
+    updatedAt: new Date().toISOString()
+  };
+}
+
+test("http repository saves and reads jobs with auth/org headers", async () => {
+  const requests = [];
+  const jobs = new Map();
+
+  const fetchImpl = async (url, init = {}) => {
+    requests.push({ url, init });
+
+    const parsedUrl = new URL(url);
+    const auth = init.headers?.Authorization;
+    const org = init.headers?.["x-tradeflow-org"];
+
+    if (auth !== "Bearer token-a") {
+      return createJsonResponse(401, { error: "Missing token" });
+    }
+
+    if (org !== "org-a") {
+      return createJsonResponse(403, { error: "Cross-org access denied" });
+    }
+
+    if (init.method === "GET" && parsedUrl.pathname === "/api/jobs") {
+      return createJsonResponse(200, {
+        jobs: Array.from(jobs.values()),
+        persistence: durablePersistence()
+      });
+    }
+
+    const match = /^\/api\/jobs\/(.+)$/.exec(parsedUrl.pathname);
+    if (!match) {
+      return createJsonResponse(404, { error: "Not found" });
+    }
+
+    const jobId = decodeURIComponent(match[1]);
+
+    if (init.method === "PUT") {
+      const payload = JSON.parse(init.body || "{}");
+      jobs.set(jobId, payload);
+      return createJsonResponse(200, {
+        job: payload,
+        persistence: durablePersistence()
+      });
+    }
+
+    if (init.method === "GET") {
+      if (!jobs.has(jobId)) {
+        return createJsonResponse(404, {
+          error: "Job not found",
+          persistence: durablePersistence()
+        });
+      }
+
+      return createJsonResponse(200, {
+        job: jobs.get(jobId),
+        persistence: durablePersistence()
+      });
+    }
+
+    return createJsonResponse(405, { error: "Method not allowed" });
+  };
+
+  const persistenceEvents = [];
+  const repository = new HttpJobRepository({
+    baseUrl: "http://backend.test",
+    authToken: "token-a",
+    orgId: "org-a",
+    fetchImpl,
+    onPersistenceStatusChange: (status) => persistenceEvents.push(status)
+  });
+
+  const input = createFixtureJob();
+  const saved = await repository.save(input);
+
+  assert.equal(saved.id, input.id);
+  assert.equal(saved.persistence.persisted, true);
+  assert.equal(saved.persistence.degraded, false);
+
+  const found = await repository.findById(input.id);
+  assert.ok(found);
+  assert.equal(found.id, input.id);
+
+  const listed = await repository.list();
+  assert.equal(listed.length, 1);
+  assert.equal(listed[0].id, input.id);
+
+  assert.equal(repository.isPersistenceDegraded(), false);
+  assert.equal(repository.getPersistenceStatus().persisted, true);
+  assert.ok(persistenceEvents.length >= 3);
+
+  assert.equal(requests[0].init.headers.Authorization, "Bearer token-a");
+  assert.equal(requests[0].init.headers["x-tradeflow-org"], "org-a");
+});
+
+test("http repository degrades to fallback repository when backend is unavailable", async () => {
+  const fetchImpl = async () => {
+    throw new Error("backend down");
+  };
+
+  const repository = new HttpJobRepository({
+    baseUrl: "http://backend.test",
+    authToken: "token-a",
+    orgId: "org-a",
+    fetchImpl
+  });
+
+  const input = createFixtureJob({ id: "job-http-fallback" });
+
+  const saved = await repository.save(input);
+  assert.equal(saved.id, input.id);
+  assert.equal(saved.persistence.persisted, false);
+  assert.equal(saved.persistence.degraded, true);
+
+  const found = await repository.findById(input.id);
+  assert.ok(found);
+  assert.equal(found.id, input.id);
+
+  const listed = await repository.list();
+  assert.equal(listed.length, 1);
+  assert.equal(listed[0].id, input.id);
+
+  const persistence = repository.getPersistenceStatus();
+  assert.equal(persistence.degraded, true);
+  assert.equal(persistence.persisted, false);
+  assert.equal(repository.isPersistenceDegraded(), true);
+  assert.equal(persistence.reason, "backend_down");
+});

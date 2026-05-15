@@ -6,15 +6,26 @@ tradeflow is currently a browser-first job-closeout demo rooted at `C:\Users\Nic
 
 Implemented workflow today: **voice note -> processing -> draft -> approve**.
 
+Current execution progress on next-platform work:
+
+- Initial `mobile/` scaffold is in place.
+- Initial `backend/` API scaffold is in place.
+- Shared `packages/core/` extraction for domain/use-cases is in place.
+- HTTP repository mode is available behind configuration while browser storage remains default.
+
 ## Architecture and workflow as implemented
 
 ### Current architecture
 
 - `index.html` + `src/app.js`: UI flow, state rendering, persistence warning handling, and action wiring.
-- `src/domain.js`: job model, status enum, and invoice total helpers.
-- `src/use-cases.js`: orchestration for create, process voice note, and approve operations.
+- `packages/core/src/domain.js`: shared job model, status enum, and invoice helpers.
+- `packages/core/src/use-cases.js`: shared orchestration for create/process/approve operations.
+- `src/domain.js` and `src/use-cases.js`: compatibility re-export wrappers for web/tests.
 - `src/adapters.js`: transcription and extraction adapters (provider-ready + fallback logic).
 - `src/infrastructure/browser-storage-job-repository.js`: browser persistence, sanitization, migration, and durability signaling.
+- `src/infrastructure/http-job-repository.js`: server-backed repository client with auth/org headers and degraded fallback behavior.
+- `backend/src/server.js`: starter backend API with auth, org scoping, status transition enforcement, and file-backed persistence.
+- `mobile/`: initial mobile workspace scaffold.
 - `server.mjs`: local static server plus `/save-video` endpoint used by demo tooling.
 
 ### Current workflow behavior
@@ -30,13 +41,14 @@ Current limitation: approve updates workflow state only; no external send channe
 
 ### Persistence behavior
 
-- Repository uses browser storage (`localStorage`) through `BrowserStorageJobRepository`.
+- Default repository uses browser storage (`localStorage`) through `BrowserStorageJobRepository`.
 - Storage key is `tradeflow.jobs.v1` with a versioned envelope (`version: 2`).
 - Persistence is privacy-scrubbed at rest:
   - Persisted customer data keeps `name` only.
   - `phone`, `address`, `photos`, and `rawTranscript` are not persisted.
   - Historical records with transcript content are scrubbed during read/migration and rewritten sanitized.
 - If durable write fails, repository keeps an in-memory mirror so the session can continue.
+- Optional HTTP repository mode (`HttpJobRepository`) calls backend API endpoints with bearer auth and org scope headers, while preserving degraded fallback semantics when backend is unavailable.
 
 ### Durability signaling
 
@@ -64,6 +76,7 @@ Current limitation: approve updates workflow state only; no external send channe
 - `tests/use-cases.test.js`: end-to-end use-case flow, status transitions, approve flow, error handling.
 - `tests/adapters.test.js`: provider schema validation, normalization, and fallback behavior.
 - `tests/persistent-repository.integration.test.js`: persistence durability, degraded-write signaling, transcript scrubbing, tamper/malformed payload handling.
+- `tests/http-job-repository.test.js`: server-backed repository client behavior, auth/org header usage, and fallback on backend outage.
 
 ### Run locally
 
@@ -75,7 +88,15 @@ npm test
 node --test tests/*.test.js
 ```
 
-Current local run (2026-05-14): **16 passed, 0 failed**.
+Current local run (2026-05-14): **18 passed, 0 failed**.
+
+### Run backend scaffold
+
+```powershell
+npm run start:backend
+```
+
+Default backend URL: `http://localhost:4180`
 
 ## Handoff
 
