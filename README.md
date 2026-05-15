@@ -1,4 +1,4 @@
-﻿# tradeflow
+# tradeflow
 
 ## Current implementation status (2026-05-14)
 
@@ -8,8 +8,8 @@ Implemented workflow today: **voice note -> processing -> draft -> approve**.
 
 Current execution progress on next-platform work:
 
-- Initial `mobile/` scaffold is in place.
-- Initial `backend/` API scaffold is in place.
+- Initial `apps/mobile/` scaffold is in place.
+- Initial `apps/backend/` API scaffold is in place.
 - Shared `packages/core/` extraction for domain/use-cases is in place.
 - HTTP repository mode is available behind configuration while browser storage remains default.
 
@@ -17,17 +17,17 @@ Current execution progress on next-platform work:
 
 ### Current architecture
 
-- `index.html` + `src/app.js`: UI flow, state rendering, persistence warning handling, and action wiring.
+- `apps/web/index.html` + `apps/web/src/app.js`: UI flow, state rendering, persistence warning handling, and action wiring.
 - `packages/core/src/domain.js`: shared job model, status enum, and invoice helpers.
 - `packages/core/src/use-cases.js`: shared orchestration for create/process/approve operations.
-- `src/domain.js` and `src/use-cases.js`: compatibility re-export wrappers for web/tests.
-- `src/adapters.js`: transcription and extraction adapters (provider-ready + fallback logic).
-- `src/infrastructure/browser-storage-job-repository.js`: browser persistence, sanitization, migration, and durability signaling.
-- `src/infrastructure/http-job-repository.js`: server-backed repository client with auth/org headers and degraded fallback behavior.
-- `src/infrastructure/http-provider-clients.js`: backend provider clients for transcription and structured extraction endpoints.
-- `backend/src/server.js`: backend API with auth, org scoping, status transition enforcement, file-backed persistence, and provider endpoints (`/api/providers/transcribe`, `/api/providers/extract`).
-- `mobile/`: initial mobile workspace scaffold.
-- `server.mjs`: local static server plus `/save-video` endpoint used by demo tooling.
+- `apps/web/src/domain.js` and `apps/web/src/use-cases.js`: compatibility re-export wrappers for web/tests.
+- `apps/web/src/adapters.js`: transcription and extraction adapters (provider-ready + fallback logic).
+- `apps/web/src/infrastructure/browser-storage-job-repository.js`: browser persistence, sanitization, migration, and durability signaling.
+- `apps/web/src/infrastructure/http-job-repository.js`: server-backed repository client with auth/org headers and degraded fallback behavior.
+- `apps/web/src/infrastructure/http-provider-clients.js`: backend provider clients for transcription and structured extraction endpoints.
+- `apps/backend/src/server.js`: backend API with auth, org scoping, status transition enforcement, file-backed persistence, and provider endpoints (`/api/providers/transcribe`, `/api/providers/extract`).
+- `apps/mobile/`: initial mobile workspace scaffold.
+- `apps/web/server.mjs`: local static server plus `/save-video` endpoint used by demo tooling.
 
 ### Current workflow behavior
 
@@ -54,7 +54,7 @@ Current limitation: approve updates workflow state only; no external send channe
 ### Durability signaling
 
 - Saves return `persistence` metadata (`attempted`, `persisted`, `degraded`, `reason`, `updatedAt`).
-- `src/app.js` listens to persistence status and shows a warning banner when storage is degraded.
+- `apps/web/src/app.js` listens to persistence status and shows a warning banner when storage is degraded.
 
 ### Security posture
 
@@ -64,7 +64,7 @@ Current limitation: approve updates workflow state only; no external send channe
 
 ## Provider-ready adapters and fallback behavior
 
-- `src/app.js` resolves optional providers from `globalThis.tradeflowProviders`:
+- `apps/web/src/app.js` resolves optional providers from `globalThis.tradeflowProviders`:
   - `transcription`
   - `extraction`
 - `ProviderReadyTranscriptionAdapter` accepts provider function or `.transcribe()`, validates output shape, and falls back to deterministic `MockTranscriptionAdapter` when missing/invalid/error.
@@ -73,7 +73,7 @@ Current limitation: approve updates workflow state only; no external send channe
 
 ### Backend provider endpoints and configuration
 
-- In HTTP mode, `src/app.js` now defaults provider wiring to backend clients unless explicit `globalThis.tradeflowProviders` overrides are supplied.
+- In HTTP mode, `apps/web/src/app.js` now defaults provider wiring to backend clients unless explicit `globalThis.tradeflowProviders` overrides are supplied.
 - Provider endpoints require the same bearer auth + org scope headers as job endpoints.
 - Backend provider pipeline enforces response validation before returning results to the web adapter layer:
   - Transcription output is validated by schema (`transcript`/`text` string contract).
@@ -84,7 +84,7 @@ Current limitation: approve updates workflow state only; no external send channe
 
 Optional backend env configuration for live providers:
 
-Use `backend/.env.example` as the local credential template (copy to an untracked local `.env`).
+Use `apps/backend/.env.example` as the local credential template (copy to an untracked local `.env`).
 
 Selected stack (Option 2):
 
@@ -124,7 +124,7 @@ npm test
 node --test tests/*.test.js
 ```
 
-Current local run (2026-05-14): **30 passed, 0 failed**.
+Current local run (2026-05-14): **51 passed, 0 failed**.
 
 ### Run backend scaffold
 
@@ -137,6 +137,8 @@ Default backend URL: `http://localhost:4180`
 ## Handoff
 
 See `docs/NEXT_STEPS.md` for prioritized execution work (P0/P1).
+
+
 
 
 

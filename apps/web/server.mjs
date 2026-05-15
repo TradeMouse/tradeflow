@@ -1,8 +1,9 @@
 import { createServer } from "node:http";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { extname, join, normalize } from "node:path";
+import { dirname, extname, join, normalize } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = globalThis.nodeRepl?.cwd ?? process.cwd();
+const root = dirname(fileURLToPath(import.meta.url));
 const envPort = typeof process !== "undefined" ? process.env.PORT : undefined;
 const port = Number(envPort || 4173);
 
@@ -93,3 +94,5 @@ const server = createServer(async (request, response) => {
 server.listen(port, () => {
   console.log(`tradeflow demo running at http://localhost:${port}`);
 });
+
+

@@ -9,7 +9,7 @@ Backend authority baseline for jobs with:
 
 ## Run
 
-From `C:\Users\Nick\Documents\tradeflow\backend`:
+From `C:\Users\Nick\Documents\tradeflow\apps\backend`:
 
 ```powershell
 npm start
@@ -53,7 +53,7 @@ All `/api/jobs*` and `/api/providers/*` endpoints require auth + org scope.
 
 Data file defaults to:
 
-- `backend/data/jobs.json`
+- `apps/backend/data/jobs.json`
 
 Durability hardening:
 
@@ -98,7 +98,7 @@ Strict-mode hardening (`TRADEFLOW_PROVIDER_STRICT_MODE=true`):
 
 ## Credential bootstrap
 
-1. Copy `backend/.env.example` to a local `.env` (do not commit it).
+1. Copy `apps/backend/.env.example` to a local `.env` (do not commit it).
 2. Fill provider URLs/keys for Deepgram + OpenAI.
 3. Export env vars in your shell before `npm start`.
 
@@ -133,3 +133,4 @@ Legacy compatibility vars (optional during migration):
 - `TRADEFLOW_EXTRACTION_PROVIDER_KEY`
 - `TRADEFLOW_EXTRACTION_PROVIDER_AUTH_HEADER`
 - `TRADEFLOW_EXTRACTION_PROVIDER_TIMEOUT_MS`
+

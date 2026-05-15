@@ -1,6 +1,6 @@
-﻿import test from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { createProviderPipeline, ProviderRequestError } from "../backend/src/provider-pipeline.js";
+import { createProviderPipeline, ProviderRequestError } from "../apps/backend/src/provider-pipeline.js";
 
 function createJsonResponse(status, payload) {
   return {
@@ -297,3 +297,4 @@ test("provider pipeline keeps legacy extraction provider compatibility when Open
   assert.equal(result.extraction.summary, "Legacy output");
   assert.equal(result.extraction.lineItems[0].total, 95);
 });
+

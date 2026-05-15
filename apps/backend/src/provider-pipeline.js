@@ -1,8 +1,8 @@
-﻿import {
+import {
   HeuristicAIExtractionAdapter,
   validateAndNormalizeStructuredExtraction,
   validateTranscriptionOutput
-} from "../../src/adapters.js";
+} from "../../web/src/adapters.js";
 
 const DEFAULT_TIMEOUT_MS = 20_000;
 const DEEPGRAM_DEFAULT_URL = "https://api.deepgram.com/v1/listen";
