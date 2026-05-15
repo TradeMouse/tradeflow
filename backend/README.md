@@ -61,6 +61,13 @@ Data file defaults to:
 - Invalid or unavailable transcription provider output falls back to request transcript when transcript input is present (audio-only requests still require provider success).
 - Invalid or unavailable extraction provider output falls back to deterministic heuristic extraction.
 
+
+Credential bootstrap:
+
+1. Copy `backend/.env.example` to a local `.env` (do not commit it).
+2. Fill provider URLs/keys for transcription and extraction.
+3. Export env vars in your shell before `npm start`.
+
 ## Environment variables
 
 - `TRADEFLOW_BACKEND_PORT`
@@ -75,3 +82,6 @@ Data file defaults to:
 - `TRADEFLOW_EXTRACTION_PROVIDER_KEY`
 - `TRADEFLOW_EXTRACTION_PROVIDER_AUTH_HEADER` (optional, default `Authorization`)
 - `TRADEFLOW_EXTRACTION_PROVIDER_TIMEOUT_MS` (optional)
+
+
+

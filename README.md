@@ -84,6 +84,8 @@ Current limitation: approve updates workflow state only; no external send channe
 
 Optional backend env configuration for live providers:
 
+Use ackend/.env.example as the local credential template (copy to an untracked local .env).
+
 - `TRADEFLOW_TRANSCRIPTION_PROVIDER_URL`
 - `TRADEFLOW_TRANSCRIPTION_PROVIDER_KEY`
 - `TRADEFLOW_TRANSCRIPTION_PROVIDER_AUTH_HEADER` (optional, defaults to `Authorization`)
@@ -129,6 +131,7 @@ Default backend URL: `http://localhost:4180`
 ## Handoff
 
 See `docs/NEXT_STEPS.md` for prioritized execution work (P0/P1).
+
 
 
 
