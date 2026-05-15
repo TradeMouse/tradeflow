@@ -22,7 +22,7 @@ const EXTRACTION_RESPONSE_SCHEMA = Object.freeze({
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["description", "quantity", "unitPrice"],
+        required: ["description", "quantity", "unitPrice", "total"],
         properties: {
           description: { type: "string" },
           quantity: { type: "number" },
@@ -663,3 +663,4 @@ async function safeJson(response) {
     return undefined;
   }
 }
+
