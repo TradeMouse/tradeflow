@@ -24,6 +24,9 @@ export default function App() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState("");
   const [approveLoading, setApproveLoading] = useState(false);
+  const [captureProcessing, setCaptureProcessing] = useState(false);
+  const [captureStatusText, setCaptureStatusText] = useState("");
+  const [captureResultText, setCaptureResultText] = useState("");
 
   const client = useMemo(
     () => (backendConfig ? createTradeflowClient(backendConfig) : null),
@@ -46,6 +49,24 @@ export default function App() {
     return () => {
       active = false;
     };
+  }, []);
+
+  const upsertJobInState = useCallback((job) => {
+    if (!job || !job.id) {
+      return;
+    }
+
+    setSelectedJob((current) => (current?.id === job.id ? job : current));
+    setJobs((previous) => {
+      const hasExisting = previous.some((item) => item.id === job.id);
+      const next = hasExisting
+        ? previous.map((item) => (item.id === job.id ? job : item))
+        : [...previous, job];
+
+      return next
+        .slice()
+        .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+    });
   }, []);
 
   const refreshJobs = useCallback(async () => {
@@ -82,6 +103,8 @@ export default function App() {
 
     setDetailLoading(true);
     setDetailError("");
+    setCaptureResultText("");
+    setCaptureStatusText("");
 
     try {
       const payload = await client.getJob(jobId);
@@ -121,6 +144,89 @@ export default function App() {
       setDetailLoading(false);
     }
   }, [client, selectedJob?.id]);
+
+  const handleProcessVoiceCapture = useCallback(async ({ uri, mimeType, durationMillis }) => {
+    if (!client || !selectedJob?.id || !uri) {
+      return;
+    }
+
+    setCaptureProcessing(true);
+    setCaptureStatusText("Processing captured voice note...");
+    setCaptureResultText("");
+    setDetailError("");
+
+    try {
+      const audioBase64 = await readFileUriAsBase64(uri);
+      const result = await client.processCapturedJob(selectedJob, {
+        transcript: `Mobile voice note captured (${formatDuration(durationMillis)}).`,
+        audioBase64,
+        mimeType: sanitizeString(mimeType, "audio/mp4") || "audio/mp4"
+      });
+
+      if (!result?.job) {
+        throw new Error("Backend did not return job after capture processing.");
+      }
+
+      upsertJobInState(result.job);
+
+      const transcribeSource = sanitizeString(result?.transcription?.meta?.source, "transcript");
+      const extractSource = sanitizeString(result?.extraction?.meta?.source, "heuristic_fallback");
+      setCaptureResultText(
+        `Voice note processed (${formatDuration(durationMillis)}). Transcription: ${transcribeSource}. Extraction: ${extractSource}.`
+      );
+      setCaptureStatusText("");
+    } catch (error) {
+      const message = error?.message || "Voice capture processing failed.";
+      setCaptureStatusText("");
+      setDetailError(message);
+      Alert.alert("Voice Capture", message);
+    } finally {
+      setCaptureProcessing(false);
+    }
+  }, [client, selectedJob, upsertJobInState]);
+
+  const handleAttachPhoto = useCallback(async ({ uri, width, height }) => {
+    if (!client || !selectedJob?.id || !uri) {
+      return;
+    }
+
+    setCaptureProcessing(true);
+    setCaptureStatusText("Saving photo attachment...");
+    setCaptureResultText("");
+    setDetailError("");
+
+    try {
+      const photoName = `mobile-photo-${Date.now()}.jpg`;
+      const photoUrl = sanitizeString(uri, "") || "";
+      const description = width && height ? `${width}x${height}` : "";
+
+      const nextPhotos = Array.isArray(selectedJob.photos) ? selectedJob.photos.slice() : [];
+      nextPhotos.push({
+        name: description ? `${photoName} (${description})` : photoName,
+        url: photoUrl
+      });
+
+      const payload = await client.saveJob({
+        ...selectedJob,
+        photos: nextPhotos
+      });
+
+      if (!payload?.job) {
+        throw new Error("Backend did not return job after photo save.");
+      }
+
+      upsertJobInState(payload.job);
+      setCaptureStatusText("");
+      setCaptureResultText("Photo attached to job draft.");
+    } catch (error) {
+      const message = error?.message || "Failed to attach photo.";
+      setCaptureStatusText("");
+      setDetailError(message);
+      Alert.alert("Photo Capture", message);
+    } finally {
+      setCaptureProcessing(false);
+    }
+  }, [client, selectedJob, upsertJobInState]);
 
   const handleApproveAndSend = useCallback(async (job, customerMessage) => {
     if (!client) {
@@ -201,12 +307,17 @@ export default function App() {
     return (
       <JobDetailScreen
         approving={approveLoading}
+        captureResultText={captureResultText}
+        captureStatusText={captureStatusText}
         errorText={detailError}
         job={selectedJob}
+        onAddPhoto={handleAttachPhoto}
         onApprove={handleApproveAndSend}
         onBack={() => setScreen(SCREEN.JOBS)}
         onOpenConfig={() => setScreen(SCREEN.CONFIG)}
+        onProcessVoiceCapture={handleProcessVoiceCapture}
         onRefresh={refreshSelectedJob}
+        processingCapture={captureProcessing}
       />
     );
   }
@@ -229,6 +340,61 @@ export default function App() {
       />
     </View>
   );
+}
+
+async function readFileUriAsBase64(uri) {
+  const response = await fetch(uri);
+  if (!response.ok) {
+    throw new Error("Could not read recording file from device.");
+  }
+
+  const blob = await response.blob();
+  return blobToBase64(blob);
+}
+
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+
+    reader.onerror = () => reject(new Error("Could not encode recording audio."));
+    reader.onloadend = () => {
+      const result = reader.result;
+      if (typeof result !== "string") {
+        reject(new Error("Could not encode recording audio."));
+        return;
+      }
+
+      const marker = result.indexOf(",");
+      resolve(marker === -1 ? result : result.slice(marker + 1));
+    };
+
+    reader.readAsDataURL(blob);
+  });
+}
+
+function sanitizeString(value, fallback = "") {
+  if (typeof value !== "string") {
+    return fallback;
+  }
+
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : fallback;
+}
+
+function formatDuration(durationMillis) {
+  const millis = Number(durationMillis);
+  if (!Number.isFinite(millis) || millis <= 0) {
+    return "0s";
+  }
+
+  const totalSeconds = Math.max(1, Math.round(millis / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  if (minutes === 0) {
+    return `${seconds}s`;
+  }
+
+  return `${minutes}m ${seconds}s`;
 }
 
 const styles = StyleSheet.create({

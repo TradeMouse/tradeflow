@@ -4,7 +4,7 @@
 
 tradeflow is currently a browser-first job-closeout demo rooted at `C:\Users\Nick\Documents\tradeflow`.
 
-Implemented workflow today: **voice note -> processing -> draft -> approve/send**.
+Implemented workflow today: **web voice note -> processing -> draft -> approve/send**. Mobile capture/process/review/approve-send is wired in code and automated tests, with runtime simulator/device validation still pending.
 
 Current execution progress on next-platform work:
 
@@ -33,7 +33,7 @@ Current execution progress on next-platform work:
 - `apps/web/src/infrastructure/http-job-repository.js`: server-backed repository client with auth/org headers and degraded fallback behavior.
 - `apps/web/src/infrastructure/http-provider-clients.js`: backend provider clients for transcription and structured extraction endpoints.
 - `apps/backend/src/server.js`: backend API with auth, org scoping, status transition enforcement, selectable snapshot/journal persistence, and provider endpoints (`/api/providers/transcribe`, `/api/providers/extract`).
-- `apps/mobile/`: initial mobile workspace scaffold.
+- `apps/mobile/`: Expo mobile client foundation with backend connectivity, review/approve-send flow, and Slice 2 capture pipeline wiring.
 - `apps/web/server.mjs`: local static server plus `/save-video` endpoint used by demo tooling.
 
 ### Current workflow behavior
@@ -45,7 +45,73 @@ Current execution progress on next-platform work:
    - web flow currently marks approved status.
    - mobile Phase 4 slice 1 executes approved status update plus backend send endpoint (`POST /api/jobs/:id/send`) to persist delivery metadata.
 
-Current limitation: native mobile capture (microphone/photo) is still placeholder-only.
+Current limitation: manual simulator/device runtime validation for mobile permissions/capture is still pending.
+
+## Phase 4 Slice 2 status
+
+Slice 2 implementation is complete in code. Automated tests are passing; remaining validation is runtime checks on iOS/Android simulator or device.
+
+### Native audio/photo capture flow
+
+1. Request runtime permission for microphone.
+2. Capture voice note and prepare backend payload (`audioBase64`, `mimeType`).
+3. Request runtime permission for camera/photo library.
+4. Capture/select photos and attach to job payload.
+5. Run backend-authoritative processing/review path, then approve/send.
+
+### Permission handling notes
+
+- iOS and Android permission prompts must be handled explicitly for microphone and camera/photo access.
+- Denied permission paths should show actionable recovery instructions instead of silent failure.
+- Release builds require usage-description/permission declarations in mobile app config.
+
+### Mobile processing pipeline sequence
+
+1. Save/update draft job (`PUT /api/jobs/:id`) including optional photo attachments.
+2. Transition to `recording_added`, then `transcribing` after local voice capture.
+3. Call `POST /api/providers/transcribe` and persist transcript.
+4. Transition to `extracting`.
+5. Call `POST /api/providers/extract`.
+6. Persist extracted review content, set `ready_for_review`.
+7. Complete approve/send:
+   - `PUT /api/jobs/:id` with `status: approved`
+   - `POST /api/jobs/:id/send` for delivery metadata
+
+### Verification status
+
+Automated verification complete:
+
+- `node --test tests/mobile-tradeflow-client.test.js` passed (`4/4`).
+- `node --test tests/*.test.js` passed (`90/90`).
+
+Runtime command evidence from T-092 (2026-05-16):
+
+- `npm.cmd --prefix apps/mobile install`:
+  - sandboxed: `FAIL` (`EPERM` nodejs-portable)
+  - elevated: `PASS` (`added 1130 packages`)
+- `npm.cmd --prefix apps/mobile run * -- --non-interactive`:
+  - `FAIL` in this environment (`CI=1` is required for non-interactive Expo runs)
+- Port evidence: `8081` held by `node.exe` PID `6856`
+- Additional remediation completed:
+  - installed missing web deps: `react-native-web@~0.19.10`, `react-dom@18.2.0`, `@expo/metro-runtime@~3.2.3`
+  - `set CI=1&& npm.cmd --prefix apps/mobile run web -- --port 8082` launched runtime
+  - health probe `Invoke-WebRequest http://127.0.0.1:8082` returned `200`
+
+Manual closeout actions now pending:
+
+1. Use `CI=1` mode instead of `--non-interactive`.
+2. Use alternate port (`8082`) while `8081` remains in use.
+3. Run:
+   - `set CI=1&& npm.cmd --prefix apps/mobile run start -- --offline --port 8082`
+4. If offline remains blocked, rerun without offline:
+   - `set CI=1&& npm.cmd --prefix apps/mobile run start -- --port 8082`
+5. Run web check on alternate port:
+   - `set CI=1&& npm.cmd --prefix apps/mobile run web -- --port 8082`
+6. After runtime starts, record pass/fail for:
+   - iOS/Android microphone permission prompts
+   - iOS/Android photo/camera permission prompts
+   - capture -> transcribe -> extract -> review -> approve/send
+   - send delivery metadata visibility after `POST /api/jobs/:id/send`
 
 ## Persistence and security posture (practical)
 
@@ -178,7 +244,7 @@ npm test
 node --test tests/*.test.js
 ```
 
-Most recent verification run (2026-05-16): `node --test tests/*.test.js` passed (88/88), including provider contract coverage, backend send endpoint integration coverage, and mobile client approve/send contract coverage. Phase 3 closure evidence is recorded in `docs/PHASE3_PROVIDER_SLO.md` and `docs/PHASE3_LIVE_ROLLOUT_CHECKLIST.md`; current P0 focus is Phase 4 mobile capture + approve/send completion.
+Most recent verification run (2026-05-16): `node --test tests/*.test.js` passed (90/90), including provider contract coverage, backend send endpoint integration coverage, mobile approve/send contract coverage, and mobile capture pipeline contract coverage. Phase 3 closure evidence is recorded in `docs/PHASE3_PROVIDER_SLO.md` and `docs/PHASE3_LIVE_ROLLOUT_CHECKLIST.md`; current P0 focus is completing manual runtime validation for Phase 4 mobile capture flow.
 
 ### Run backend scaffold
 

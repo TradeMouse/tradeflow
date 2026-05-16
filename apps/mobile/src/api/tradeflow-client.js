@@ -79,7 +79,130 @@ export function createTradeflowClient(config) {
         }
         throw error;
       }
+    },
+    processCapturedJob: async (job, { transcript, audioBase64, mimeType, photos } = {}) => {
+      if (!job || typeof job !== "object" || !sanitizeString(job.id, "")) {
+        throw new ApiError("A valid job is required for capture processing.", 422);
+      }
+
+      if (job.status !== "draft") {
+        throw new ApiError(
+          `Capture processing requires draft status. Current status: ${job.status || "unknown"}.`,
+          409
+        );
+      }
+
+      const transcriptInput = sanitizeString(transcript, "");
+      const audioPayload = sanitizeString(audioBase64, "");
+      if (!transcriptInput && !audioPayload) {
+        throw new ApiError("Captured audio or transcript input is required.", 422);
+      }
+
+      const nextPhotos = mergePhotos(job.photos, normalizePhotos(photos));
+      let workingJob = await persistJob(request, job, {
+        photos: nextPhotos
+      }, "draft");
+
+      workingJob = await persistJob(request, workingJob, {
+        status: "recording_added"
+      }, "recording_added");
+
+      workingJob = await persistJob(request, workingJob, {
+        status: "transcribing"
+      }, "transcribing");
+
+      const transcriptionPayload = await request("/api/providers/transcribe", {
+        method: "POST",
+        body: {
+          transcript: transcriptInput || workingJob.rawTranscript || "",
+          audioBase64: audioPayload || undefined,
+          mimeType: sanitizeString(mimeType, "")
+        }
+      });
+
+      const transcriptText = resolveTranscriptText(transcriptionPayload, transcriptInput);
+      if (!transcriptText) {
+        throw new ApiError("Transcription response did not include transcript text.", 502);
+      }
+
+      workingJob = await persistJob(request, workingJob, {
+        status: "extracting",
+        rawTranscript: transcriptText
+      }, "extracting");
+
+      const extractionPayload = await request("/api/providers/extract", {
+        method: "POST",
+        body: {
+          job: workingJob,
+          transcript: transcriptText
+        }
+      });
+
+      const extraction = resolveExtractionDraft(extractionPayload);
+      workingJob = await persistJob(request, workingJob, {
+        status: "ready_for_review",
+        rawTranscript: transcriptText,
+        summary: extraction.summary,
+        lineItems: extraction.lineItems,
+        recommendedFollowUp: extraction.recommendedFollowUp,
+        customerMessage: extraction.customerMessage
+      }, "ready_for_review");
+
+      return {
+        job: workingJob,
+        transcription: transcriptionPayload,
+        extraction: extractionPayload
+      };
     }
+  };
+}
+
+async function persistJob(request, job, updates, stage) {
+  const payload = {
+    ...job,
+    ...(updates || {})
+  };
+
+  const response = await request(`/api/jobs/${encodeURIComponent(job.id)}`, {
+    method: "PUT",
+    body: payload
+  });
+
+  if (!response?.job) {
+    throw new ApiError(`Missing job payload after stage ${stage}.`, 502);
+  }
+
+  return response.job;
+}
+
+function resolveTranscriptText(payload, fallbackTranscript) {
+  const direct = sanitizeString(payload?.transcript, "");
+  if (direct) {
+    return direct;
+  }
+
+  const fallback = sanitizeString(fallbackTranscript, "");
+  return fallback || "";
+}
+
+function resolveExtractionDraft(payload) {
+  const candidate = payload?.extraction && typeof payload.extraction === "object"
+    ? payload.extraction
+    : payload;
+
+  const summary = sanitizeString(candidate?.summary, "");
+  const recommendedFollowUp = sanitizeString(candidate?.recommendedFollowUp, "");
+  const customerMessage = sanitizeString(candidate?.customerMessage, "");
+
+  if (!summary || !recommendedFollowUp || !customerMessage || !Array.isArray(candidate?.lineItems)) {
+    throw new ApiError("Extraction response did not match expected shape.", 502);
+  }
+
+  return {
+    summary,
+    lineItems: candidate.lineItems,
+    recommendedFollowUp,
+    customerMessage
   };
 }
 
@@ -112,6 +235,38 @@ function hashString(value) {
     hash = (hash * 31 + value.charCodeAt(index)) >>> 0;
   }
   return hash.toString(16).padStart(8, "0");
+}
+
+function normalizePhotos(value) {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  const normalized = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") {
+      continue;
+    }
+
+    const name = sanitizeString(item.name, "");
+    const url = sanitizeString(item.url, "");
+    if (!name || !url) {
+      continue;
+    }
+
+    normalized.push({ name, url });
+  }
+
+  return normalized;
+}
+
+function mergePhotos(existing, additions) {
+  const base = normalizePhotos(existing);
+  const next = normalizePhotos(additions);
+  if (next.length === 0) {
+    return base;
+  }
+  return [...base, ...next];
 }
 
 function resolveErrorMessage(payload, status) {

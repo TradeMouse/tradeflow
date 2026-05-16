@@ -1,2 +1,5 @@
 apps/backend/.env
 .env
+node_modules/
+apps/*/node_modules/
+apps/mobile/.expo/

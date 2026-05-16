@@ -31,6 +31,9 @@ Ship iOS + Android clients without rewriting core business logic by preserving t
 - Completed (Phase 3 provider rollout): provider endpoints are wired (`/api/providers/transcribe`, `/api/providers/extract`) with schema validation + deterministic fallback; Step 1 URL safety policy controls, Step 2 dry-run/checklist artifacts, strict live canary, SLO plan, expanded contract coverage, and larger-sample live SLO evidence are complete (`node --test tests/*.test.js`: 82/82).
 - Completed (Phase 4 slice 1): added authenticated backend send endpoint `POST /api/jobs/:id/send` with delivery persistence + idempotency semantics and integration coverage.
 - Completed (Phase 4 slice 1): wired mobile foundation approve/send flow to execute real backend send path (approve via `PUT /api/jobs/:id`, then outbound send via `POST /api/jobs/:id/send`) and added mobile API contract tests.
+- Completed (Phase 4 slice 2 implementation): added native voice recording + photo capture/pick controls in mobile detail flow with runtime permission handling (`expo-av`, `expo-image-picker`) and backend draft-processing pipeline wiring.
+- Completed (Phase 4 slice 2 automated verification): mobile capture pipeline contract tests + full regression suite pass (`tests/mobile-tradeflow-client.test.js`: `4/4`, `node --test tests/*.test.js`: `90/90`).
+- In Progress (Phase 4 slice 2 manual closeout): runtime Expo startup checks advanced in T-092; `CI=1` + `--port 8082` path now works after installing missing web deps, with remaining simulator/device permission-flow checks pending.
 
 ## P0 (delivery-critical)
 
@@ -83,15 +86,52 @@ Status: `Completed` (2026-05-16)
 
 ### 5) Phase 4: Mobile capture + approve/send flow
 
-Status: `In Progress` (Slice 1 completed 2026-05-16)
+Status: `In Progress` (Slice 1 + Slice 2 implementation complete; manual runtime validation pending)
 
 - Implement native mic/photo capture and permission handling in `apps/mobile/`.
 - Wire mobile pipeline statuses and review/approve UX to backend APIs.
 - Replace status-only approve with real outbound send channel (SMS/email).
+- Automated verification is complete; simulator/device runtime verification remains.
 - Done when:
   - End-to-end mobile flow works: capture -> process -> review -> approve/send.
   - Delivery status is stored and visible.
   - Retry/idempotency exists for send failures.
+
+#### Phase 4 Slice 2 verification status
+
+Automated checks complete:
+
+- `node --test tests/mobile-tradeflow-client.test.js` -> `4/4` pass
+- `node --test tests/*.test.js` -> `90/90` pass
+
+Runtime command evidence from T-092:
+
+- `npm.cmd --prefix apps/mobile install`:
+  - sandboxed: `FAIL` (`EPERM` nodejs-portable)
+  - elevated: `PASS` (`added 1130 packages`)
+- `npm.cmd --prefix apps/mobile run * -- --non-interactive`:
+  - `FAIL` in this environment (Expo requires `CI=1` mode for non-interactive execution)
+- Port evidence: `8081` occupied by `node.exe` PID `6856`
+- Remediation completed:
+  - Installed required web deps: `react-native-web@~0.19.10`, `react-dom@18.2.0`, `@expo/metro-runtime@~3.2.3`
+  - `set CI=1&& npm.cmd --prefix apps/mobile run web -- --port 8082` launched runtime server
+  - Probe check: `Invoke-WebRequest http://127.0.0.1:8082` returned `200`
+
+Concrete remaining actions (manual closeout):
+
+1. Use alternate port `8082` while `8081` remains occupied.
+2. Use `CI=1` environment mode for non-interactive command flow.
+3. Run:
+   - `set CI=1&& npm.cmd --prefix apps/mobile run start -- --offline --port 8082`
+4. If offline mode blocks startup, rerun without offline:
+   - `set CI=1&& npm.cmd --prefix apps/mobile run start -- --port 8082`
+5. Run web check on alternate port:
+   - `set CI=1&& npm.cmd --prefix apps/mobile run web -- --port 8082`
+6. After runtime boots, record pass/fail results for:
+   - microphone permission behavior (iOS, Android)
+   - photo/camera permission behavior (iOS, Android)
+   - capture -> transcribe -> extract -> review -> approve/send
+   - delivery metadata visibility after `POST /api/jobs/:id/send`
 
 ## P1 (hardening and release)
 

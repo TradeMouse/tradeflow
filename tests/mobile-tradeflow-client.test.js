@@ -12,7 +12,7 @@ function createJsonResponse(status, payload) {
   };
 }
 
-function makeJob(id = "job-mobile-1") {
+function makeJob(id = "job-mobile-1", overrides = {}) {
   return {
     id,
     customer: {
@@ -26,7 +26,10 @@ function makeJob(id = "job-mobile-1") {
     lineItems: [],
     recommendedFollowUp: "",
     customerMessage: "Default message",
-    createdAt: new Date().toISOString()
+    rawTranscript: "",
+    photos: [],
+    createdAt: new Date().toISOString(),
+    ...overrides
   };
 }
 
@@ -141,4 +144,105 @@ test("mobile client exposes approvedJob when send endpoint fails", async () => {
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("mobile client processCapturedJob runs staged status pipeline and provider calls", async () => {
+  const requests = [];
+  const job = makeJob("job-mobile-capture", {
+    status: "draft",
+    summary: "",
+    recommendedFollowUp: "",
+    customerMessage: "",
+    lineItems: [],
+    rawTranscript: "",
+    photos: []
+  });
+
+  const client = createTradeflowClient({
+    baseUrl: "http://backend.test",
+    authToken: "token-mobile",
+    orgId: "org-mobile"
+  });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    requests.push({ url, init });
+
+    if (url.endsWith(`/api/jobs/${encodeURIComponent(job.id)}`) && init.method === "PUT") {
+      const payload = JSON.parse(init.body || "{}");
+      return createJsonResponse(200, { job: payload });
+    }
+
+    if (url.endsWith("/api/providers/transcribe")) {
+      return createJsonResponse(200, {
+        transcript: "transcribed text",
+        meta: { source: "provider", usedFallback: false }
+      });
+    }
+
+    if (url.endsWith("/api/providers/extract")) {
+      return createJsonResponse(200, {
+        extraction: {
+          summary: "Customer needs leak repair",
+          lineItems: [{ description: "Labor", quantity: 2, unitPrice: 95, total: 190 }],
+          recommendedFollowUp: "Recheck pressure in 30 days",
+          customerMessage: "Estimate is ready."
+        },
+        meta: { source: "provider", usedFallback: false }
+      });
+    }
+
+    return createJsonResponse(404, { error: "Not found" });
+  };
+
+  try {
+    const result = await client.processCapturedJob(job, {
+      audioBase64: "UklGRiQAAABXQVZFZm10IBAAAAABAAEA",
+      mimeType: "audio/wav",
+      photos: [{ name: "leak.jpg", url: "file:///tmp/leak.jpg" }]
+    });
+
+    assert.equal(result.job.status, "ready_for_review");
+    assert.equal(result.job.rawTranscript, "transcribed text");
+    assert.equal(result.job.summary, "Customer needs leak repair");
+    assert.equal(result.job.lineItems.length, 1);
+    assert.equal(result.job.photos.length, 1);
+
+    assert.equal(requests.length, 7);
+    const jobSaves = requests
+      .filter((entry) => entry.url.endsWith(`/api/jobs/${encodeURIComponent(job.id)}`))
+      .map((entry) => JSON.parse(entry.init.body || "{}"));
+
+    assert.equal(jobSaves.length, 5);
+    assert.equal(jobSaves[0].status, "draft");
+    assert.equal(jobSaves[1].status, "recording_added");
+    assert.equal(jobSaves[2].status, "transcribing");
+    assert.equal(jobSaves[3].status, "extracting");
+    assert.equal(jobSaves[4].status, "ready_for_review");
+
+    const finalSave = jobSaves[jobSaves.length - 1];
+    assert.equal(finalSave.rawTranscript, "transcribed text");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("mobile client processCapturedJob requires draft status", async () => {
+  const client = createTradeflowClient({
+    baseUrl: "http://backend.test",
+    authToken: "token-mobile",
+    orgId: "org-mobile"
+  });
+
+  await assert.rejects(
+    async () => client.processCapturedJob(makeJob("job-not-draft", { status: "ready_for_review" }), {
+      transcript: "Existing transcript"
+    }),
+    (error) => {
+      assert.equal(error.name, "ApiError");
+      assert.equal(error.status, 409);
+      assert.match(error.message, /requires draft status/i);
+      return true;
+    }
+  );
 });

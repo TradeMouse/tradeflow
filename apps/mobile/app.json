@@ -12,10 +12,26 @@
     "assetBundlePatterns": [
       "**/*"
     ],
+    "plugins": [
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Allow Tradeflow to capture job photos.",
+          "photosPermission": "Allow Tradeflow to attach photos from your library."
+        }
+      ]
+    ],
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "Allow Tradeflow to record voice notes for job processing."
+      }
     },
     "android": {
+      "permissions": [
+        "RECORD_AUDIO",
+        "CAMERA"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#0f172a"
       }

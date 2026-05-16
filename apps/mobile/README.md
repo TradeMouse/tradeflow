@@ -9,15 +9,93 @@ This folder now contains a practical Expo + React Native baseline wired to exist
 - Job detail/review screen from `GET /api/jobs/:id`
 - Approve/send action via `PUT /api/jobs/:id` (`status: approved`) followed by `POST /api/jobs/:id/send`
 - Local persistence of backend config in device storage
-- Explicit UI placeholders for microphone and photo capture integration (Phase 4 next slice)
+- Native voice capture controls with microphone permission handling (`expo-av`)
+- Native camera capture + library pick controls with permission handling (`expo-image-picker`)
+- Backend-authoritative mobile processing pipeline for draft jobs:
+  - `draft -> recording_added -> transcribing -> extracting -> ready_for_review`
+  - `POST /api/providers/transcribe` + `POST /api/providers/extract`
 
 ## Not implemented yet (intentional)
 
-- Native microphone recording and audio upload pipeline
-- Native camera/photo picker and image upload workflow
 - Authentication UX beyond direct token entry
 - Offline-first queueing for mobile writes
 - E2E mobile tests and release build configuration
+
+## Phase 4 Slice 2 status (implementation complete, manual runtime verification pending)
+
+Code-level Slice 2 implementation is complete; remaining verification is simulator/device runtime validation.
+
+### Native capture flow
+
+1. Request microphone permission before recording.
+2. Capture short voice note and produce an upload-ready payload (`audioBase64` + `mimeType`).
+3. Request camera/library permission before attaching photos.
+4. Capture or select photo(s), then map to backend-compatible job photo fields.
+5. Persist job updates through backend endpoints, then continue review/approve/send.
+
+### Permission notes
+
+- iOS:
+  - Add microphone and camera usage descriptions in app config (`app.json`/Expo config plugin path) before release builds.
+- Android:
+  - Ensure microphone + camera permissions are declared for runtime prompts.
+- UX requirements:
+  - Handle denied/restricted permission states with explicit recovery guidance.
+  - Do not assume permissions are granted on first launch.
+
+### Mobile processing pipeline sequence
+
+Current mobile sequence for draft processing:
+
+1. Save/update draft job (`PUT /api/jobs/:id`) including optional photo attachments.
+2. Record voice note (local capture step).
+3. Update job to `recording_added`, then `transcribing`.
+4. Call `POST /api/providers/transcribe` with captured audio payload.
+5. Update job to `extracting` with provider transcript.
+6. Call `POST /api/providers/extract` with transcript + current job context.
+7. Persist extracted summary/line items/recommended follow-up and set `ready_for_review`.
+8. Finalize with approve/send flow:
+   - `PUT /api/jobs/:id` (`status: approved`)
+   - `POST /api/jobs/:id/send` (delivery metadata + idempotency key where applicable)
+
+### Verification
+
+Automated verification completed:
+
+- `node --test tests/mobile-tradeflow-client.test.js` -> `4/4` pass
+- `node --test tests/*.test.js` -> `90/90` pass
+
+Runtime closeout evidence from T-092 (2026-05-16):
+
+- `npm.cmd --prefix apps/mobile install`:
+  - sandboxed run: `FAIL` (`EPERM` on `nodejs-portable` write)
+  - elevated run: `PASS` (`added 1130 packages`)
+- `npm.cmd --prefix apps/mobile run start -- --non-interactive*`:
+  - `FAIL` in this environment because Expo requires `CI=1` mode and interactive port fallback is blocked
+- Port evidence:
+  - `8081` occupied by `node.exe` PID `6856`
+- Additional remediation completed:
+  - Installed missing Expo web deps: `react-native-web@~0.19.10`, `react-dom@18.2.0`, `@expo/metro-runtime@~3.2.3`
+  - Ran: `set CI=1&& npm.cmd --prefix apps/mobile run web -- --port 8082`
+  - Runtime health probe: `Invoke-WebRequest http://127.0.0.1:8082` returned `200`
+
+Remaining manual-closeout actions (T-093):
+
+1. Use `CI=1` mode instead of `--non-interactive`.
+2. Use alternate Metro port (recommended `8082`) while `8081` is occupied.
+3. Startup command:
+   - `set CI=1&& npm.cmd --prefix apps/mobile run start -- --offline --port 8082`
+4. If offline still blocks, retry without offline:
+   - `set CI=1&& npm.cmd --prefix apps/mobile run start -- --port 8082`
+5. Web runtime check command:
+   - `set CI=1&& npm.cmd --prefix apps/mobile run web -- --port 8082`
+6. After runtime boots, record pass/fail evidence for:
+   - iOS microphone permission prompt
+   - Android microphone permission prompt
+   - iOS photo/camera permission prompt
+   - Android photo/camera permission prompt
+   - capture -> transcribe -> extract -> review -> approve/send
+   - send delivery metadata visibility after `POST /api/jobs/:id/send`
 
 ## Backend contract assumptions
 
@@ -61,7 +139,7 @@ If running on a physical device, set backend URL to your machine LAN IP, for exa
 
 - `App.js` - app shell and screen orchestration
 - `src/storage/backend-config-store.js` - persisted backend config
-- `src/api/tradeflow-client.js` - minimal API client
+- `src/api/tradeflow-client.js` - API client + capture processing pipeline orchestration
 - `src/screens/backend-config-screen.js` - connectivity setup UI
 - `src/screens/job-list-screen.js` - jobs list UI
-- `src/screens/job-detail-screen.js` - job detail/review + approve/send + capture placeholders
+- `src/screens/job-detail-screen.js` - job detail/review + approve/send + native voice/photo capture controls
