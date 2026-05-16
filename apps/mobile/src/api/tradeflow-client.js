@@ -135,7 +135,7 @@ export function createTradeflowClient(config) {
       const extractionPayload = await request("/api/providers/extract", {
         method: "POST",
         body: {
-          job: workingJob,
+          job: buildExtractionContext(workingJob),
           transcript: transcriptText
         }
       });
@@ -310,7 +310,7 @@ function resolveTransportGuard(baseUrl) {
     };
   }
 
-  const host = sanitizeString(parsedUrl.hostname, "").toLowerCase();
+  const host = normalizeHost(sanitizeString(parsedUrl.hostname, "").toLowerCase());
   const localhostHosts = new Set(["localhost", "127.0.0.1", "::1", "10.0.2.2", "10.0.3.2"]);
   if (protocol === "http:" && !localhostHosts.has(host)) {
     return {
@@ -322,6 +322,24 @@ function resolveTransportGuard(baseUrl) {
   return {
     ok: true,
     error: ""
+  };
+}
+
+function normalizeHost(host) {
+  if (host.startsWith("[") && host.endsWith("]")) {
+    return host.slice(1, -1);
+  }
+  return host;
+}
+
+function buildExtractionContext(job) {
+  const lineItems = Array.isArray(job?.lineItems) ? job.lineItems.map((item) => ({ ...(item || {}) })) : [];
+  return {
+    id: sanitizeString(job?.id, ""),
+    status: sanitizeString(job?.status, "extracting"),
+    tradeType: sanitizeString(job?.tradeType, ""),
+    laborRate: Number.isFinite(Number(job?.laborRate)) ? Number(job.laborRate) : 0,
+    lineItems
   };
 }
 

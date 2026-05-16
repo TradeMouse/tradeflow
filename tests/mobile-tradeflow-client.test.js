@@ -288,11 +288,14 @@ test("mobile client processCapturedJob runs staged status pipeline and provider 
     assert.equal(extractCall.init.method, "POST");
     const extractBody = JSON.parse(extractCall.init.body || "{}");
     assert.equal(extractBody.transcript, "transcribed text");
+    assert.equal(extractBody.job?.id, job.id);
     assert.equal(extractBody.job?.status, "extracting");
-    assert.equal(extractBody.job?.rawTranscript, "transcribed text");
-    assert.equal(Array.isArray(extractBody.job?.photos), true);
-    assert.equal(extractBody.job?.photos?.length, 1);
-    assert.equal(extractBody.job?.photos?.[0]?.url, "file:///tmp/leak.jpg");
+    assert.equal(extractBody.job?.tradeType, "plumbing");
+    assert.equal(extractBody.job?.laborRate, 125);
+    assert.equal(Array.isArray(extractBody.job?.lineItems), true);
+    assert.equal(extractBody.job?.lineItems?.length, 0);
+    assert.equal(Object.prototype.hasOwnProperty.call(extractBody.job, "rawTranscript"), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(extractBody.job, "photos"), false);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -316,4 +319,103 @@ test("mobile client processCapturedJob requires draft status", async () => {
       return true;
     }
   );
+});
+
+test("mobile client transport guard allows localhost loopbacks and blocks non-local http", async () => {
+  const allowedBaseUrls = [
+    "http://localhost:4180",
+    "http://127.0.0.1:4180",
+    "http://[::1]:4180",
+    "http://10.0.2.2:4180",
+    "http://10.0.3.2:4180"
+  ];
+
+  const requests = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    requests.push(String(url));
+    return createJsonResponse(200, { jobs: [] });
+  };
+
+  try {
+    for (const baseUrl of allowedBaseUrls) {
+      const client = createTradeflowClient({
+        baseUrl,
+        authToken: "token-mobile",
+        orgId: "org-mobile"
+      });
+      const jobs = await client.listJobs();
+      assert.deepEqual(jobs, []);
+    }
+
+    await assert.rejects(
+      async () => {
+        const blockedClient = createTradeflowClient({
+          baseUrl: "http://192.168.1.50:4180",
+          authToken: "token-mobile",
+          orgId: "org-mobile"
+        });
+        await blockedClient.listJobs();
+      },
+      (error) => {
+        assert.equal(error.name, "ApiError");
+        assert.equal(error.status, 400);
+        assert.match(error.message, /insecure backend url blocked/i);
+        return true;
+      }
+    );
+
+    assert.equal(requests.length, allowedBaseUrls.length);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("mobile client transport guard rejects malformed or non-http base URLs", async () => {
+  const originalFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  globalThis.fetch = async () => {
+    fetchCalls += 1;
+    return createJsonResponse(200, { jobs: [] });
+  };
+
+  try {
+    await assert.rejects(
+      async () => {
+        const client = createTradeflowClient({
+          baseUrl: "not-a-url",
+          authToken: "token-mobile",
+          orgId: "org-mobile"
+        });
+        await client.listJobs();
+      },
+      (error) => {
+        assert.equal(error.name, "ApiError");
+        assert.equal(error.status, 400);
+        assert.match(error.message, /invalid/i);
+        return true;
+      }
+    );
+
+    await assert.rejects(
+      async () => {
+        const client = createTradeflowClient({
+          baseUrl: "ftp://backend.test",
+          authToken: "token-mobile",
+          orgId: "org-mobile"
+        });
+        await client.listJobs();
+      },
+      (error) => {
+        assert.equal(error.name, "ApiError");
+        assert.equal(error.status, 400);
+        assert.match(error.message, /must use http or https/i);
+        return true;
+      }
+    );
+
+    assert.equal(fetchCalls, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

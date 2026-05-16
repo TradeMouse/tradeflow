@@ -63,8 +63,8 @@ Current mobile sequence for draft processing:
 
 Automated verification completed:
 
-- `node --test tests/mobile-tradeflow-client.test.js` -> `5/5` pass
-- `node --test tests/*.test.js` -> `91/91` pass
+- `node --test tests/mobile-tradeflow-client.test.js` -> `7/7` pass
+- `node --test tests/*.test.js` -> `93/93` pass
 
 Runtime closeout evidence from T-092 (2026-05-16):
 
