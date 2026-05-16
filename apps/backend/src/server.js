@@ -48,7 +48,10 @@ const storageCompactionMaxBytes = readStorageCompactionLimit(
   5_242_880,
   { min: 1_024, max: 512_000_000 }
 );
-const tokenMap = resolveAuthTokenMap(process.env.TRADEFLOW_AUTH_TOKENS);
+const productionMode = isProductionNodeEnv(process.env.NODE_ENV);
+const tokenMap = resolveAuthTokenMap(process.env.TRADEFLOW_AUTH_TOKENS, {
+  production: productionMode
+});
 const providerPipeline = createProviderPipeline({ env: process.env, fetchImpl: globalThis.fetch });
 let store = null;
 
@@ -66,24 +69,30 @@ const server = createServer(async (request, response) => {
   try {
     if (request.method === "GET" && url.pathname === "/health/ready") {
       const readiness = await getStore().getReadinessStatus();
-      const ready = !persistenceStrictMode || readiness.persistence.persisted;
+      const providerReadiness = providerPipeline.getReadinessSnapshot();
+      const persistenceReady = !persistenceStrictMode || readiness.persistence.persisted;
+      const providerReady = !providerReadiness.strictMode || providerReadiness.ready;
+      const ready = persistenceReady && providerReady;
       writeJson(response, ready ? 200 : 503, {
         ready,
         service: "tradeflow-backend",
         time: new Date().toISOString(),
         persistenceStrictMode,
-        persistence: readiness.persistence
+        persistence: readiness.persistence,
+        providerReadiness
       });
       return;
     }
 
     if (request.method === "GET" && url.pathname === "/health") {
+      const providerReadiness = providerPipeline.getReadinessSnapshot();
       writeJson(response, 200, {
         ok: true,
         service: "tradeflow-backend",
         time: new Date().toISOString(),
         persistenceStrictMode,
-        persistence: getStore().getPersistenceSnapshot()
+        persistence: getStore().getPersistenceSnapshot(),
+        providerReadiness
       });
       return;
     }
@@ -123,6 +132,32 @@ const server = createServer(async (request, response) => {
 
       const result = await getStore().listByOrg(orgResolution.orgId);
       writeJson(response, 200, result);
+      return;
+    }
+
+    const jobSendId = parseJobSendId(url.pathname);
+    if (jobSendId) {
+      const auth = authenticate(request, tokenMap);
+      if (!auth.ok) {
+        writeJson(response, auth.status, { error: auth.error });
+        return;
+      }
+
+      const orgResolution = resolveRequestOrg(request, auth.principal.orgId);
+      if (!orgResolution.ok) {
+        writeJson(response, 403, { error: orgResolution.error });
+        return;
+      }
+
+      if (request.method !== "POST") {
+        writeJson(response, 405, { error: "Method not allowed" });
+        return;
+      }
+
+      await handleJobSendRequest(request, response, {
+        orgId: orgResolution.orgId,
+        jobId: jobSendId
+      });
       return;
     }
 
@@ -279,6 +314,106 @@ async function handleProviderExtractionRequest(request, response) {
   } catch (error) {
     handleProviderError(response, error);
   }
+}
+
+async function handleJobSendRequest(request, response, { orgId, jobId }) {
+  let payload;
+  try {
+    payload = await readJsonBody(request);
+  } catch (error) {
+    writeJson(response, 400, { error: error.message });
+    return;
+  }
+
+  const channel = sanitizeString(payload?.channel, 64);
+  const recipient = sanitizeString(payload?.recipient, 512);
+  const message = sanitizeString(payload?.message, 4_000) || "";
+
+  if (!channel || !recipient) {
+    writeJson(response, 422, {
+      error: "Send request requires channel and recipient"
+    });
+    return;
+  }
+
+  const lookupResult = await getStore().findByOrgAndId(orgId, jobId);
+  if (!lookupResult.job) {
+    writeJson(response, 404, {
+      error: "Job not found",
+      persistence: lookupResult.persistence
+    });
+    return;
+  }
+
+  const idempotencyKey = resolveSendIdempotencyKey(request, payload, {
+    jobId,
+    channel,
+    recipient,
+    message
+  });
+  const existingDelivery = normalizeDelivery(lookupResult.job.delivery);
+  const existingAttempt = findDeliveryAttemptByIdempotencyKey(existingDelivery?.attempts, idempotencyKey);
+  if (existingAttempt) {
+    writeJson(response, 200, {
+      job: lookupResult.job,
+      delivery: lookupResult.job.delivery || null,
+      idempotency: {
+        key: idempotencyKey,
+        replayed: true
+      },
+      persistence: lookupResult.persistence
+    });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  const existingAttempts = Array.isArray(existingDelivery?.attempts) ? existingDelivery.attempts : [];
+  const nextAttempt = {
+    idempotencyKey,
+    attemptId: createDeliveryAttemptId(jobId, idempotencyKey),
+    attemptNumber: existingAttempts.length + 1,
+    attemptedAt: now,
+    channel,
+    recipient,
+    message,
+    status: "sent",
+    provider: "simulated"
+  };
+  const firstAttemptAt = existingDelivery?.firstAttemptAt || now;
+  const nextDelivery = {
+    channel,
+    recipient,
+    message,
+    status: "sent",
+    idempotencyKey,
+    attemptCount: existingAttempts.length + 1,
+    firstAttemptAt,
+    lastAttemptAt: now,
+    attempts: [...existingAttempts, nextAttempt]
+  };
+
+  const saveResult = await getStore().upsert(orgId, {
+    ...lookupResult.job,
+    delivery: nextDelivery
+  });
+
+  if (!saveResult.ok) {
+    writeJson(response, saveResult.status, {
+      error: saveResult.error,
+      persistence: saveResult.persistence
+    });
+    return;
+  }
+
+  writeJson(response, 200, {
+    job: saveResult.job,
+    delivery: saveResult.job.delivery || null,
+    idempotency: {
+      key: idempotencyKey,
+      replayed: false
+    },
+    persistence: saveResult.persistence
+  });
 }
 
 function handleProviderError(response, error) {
@@ -642,6 +777,14 @@ function parseJobId(pathname) {
   return decodeURIComponent(match[1]);
 }
 
+function parseJobSendId(pathname) {
+  const match = /^\/api\/jobs\/([^/]+)\/send$/.exec(pathname);
+  if (!match) {
+    return null;
+  }
+  return decodeURIComponent(match[1]);
+}
+
 function readPort(value) {
   const parsed = Number(value);
   if (!Number.isFinite(parsed) || parsed <= 0) {
@@ -999,20 +1142,20 @@ async function readJsonBody(request) {
   }
 }
 
-function resolveAuthTokenMap(raw) {
+function resolveAuthTokenMap(raw, { production = false } = {}) {
   const defaults = new Map([
     ["dev-local-token", { orgId: "org-demo", userId: "user-dev" }],
     ["dev-other-token", { orgId: "org-other", userId: "user-other" }]
   ]);
 
   if (!raw) {
-    return defaults;
+    return production ? new Map() : defaults;
   }
 
   try {
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") {
-      return defaults;
+      return production ? new Map() : defaults;
     }
 
     const resolved = new Map();
@@ -1030,10 +1173,18 @@ function resolveAuthTokenMap(raw) {
       resolved.set(normalizedToken, principal);
     }
 
-    return resolved.size > 0 ? resolved : defaults;
+    if (resolved.size > 0) {
+      return resolved;
+    }
+
+    return production ? new Map() : defaults;
   } catch {
-    return defaults;
+    return production ? new Map() : defaults;
   }
+}
+
+function isProductionNodeEnv(nodeEnv) {
+  return sanitizeString(nodeEnv, 64)?.toLowerCase() === "production";
 }
 
 function normalizePrincipal(input) {
@@ -1108,6 +1259,46 @@ function resolveRequestOrg(request, tokenOrgId) {
   };
 }
 
+function resolveSendIdempotencyKey(request, payload, { jobId, channel, recipient, message }) {
+  const headerKey = sanitizeString(request.headers["idempotency-key"], 256);
+  if (headerKey) {
+    return headerKey;
+  }
+
+  const payloadKey = sanitizeString(payload?.idempotencyKey, 256);
+  if (payloadKey) {
+    return payloadKey;
+  }
+
+  // Fallback key preserves idempotent behavior for duplicate request bodies even without an explicit key.
+  return createHash("sha256")
+    .update(`${jobId}|${channel}|${recipient}|${message}`, "utf8")
+    .digest("hex")
+    .slice(0, 48);
+}
+
+function createDeliveryAttemptId(jobId, idempotencyKey) {
+  return createHash("sha256")
+    .update(`${jobId}:${idempotencyKey}`, "utf8")
+    .digest("hex")
+    .slice(0, 24);
+}
+
+function findDeliveryAttemptByIdempotencyKey(attempts, idempotencyKey) {
+  if (!Array.isArray(attempts) || !idempotencyKey) {
+    return null;
+  }
+
+  for (const attempt of attempts) {
+    const key = sanitizeString(attempt?.idempotencyKey, 256);
+    if (key && key === idempotencyKey) {
+      return attempt;
+    }
+  }
+
+  return null;
+}
+
 function normalizeJob(rawJob) {
   if (!rawJob || typeof rawJob !== "object") {
     return null;
@@ -1127,6 +1318,7 @@ function normalizeJob(rawJob) {
   const recommendedFollowUp = sanitizeString(rawJob.recommendedFollowUp, 16_000) || "";
   const customerMessage = sanitizeString(rawJob.customerMessage, 16_000) || "";
   const createdAt = sanitizeString(rawJob.createdAt, 64) || new Date().toISOString();
+  const delivery = normalizeDelivery(rawJob.delivery);
 
   if (!id || !customer || !tradeType || laborRate === null || !status || !lineItems) {
     return null;
@@ -1144,7 +1336,8 @@ function normalizeJob(rawJob) {
     lineItems,
     recommendedFollowUp,
     customerMessage,
-    createdAt
+    createdAt,
+    delivery
   };
 }
 
@@ -1218,6 +1411,84 @@ function normalizePhotos(value) {
   return normalized;
 }
 
+function normalizeDelivery(value) {
+  if (!value || typeof value !== "object") {
+    return null;
+  }
+
+  const channel = sanitizeString(value.channel, 64);
+  const recipient = sanitizeString(value.recipient, 512);
+  if (!channel || !recipient) {
+    return null;
+  }
+
+  const attempts = normalizeDeliveryAttempts(value.attempts);
+  const firstAttemptAt =
+    sanitizeString(value.firstAttemptAt, 64) || sanitizeString(attempts[0]?.attemptedAt, 64) || "";
+  const lastAttemptAt =
+    sanitizeString(value.lastAttemptAt, 64) ||
+    sanitizeString(attempts[attempts.length - 1]?.attemptedAt, 64) ||
+    "";
+
+  return {
+    channel,
+    recipient,
+    message: sanitizeString(value.message, 4_000) || "",
+    status: sanitizeString(value.status, 64) || "sent",
+    idempotencyKey: sanitizeString(value.idempotencyKey, 256) || "",
+    attemptCount: attempts.length,
+    firstAttemptAt,
+    lastAttemptAt,
+    attempts
+  };
+}
+
+function normalizeDeliveryAttempts(value) {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  const normalized = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") {
+      continue;
+    }
+
+    const idempotencyKey = sanitizeString(item.idempotencyKey, 256);
+    const attemptId = sanitizeString(item.attemptId, 256);
+    const attemptNumber = sanitizePositiveInteger(item.attemptNumber);
+    const attemptedAt = sanitizeString(item.attemptedAt, 64);
+    const channel = sanitizeString(item.channel, 64);
+    const recipient = sanitizeString(item.recipient, 512);
+    const status = sanitizeString(item.status, 64) || "sent";
+
+    if (
+      !idempotencyKey ||
+      !attemptId ||
+      attemptNumber === null ||
+      !attemptedAt ||
+      !channel ||
+      !recipient
+    ) {
+      continue;
+    }
+
+    normalized.push({
+      idempotencyKey,
+      attemptId,
+      attemptNumber,
+      attemptedAt,
+      channel,
+      recipient,
+      message: sanitizeString(item.message, 4_000) || "",
+      status,
+      provider: sanitizeString(item.provider, 64) || "simulated"
+    });
+  }
+
+  return normalized;
+}
+
 function sanitizeStatus(value) {
   if (typeof value !== "string") {
     return null;
@@ -1232,6 +1503,16 @@ function sanitizeMoney(value) {
   }
 
   return roundMoney(number);
+}
+
+function sanitizePositiveInteger(value) {
+  const number = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(number)) {
+    return null;
+  }
+
+  const rounded = Math.floor(number);
+  return rounded > 0 ? rounded : null;
 }
 
 function roundMoney(value) {
@@ -1320,7 +1601,10 @@ async function quarantineCorruptStoreFile(filePath) {
 function setCorsHeaders(response) {
   response.setHeader("Access-Control-Allow-Origin", "*");
   response.setHeader("Access-Control-Allow-Methods", "GET, PUT, POST, OPTIONS");
-  response.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, x-tradeflow-org");
+  response.setHeader(
+    "Access-Control-Allow-Headers",
+    "Content-Type, Authorization, x-tradeflow-org, Idempotency-Key"
+  );
 }
 
 function writeJson(response, statusCode, payload) {

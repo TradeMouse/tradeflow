@@ -1,10 +1,10 @@
 # tradeflow
 
-## Current implementation status (2026-05-15)
+## Current implementation status (2026-05-16)
 
 tradeflow is currently a browser-first job-closeout demo rooted at `C:\Users\Nick\Documents\tradeflow`.
 
-Implemented workflow today: **voice note -> processing -> draft -> approve**.
+Implemented workflow today: **voice note -> processing -> draft -> approve/send**.
 
 Current execution progress on next-platform work:
 
@@ -12,9 +12,13 @@ Current execution progress on next-platform work:
 - Initial `apps/backend/` API scaffold is in place.
 - Shared `packages/core/` extraction for domain/use-cases is in place.
 - HTTP repository mode is available behind configuration while browser storage remains default.
+- Phase 2 backend authority work is complete (review-approved after remediation, with post-remediation suite passing 61/61 on 2026-05-15).
 - Backend persistence now supports selectable storage modes: `snapshot` (default) and `journal` (WAL + checkpoint compaction) via backend env configuration.
 - Backend persistence strict mode is available via `TRADEFLOW_BACKEND_PERSISTENCE_STRICT_MODE` for fail-closed write behavior when durable persistence is degraded.
-- Backend readiness probing is available via `GET /health/ready` for strict durability rollouts, while `GET /health` remains a compatibility/status endpoint.
+- Backend readiness probing now includes strict provider readiness gating: `GET /health` includes provider readiness metadata and `GET /health/ready` fails closed when strict durability or strict provider requirements are not met.
+- Provider URL safety policy controls are active in backend provider configuration (`TRADEFLOW_PROVIDER_URL_STRICT_MODE`, `TRADEFLOW_PROVIDER_ALLOW_LOCALHOST_HTTP`, `TRADEFLOW_PROVIDER_ALLOWED_HOSTS`).
+- Provider rollout dry-run preflight is available via `npm run provider:dry-run` (configuration-only checks, no live provider network calls).
+- Provider SLO/error-budget plan and live measurement command are in place (`docs/PHASE3_PROVIDER_SLO.md`, `npm run provider:slo-probe`).
 
 ## Architecture and workflow as implemented
 
@@ -37,9 +41,11 @@ Current execution progress on next-platform work:
 1. **Voice note intake**: user enters customer fields, transcript text, trade type, labor rate, and optional photos in the capture form.
 2. **Processing** (`ProcessJobVoiceNoteUseCase`): status moves through `recording_added -> transcribing -> extracting -> ready_for_review`.
 3. **Draft generation**: extracted summary, line items, invoice total, and customer message are rendered in the review panel.
-4. **Approve** (`ApproveAndSendJobUseCase`): status becomes `approved` and the UI marks the draft approved.
+4. **Approve + Send**:
+   - web flow currently marks approved status.
+   - mobile Phase 4 slice 1 executes approved status update plus backend send endpoint (`POST /api/jobs/:id/send`) to persist delivery metadata.
 
-Current limitation: approve updates workflow state only; no external send channel is connected yet.
+Current limitation: native mobile capture (microphone/photo) is still placeholder-only.
 
 ## Persistence and security posture (practical)
 
@@ -64,12 +70,14 @@ Current limitation: approve updates workflow state only; no external send channe
 - Strict persistence write gating and readiness behavior apply in both storage modes.
 - `TRADEFLOW_BACKEND_PERSISTENCE_STRICT_MODE=false` (default) keeps backward-compatible behavior: writes still return `200` when persistence is degraded, with degradation reason in metadata.
 - `TRADEFLOW_BACKEND_PERSISTENCE_STRICT_MODE=true` enables fail-closed durability writes: `PUT /api/jobs/:id` returns `503` when durable persistence fails and includes the persistence reason.
-- `GET /health/ready` is the strict-mode readiness probe: it returns `503` with `ready=false` when strict mode is enabled and persistence is degraded; otherwise it returns `200` with `ready=true`.
+- `GET /health` now includes `providerReadiness` metadata (`strictMode`, `ready`, and transcription/extraction capability snapshots).
+- `GET /health/ready` returns `503` with `ready=false` when strict persistence mode is enabled and durability is degraded, or when provider strict mode is enabled and provider configuration is not ready; otherwise it returns `200` with `ready=true`.
 
 ### Security posture
 
 - Persisted payloads are strict-schema validated and malformed/tampered shapes are rejected.
 - Corrupt payloads are cleared and fallback state remains safe.
+- Production auth hardening is active: when `NODE_ENV=production`, missing or invalid `TRADEFLOW_AUTH_TOKENS` no longer falls back to built-in dev tokens.
 - Browser storage is still a low-trust boundary: schema-valid local edits can still manipulate business values. Treat client storage as untrusted until server authority is added.
 
 ## Provider-ready adapters and fallback behavior
@@ -92,6 +100,14 @@ Current limitation: approve updates workflow state only; no external send channe
   - Transcription falls back to input transcript when transcript text is provided (audio-only requests still depend on provider success).
   - Extraction falls back to heuristic extraction.
 
+Provider URL safety policy behavior:
+
+- `TRADEFLOW_PROVIDER_URL_STRICT_MODE=true` (default) enforces URL safety checks for provider endpoints.
+- Remote provider URLs must use `https`.
+- Localhost `http` is allowed only when `TRADEFLOW_PROVIDER_ALLOW_LOCALHOST_HTTP=true` (default for local development).
+- URLs containing embedded credentials (`username`/`password`) are rejected.
+- When `TRADEFLOW_PROVIDER_ALLOWED_HOSTS` is set, non-local hosts must match the allowlist.
+
 Optional backend env configuration for live providers:
 
 Use `apps/backend/.env.example` as the local credential template (copy to an untracked local `.env`).
@@ -108,14 +124,36 @@ Selected stack (Option 2):
 - `TRADEFLOW_OPENAI_URL` (optional, defaults to `https://api.openai.com/v1/chat/completions`)
 - `TRADEFLOW_OPENAI_MODEL` (optional, defaults to `gpt-4o-mini`)
 - `TRADEFLOW_OPENAI_TIMEOUT_MS` (optional)
+- `TRADEFLOW_PROVIDER_STRICT_MODE` (optional, default `false`; set `true` for fail-closed provider behavior)
+- `TRADEFLOW_PROVIDER_URL_STRICT_MODE` (optional, default `true`; set `false` only for controlled local debugging)
+- `TRADEFLOW_PROVIDER_ALLOW_LOCALHOST_HTTP` (optional, default `true`; set `false` outside local development)
+- `TRADEFLOW_PROVIDER_ALLOWED_HOSTS` (optional allowlist of approved provider hosts; comma/space/newline separated)
 - `TRADEFLOW_REQUEST_BODY_LIMIT_BYTES` (optional backend request-size ceiling, default `12000000`)
 - `TRADEFLOW_BACKEND_PERSISTENCE_STRICT_MODE` (optional, default `false`; set `true` to fail closed on degraded backend durability)
 - `TRADEFLOW_BACKEND_STORAGE_MODE` (optional, default `snapshot`; set `journal` to enable WAL + checkpoint storage mode)
 - `TRADEFLOW_BACKEND_STORAGE_LOG_FILE` (optional, default `${TRADEFLOW_BACKEND_DATA_FILE}.wal.jsonl`)
 - `TRADEFLOW_BACKEND_STORAGE_COMPACTION_MAX_OPS` (optional, default `500`)
 - `TRADEFLOW_BACKEND_STORAGE_COMPACTION_MAX_BYTES` (optional, default `5242880`)
+- `TRADEFLOW_AUTH_TOKENS` (JSON token map; required in `NODE_ENV=production` to avoid auth failing closed)
 
 Legacy compatibility env vars are still supported during migration (`TRADEFLOW_TRANSCRIPTION_PROVIDER_*` and `TRADEFLOW_EXTRACTION_PROVIDER_*`).
+
+### Provider rollout dry run (Step 2 preflight)
+
+Run from `C:\Users\Nick\Documents\tradeflow`:
+
+```powershell
+npm run provider:dry-run
+# or
+npm.cmd --prefix apps/backend run provider:dry-run
+```
+
+Expected semantics:
+
+- Required check failure -> `FAIL` in output and process exit code `1`.
+- Required checks pass with advisories -> `PASS (with advisories)` and process exit code `0`.
+- All checks pass cleanly -> `PASS` and process exit code `0`.
+- The script does not execute live provider network calls.
 
 ## Test coverage and local test execution
 
@@ -128,6 +166,7 @@ Legacy compatibility env vars are still supported during migration (`TRADEFLOW_T
 - `tests/http-provider-clients.test.js`: backend provider client request/response contracts and error behavior.
 - `tests/backend-provider-pipeline.test.js`: backend provider schema validation and deterministic fallback behavior.
 - `tests/backend-provider-endpoints.integration.test.js`: backend endpoint auth/org enforcement and startup load serialization safety checks.
+- `tests/provider-phase3-contract.test.js`: Phase 3 provider contract coverage for strict/non-strict valid, malformed, upstream error/timeout, wrapped extraction payloads, and noisy transcript context paths.
 
 ### Run locally
 
@@ -139,7 +178,7 @@ npm test
 node --test tests/*.test.js
 ```
 
-Most recent remediation verification run (2026-05-15): `node --test tests/backend-provider-endpoints.integration.test.js` and `node --test tests/*.test.js` passed after journal startup rewrite remediation was added. Storage-upgrade verification is complete; residual risk remains low and is limited to production filesystem edge cases outside the integration harness.
+Most recent verification run (2026-05-16): `node --test tests/*.test.js` passed (88/88), including provider contract coverage, backend send endpoint integration coverage, and mobile client approve/send contract coverage. Phase 3 closure evidence is recorded in `docs/PHASE3_PROVIDER_SLO.md` and `docs/PHASE3_LIVE_ROLLOUT_CHECKLIST.md`; current P0 focus is Phase 4 mobile capture + approve/send completion.
 
 ### Run backend scaffold
 
@@ -151,7 +190,7 @@ Default backend URL: `http://localhost:4180`
 
 ## Handoff
 
-See `docs/NEXT_STEPS.md` for prioritized execution work (P0/P1).
+See `docs/NEXT_STEPS.md` for prioritized execution work (P0/P1), `docs/PHASE3_LIVE_ROLLOUT_CHECKLIST.md` for live credential rollout operations, and `docs/PHASE3_PROVIDER_SLO.md` for current provider SLO/error-budget policy.
 
 
 

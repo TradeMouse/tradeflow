@@ -31,12 +31,17 @@ Optional org header:
 x-tradeflow-org: org-demo
 ```
 
-Built-in dev tokens:
+Built-in dev tokens (non-production fallback only):
 
 - `dev-local-token` => `org-demo`
 - `dev-other-token` => `org-other`
 
 If `x-tradeflow-org` does not match the token org, request is denied.
+
+Production hardening:
+
+- When `NODE_ENV=production`, missing or invalid `TRADEFLOW_AUTH_TOKENS` does not fall back to built-in dev tokens.
+- In that case, protected endpoints fail closed on auth until valid token mappings are configured.
 
 ## API
 
@@ -45,10 +50,16 @@ If `x-tradeflow-org` does not match the token org, request is denied.
 - `GET /api/jobs`
 - `GET /api/jobs/:id`
 - `PUT /api/jobs/:id`
+- `POST /api/jobs/:id/send`
 - `POST /api/providers/transcribe`
 - `POST /api/providers/extract`
 
 All `/api/jobs*` and `/api/providers/*` endpoints require auth + org scope.
+
+Send endpoint notes:
+
+- `POST /api/jobs/:id/send` records outbound delivery metadata on the job.
+- Supports idempotent replay via request header `Idempotency-Key` or payload `idempotencyKey`.
 
 ## Persistence
 
@@ -74,8 +85,8 @@ Durability hardening:
 
 Readiness endpoints:
 
-- `GET /health` remains a compatibility/status endpoint and always responds `200` with persistence metadata.
-- `GET /health/ready` is the strict durability readiness probe: returns `503` when strict mode is on and persistence is degraded; returns `200` otherwise.
+- `GET /health` remains a compatibility/status endpoint and always responds `200`; it now includes persistence metadata plus `providerReadiness` details.
+- `GET /health/ready` is the strict readiness probe: it returns `503` when strict persistence mode is on and durability is degraded, or when provider strict mode is enabled and provider configuration is not ready; it returns `200` otherwise.
 
 Encryption-at-rest (optional):
 
@@ -112,11 +123,66 @@ Strict-mode hardening (`TRADEFLOW_PROVIDER_STRICT_MODE=true`):
 - Transcription requests that are not provider-callable (for example transcript-only with Deepgram-only config) return a strict-mode 422.
 - Legacy provider endpoints can still satisfy strict mode when configured and returning valid output.
 
+URL safety policy (`TRADEFLOW_PROVIDER_URL_STRICT_MODE=true` default):
+
+- Remote provider URLs must use `https`.
+- Localhost `http` is allowed only when `TRADEFLOW_PROVIDER_ALLOW_LOCALHOST_HTTP=true` (default for local development).
+- URLs containing embedded credentials are rejected.
+- If `TRADEFLOW_PROVIDER_ALLOWED_HOSTS` is set, non-local provider hosts must match the allowlist.
+
 ## Credential bootstrap
 
 1. Copy `apps/backend/.env.example` to a local `.env` (do not commit it).
 2. Fill provider URLs/keys for Deepgram + OpenAI.
-3. Export env vars in your shell before `npm start`.
+3. Set URL safety policy values for your environment (`TRADEFLOW_PROVIDER_URL_STRICT_MODE`, `TRADEFLOW_PROVIDER_ALLOW_LOCALHOST_HTTP`, `TRADEFLOW_PROVIDER_ALLOWED_HOSTS`).
+4. Run dry-run preflight (below) and resolve required failures.
+5. Start backend with validated env.
+
+## Dry-run preflight (Step 2)
+
+From `C:\Users\Nick\Documents\tradeflow\apps\backend`:
+
+```powershell
+npm run provider:dry-run
+```
+
+From repo root:
+
+```powershell
+npm run provider:dry-run
+```
+
+Dry-run semantics:
+
+- Required check failure -> output includes `FAIL` and process exits `1`.
+- Required checks pass with advisories -> output includes `PASS (with advisories)` and process exits `0`.
+- All checks pass -> output includes `PASS` and process exits `0`.
+- Dry-run performs configuration/readiness analysis only; it does not call live provider endpoints.
+
+For live rollout operations, use `docs/PHASE3_LIVE_ROLLOUT_CHECKLIST.md`.
+
+## Provider SLO probe (Phase 3 closure)
+
+Run a live provider-path latency/success probe with representative speech audio:
+
+```powershell
+# Repo root
+$env:TRADEFLOW_PROVIDER_SLO_AUDIO_FILE="C:\path\to\speech-sample.wav"
+npm run provider:slo-probe
+
+# Backend app scope
+$env:TRADEFLOW_PROVIDER_SLO_AUDIO_FILE="C:\path\to\speech-sample.wav"
+npm run provider:slo-probe
+```
+
+Default gate targets used by the probe:
+
+- success rate `>=95%`
+- transcription p95 `<=3000ms`
+- extraction p95 `<=5000ms`
+
+Use env overrides for tighter production sign-off targets (for example `99%` success and lower p95 bounds).
+See `docs/PHASE3_PROVIDER_SLO.md` for current SLO/error-budget policy.
 
 ## Environment variables
 
@@ -131,6 +197,9 @@ Strict-mode hardening (`TRADEFLOW_PROVIDER_STRICT_MODE=true`):
 - `TRADEFLOW_OPENAI_MODEL` (optional, default `gpt-4o-mini`)
 - `TRADEFLOW_OPENAI_TIMEOUT_MS` (optional)
 - `TRADEFLOW_PROVIDER_STRICT_MODE` (optional, default `false`; set `true` for fail-closed provider behavior in production-hardening rollouts)
+- `TRADEFLOW_PROVIDER_URL_STRICT_MODE` (optional, default `true`; set `false` only for controlled local debugging)
+- `TRADEFLOW_PROVIDER_ALLOW_LOCALHOST_HTTP` (optional, default `true`; set `false` outside local development)
+- `TRADEFLOW_PROVIDER_ALLOWED_HOSTS` (optional allowlist of approved provider hosts; comma/space/newline separated)
 - `TRADEFLOW_BACKEND_PERSISTENCE_STRICT_MODE` (optional, default `false`; set `true` for fail-closed backend writes when durable persistence is degraded)
 - `TRADEFLOW_BACKEND_PORT`
 - `TRADEFLOW_BACKEND_DATA_FILE`
@@ -139,10 +208,18 @@ Strict-mode hardening (`TRADEFLOW_PROVIDER_STRICT_MODE=true`):
 - `TRADEFLOW_BACKEND_STORAGE_COMPACTION_MAX_OPS` (optional, default `500`)
 - `TRADEFLOW_BACKEND_STORAGE_COMPACTION_MAX_BYTES` (optional, default `5242880`)
 - `TRADEFLOW_REQUEST_BODY_LIMIT_BYTES` (optional, default `12000000`)
-- `TRADEFLOW_AUTH_TOKENS` (JSON object mapping token => orgId or `{orgId,userId}`)
+- `TRADEFLOW_AUTH_TOKENS` (JSON object mapping token => orgId or `{orgId,userId}`; required in `NODE_ENV=production` because auth no longer falls back to dev tokens)
 - `TRADEFLOW_BACKEND_TRANSCRIPT_POLICY` (optional, `scrubbed` default; set `store` only when explicitly needed)
 - `TRADEFLOW_BACKEND_ENCRYPTION_KEY` (optional; primary key used for encrypting all new/rewritten sensitive values)
 - `TRADEFLOW_BACKEND_ENCRYPTION_KEY_RING` (optional; previous keys used for decrypt-only migration reads)
+- `TRADEFLOW_PROVIDER_SLO_AUDIO_FILE` (required for `provider:slo-probe`; local speech-audio sample path)
+- `TRADEFLOW_PROVIDER_SLO_AUDIO_MIME_TYPE` (optional; inferred from file extension when unset)
+- `TRADEFLOW_PROVIDER_SLO_SAMPLE_SIZE` (optional, default `20`)
+- `TRADEFLOW_PROVIDER_SLO_SUCCESS_RATE_TARGET` (optional, default `0.95`)
+- `TRADEFLOW_PROVIDER_SLO_TRANSCRIBE_P95_MS` (optional, default `3000`)
+- `TRADEFLOW_PROVIDER_SLO_EXTRACT_P95_MS` (optional, default `5000`)
+- `TRADEFLOW_PROVIDER_SLO_TRANSCRIPT` (optional extraction probe transcript seed)
+- `TRADEFLOW_PROVIDER_SLO_VERBOSE` (optional, default `false`)
 
 Legacy compatibility vars (optional during migration):
 

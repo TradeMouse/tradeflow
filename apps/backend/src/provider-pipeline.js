@@ -9,6 +9,11 @@ const DEEPGRAM_DEFAULT_URL = "https://api.deepgram.com/v1/listen";
 const DEEPGRAM_DEFAULT_MODEL = "nova-3";
 const OPENAI_DEFAULT_URL = "https://api.openai.com/v1/chat/completions";
 const OPENAI_DEFAULT_MODEL = "gpt-4o-mini";
+const DEFAULT_PROVIDER_URL_POLICY = {
+  strictMode: true,
+  allowLocalhostHttp: true,
+  allowedHosts: new Set()
+};
 
 const EXTRACTION_RESPONSE_SCHEMA = Object.freeze({
   type: "object",
@@ -46,6 +51,7 @@ export class ProviderRequestError extends Error {
 
 export function createProviderPipeline({ env = process.env, fetchImpl = globalThis.fetch } = {}) {
   const strictMode = parseBooleanEnv(env.TRADEFLOW_PROVIDER_STRICT_MODE, false);
+  const urlPolicy = resolveProviderUrlPolicy(env);
 
   const deepgramTranscriptionClient = createDeepgramTranscriptionClient({
     fetchImpl,
@@ -54,7 +60,8 @@ export function createProviderPipeline({ env = process.env, fetchImpl = globalTh
     model: env.TRADEFLOW_DEEPGRAM_MODEL,
     language: env.TRADEFLOW_DEEPGRAM_LANGUAGE,
     smartFormat: env.TRADEFLOW_DEEPGRAM_SMART_FORMAT,
-    timeoutMs: env.TRADEFLOW_DEEPGRAM_TIMEOUT_MS
+    timeoutMs: env.TRADEFLOW_DEEPGRAM_TIMEOUT_MS,
+    urlPolicy
   });
 
   const openAiExtractionClient = createOpenAiExtractionClient({
@@ -62,7 +69,8 @@ export function createProviderPipeline({ env = process.env, fetchImpl = globalTh
     apiKey: env.TRADEFLOW_OPENAI_API_KEY,
     url: env.TRADEFLOW_OPENAI_URL,
     model: env.TRADEFLOW_OPENAI_MODEL,
-    timeoutMs: env.TRADEFLOW_OPENAI_TIMEOUT_MS
+    timeoutMs: env.TRADEFLOW_OPENAI_TIMEOUT_MS,
+    urlPolicy
   });
 
   // Keep legacy generic endpoints as compatibility fallback while migrating.
@@ -72,7 +80,8 @@ export function createProviderPipeline({ env = process.env, fetchImpl = globalTh
     apiKey: env.TRADEFLOW_TRANSCRIPTION_PROVIDER_KEY,
     authHeader: env.TRADEFLOW_TRANSCRIPTION_PROVIDER_AUTH_HEADER,
     timeoutMs: env.TRADEFLOW_TRANSCRIPTION_PROVIDER_TIMEOUT_MS,
-    name: "transcription"
+    name: "transcription",
+    urlPolicy
   });
 
   const legacyExtractionClient = createRemoteProviderClient({
@@ -81,7 +90,8 @@ export function createProviderPipeline({ env = process.env, fetchImpl = globalTh
     apiKey: env.TRADEFLOW_EXTRACTION_PROVIDER_KEY,
     authHeader: env.TRADEFLOW_EXTRACTION_PROVIDER_AUTH_HEADER,
     timeoutMs: env.TRADEFLOW_EXTRACTION_PROVIDER_TIMEOUT_MS,
-    name: "extraction"
+    name: "extraction",
+    urlPolicy
   });
 
   const heuristicFallback = new HeuristicAIExtractionAdapter();
@@ -90,7 +100,35 @@ export function createProviderPipeline({ env = process.env, fetchImpl = globalTh
   const hasExtractionProvider =
     Boolean(openAiExtractionClient) || Boolean(legacyExtractionClient);
 
+  function getReadinessSnapshot() {
+    const transcriptionProviders = {
+      deepgram: Boolean(deepgramTranscriptionClient),
+      legacy: Boolean(legacyTranscriptionClient)
+    };
+    const extractionProviders = {
+      openai: Boolean(openAiExtractionClient),
+      legacy: Boolean(legacyExtractionClient)
+    };
+
+    return {
+      strictMode,
+      ready: hasTranscriptionProvider && hasExtractionProvider,
+      transcription: {
+        configured: hasTranscriptionProvider,
+        providers: transcriptionProviders,
+        reason: hasTranscriptionProvider ? "configured" : "provider_configuration_missing"
+      },
+      extraction: {
+        configured: hasExtractionProvider,
+        providers: extractionProviders,
+        reason: hasExtractionProvider ? "configured" : "provider_configuration_missing"
+      }
+    };
+  }
+
   return {
+    getReadinessSnapshot,
+
     async transcribe(input = {}) {
       const transcript = sanitizeString(input.transcript, 64_000) || "";
       const audioBase64 = sanitizeString(input.audioBase64, 10_000_000) || "";
@@ -296,7 +334,8 @@ function createDeepgramTranscriptionClient({
   model,
   language,
   smartFormat,
-  timeoutMs
+  timeoutMs,
+  urlPolicy
 }) {
   if (typeof fetchImpl !== "function") {
     return null;
@@ -307,7 +346,14 @@ function createDeepgramTranscriptionClient({
     return null;
   }
 
-  const endpoint = sanitizeUrl(url) || DEEPGRAM_DEFAULT_URL;
+  const endpoint = resolveProviderEndpoint({
+    rawUrl: url,
+    defaultUrl: DEEPGRAM_DEFAULT_URL,
+    urlPolicy
+  });
+  if (!endpoint) {
+    return null;
+  }
   const resolvedModel = sanitizeString(model, 128) || DEEPGRAM_DEFAULT_MODEL;
   const resolvedLanguage = sanitizeString(language, 64) || "";
   const resolvedSmartFormat = parseBooleanEnv(smartFormat, true);
@@ -364,7 +410,8 @@ function createOpenAiExtractionClient({
   apiKey,
   url,
   model,
-  timeoutMs
+  timeoutMs,
+  urlPolicy
 }) {
   if (typeof fetchImpl !== "function") {
     return null;
@@ -375,7 +422,14 @@ function createOpenAiExtractionClient({
     return null;
   }
 
-  const endpoint = sanitizeUrl(url) || OPENAI_DEFAULT_URL;
+  const endpoint = resolveProviderEndpoint({
+    rawUrl: url,
+    defaultUrl: OPENAI_DEFAULT_URL,
+    urlPolicy
+  });
+  if (!endpoint) {
+    return null;
+  }
   const resolvedModel = sanitizeString(model, 128) || OPENAI_DEFAULT_MODEL;
   const timeout = parseTimeout(timeoutMs, DEFAULT_TIMEOUT_MS);
 
@@ -438,13 +492,18 @@ function createRemoteProviderClient({
   apiKey,
   authHeader,
   timeoutMs,
-  name
+  name,
+  urlPolicy
 }) {
   if (typeof fetchImpl !== "function") {
     return null;
   }
 
-  const normalizedUrl = sanitizeUrl(url);
+  const normalizedUrl = resolveProviderEndpoint({
+    rawUrl: url,
+    defaultUrl: "",
+    urlPolicy
+  });
   if (!normalizedUrl) {
     return null;
   }
@@ -613,7 +672,13 @@ function normalizeFallbackJob(job, transcript) {
   };
 }
 
-function sanitizeUrl(value) {
+function resolveProviderEndpoint({ rawUrl, defaultUrl, urlPolicy }) {
+  const hasExplicitUrl = typeof rawUrl === "string" && rawUrl.trim().length > 0;
+  const candidate = hasExplicitUrl ? rawUrl : defaultUrl;
+  return sanitizeUrl(candidate, urlPolicy);
+}
+
+function sanitizeUrl(value, urlPolicy = DEFAULT_PROVIDER_URL_POLICY) {
   if (typeof value !== "string") {
     return "";
   }
@@ -625,10 +690,83 @@ function sanitizeUrl(value) {
 
   try {
     const parsed = new URL(trimmed);
+    const policy = normalizeUrlPolicy(urlPolicy);
+    if (!policy.strictMode) {
+      return parsed.toString();
+    }
+
+    const protocol = parsed.protocol.toLowerCase();
+    const hostname = parsed.hostname.toLowerCase();
+    const isLocalhost = isLocalDevHost(hostname);
+    const isLocalhostHttp = protocol === "http:" && isLocalhost && policy.allowLocalhostHttp;
+    if (protocol !== "https:" && !isLocalhostHttp) {
+      return "";
+    }
+
+    if (parsed.username || parsed.password) {
+      return "";
+    }
+
+    if (policy.allowedHosts.size > 0 && !isLocalhost && !policy.allowedHosts.has(hostname)) {
+      return "";
+    }
+
     return parsed.toString();
   } catch {
     return "";
   }
+}
+
+function resolveProviderUrlPolicy(env) {
+  return normalizeUrlPolicy({
+    strictMode: parseBooleanEnv(env?.TRADEFLOW_PROVIDER_URL_STRICT_MODE, true),
+    allowLocalhostHttp: parseBooleanEnv(env?.TRADEFLOW_PROVIDER_ALLOW_LOCALHOST_HTTP, true),
+    allowedHosts: parseHostAllowlist(env?.TRADEFLOW_PROVIDER_ALLOWED_HOSTS)
+  });
+}
+
+function normalizeUrlPolicy(policy) {
+  const source = policy && typeof policy === "object" ? policy : DEFAULT_PROVIDER_URL_POLICY;
+  return {
+    strictMode: source.strictMode !== false,
+    allowLocalhostHttp: source.allowLocalhostHttp !== false,
+    allowedHosts: source.allowedHosts instanceof Set ? source.allowedHosts : new Set()
+  };
+}
+
+function parseHostAllowlist(value) {
+  if (typeof value !== "string") {
+    return new Set();
+  }
+
+  const entries = value.split(/[,\n\r\t ]+/);
+  const allowedHosts = new Set();
+  for (const entry of entries) {
+    const host = normalizeAllowedHost(entry);
+    if (host) {
+      allowedHosts.add(host);
+    }
+  }
+
+  return allowedHosts;
+}
+
+function normalizeAllowedHost(value) {
+  const raw = sanitizeString(value, 512) || "";
+  if (!raw) {
+    return "";
+  }
+
+  const candidate = raw.includes("://") ? raw : `https://${raw}`;
+  try {
+    return new URL(candidate).hostname.toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+function isLocalDevHost(hostname) {
+  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1";
 }
 
 function sanitizeHeaderName(value) {

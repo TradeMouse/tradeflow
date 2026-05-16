@@ -1,10 +1,20 @@
 {
   "name": "tradeflow-mobile",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Initial mobile scaffold placeholder for Tradeflow.",
+  "type": "module",
+  "main": "expo/AppEntry.js",
+  "description": "Tradeflow mobile client foundation (Expo + React Native).",
   "scripts": {
-    "start": "node -e \"console.log('tradeflow mobile scaffold: replace with Expo bootstrap')\"",
-    "test": "node -e \"console.log('no mobile tests configured yet')\""
+    "start": "expo start",
+    "android": "expo start --android",
+    "ios": "expo start --ios",
+    "web": "expo start --web"
+  },
+  "dependencies": {
+    "@react-native-async-storage/async-storage": "^1.23.1",
+    "expo": "~51.0.0",
+    "react": "18.2.0",
+    "react-native": "0.74.5"
   }
 }

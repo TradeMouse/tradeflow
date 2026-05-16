@@ -258,6 +258,188 @@ test("provider endpoints deny cross-org access", async () => {
   }
 });
 
+test("send endpoint requires bearer auth", async () => {
+  const backend = await startBackend({
+    seedJobs: [makeJob("job-send-auth", { status: "approved" })]
+  });
+
+  try {
+    const response = await fetch(`${backend.baseUrl}/api/jobs/job-send-auth/send`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-tradeflow-org": "org-demo"
+      },
+      body: JSON.stringify({
+        channel: "sms",
+        recipient: "+15550001111",
+        message: "Ready for approval."
+      })
+    });
+
+    assert.equal(response.status, 401);
+    const body = await response.json();
+    assert.match(body.error, /Missing bearer token/);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("send endpoint denies cross-org access", async () => {
+  const backend = await startBackend({
+    seedJobs: [makeJob("job-send-cross-org", { status: "approved" })]
+  });
+
+  try {
+    const response = await fetch(`${backend.baseUrl}/api/jobs/job-send-cross-org/send`, {
+      method: "POST",
+      headers: authHeaders({ token: "dev-local-token", orgId: "org-other" }),
+      body: JSON.stringify({
+        channel: "sms",
+        recipient: "+15550002222",
+        message: "Your estimate is available."
+      })
+    });
+
+    assert.equal(response.status, 403);
+    const body = await response.json();
+    assert.match(body.error, /Cross-org access denied/);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("send endpoint persists delivery metadata on the job record", async () => {
+  const job = makeJob("job-send-happy-path", { status: "approved" });
+  const backend = await startBackend({ seedJobs: [job] });
+
+  try {
+    const response = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(job.id)}/send`, {
+      method: "POST",
+      headers: {
+        ...authHeaders(),
+        "Idempotency-Key": "send-happy-key-1"
+      },
+      body: JSON.stringify({
+        channel: "sms",
+        recipient: "+15550003333",
+        message: "Approved estimate attached."
+      })
+    });
+
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.idempotency?.key, "send-happy-key-1");
+    assert.equal(body.idempotency?.replayed, false);
+    assert.equal(body.delivery?.channel, "sms");
+    assert.equal(body.delivery?.recipient, "+15550003333");
+    assert.equal(body.delivery?.message, "Approved estimate attached.");
+    assert.equal(body.delivery?.status, "sent");
+    assert.equal(body.delivery?.attemptCount, 1);
+    assert.equal(Array.isArray(body.delivery?.attempts), true);
+    assert.equal(body.delivery?.attempts?.length, 1);
+    assert.equal(body.delivery?.attempts?.[0]?.idempotencyKey, "send-happy-key-1");
+    assert.equal(body.persistence?.persisted, true);
+
+    const findResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(job.id)}`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(findResponse.status, 200);
+    const findBody = await findResponse.json();
+    assert.equal(findBody.job?.delivery?.attemptCount, 1);
+    assert.equal(findBody.job?.delivery?.attempts?.length, 1);
+    assert.equal(findBody.job?.delivery?.idempotencyKey, "send-happy-key-1");
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("send endpoint is idempotent for repeated requests with the same key", async () => {
+  const job = makeJob("job-send-idempotent", { status: "approved" });
+  const backend = await startBackend({ seedJobs: [job] });
+
+  try {
+    const firstResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(job.id)}/send`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({
+        idempotencyKey: "send-dup-key-1",
+        channel: "sms",
+        recipient: "+15550004444",
+        message: "First send body should win."
+      })
+    });
+
+    assert.equal(firstResponse.status, 200);
+    const firstBody = await firstResponse.json();
+    assert.equal(firstBody.idempotency?.key, "send-dup-key-1");
+    assert.equal(firstBody.idempotency?.replayed, false);
+    assert.equal(firstBody.delivery?.attemptCount, 1);
+    assert.equal(firstBody.delivery?.attempts?.length, 1);
+    const firstAttemptId = firstBody.delivery?.attempts?.[0]?.attemptId;
+    assert.equal(typeof firstAttemptId, "string");
+
+    const replayResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(job.id)}/send`, {
+      method: "POST",
+      headers: {
+        ...authHeaders(),
+        "Idempotency-Key": "send-dup-key-1"
+      },
+      body: JSON.stringify({
+        channel: "email",
+        recipient: "customer@example.com",
+        message: "Second body should not create a new send attempt."
+      })
+    });
+
+    assert.equal(replayResponse.status, 200);
+    const replayBody = await replayResponse.json();
+    assert.equal(replayBody.idempotency?.key, "send-dup-key-1");
+    assert.equal(replayBody.idempotency?.replayed, true);
+    assert.equal(replayBody.delivery?.attemptCount, 1);
+    assert.equal(replayBody.delivery?.attempts?.length, 1);
+    assert.equal(replayBody.delivery?.attempts?.[0]?.attemptId, firstAttemptId);
+    assert.equal(replayBody.delivery?.channel, "sms");
+    assert.equal(replayBody.delivery?.recipient, "+15550004444");
+    assert.equal(replayBody.delivery?.message, "First send body should win.");
+
+    const findResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(job.id)}`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(findResponse.status, 200);
+    const findBody = await findResponse.json();
+    assert.equal(findBody.job?.delivery?.attemptCount, 1);
+    assert.equal(findBody.job?.delivery?.attempts?.length, 1);
+    assert.equal(findBody.job?.delivery?.message, "First send body should win.");
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("/health includes provider readiness metadata", async () => {
+  const backend = await startBackend();
+
+  try {
+    const response = await fetch(`${backend.baseUrl}/health`);
+    assert.equal(response.status, 200);
+
+    const body = await response.json();
+    assert.equal(body.ok, true);
+    assert.equal(typeof body.providerReadiness?.strictMode, "boolean");
+    assert.equal(typeof body.providerReadiness?.ready, "boolean");
+    assert.equal(typeof body.providerReadiness?.transcription?.configured, "boolean");
+    assert.equal(typeof body.providerReadiness?.extraction?.configured, "boolean");
+    assert.equal(typeof body.providerReadiness?.transcription?.providers?.deepgram, "boolean");
+    assert.equal(typeof body.providerReadiness?.transcription?.providers?.legacy, "boolean");
+    assert.equal(typeof body.providerReadiness?.extraction?.providers?.openai, "boolean");
+    assert.equal(typeof body.providerReadiness?.extraction?.providers?.legacy, "boolean");
+  } finally {
+    await backend.stop();
+  }
+});
+
 test("provider transcription endpoint returns transcript fallback when provider is unavailable", async () => {
   const backend = await startBackend();
 
@@ -296,6 +478,102 @@ test("provider endpoints fail fast in strict mode when transcription provider co
     assert.equal(response.status, 503);
     const body = await response.json();
     assert.match(body.error, /strict mode.*transcription provider configuration is missing/i);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("strict provider mode reports not ready on /health/ready when provider config is missing", async () => {
+  const backend = await startBackend({
+    envOverrides: {
+      TRADEFLOW_PROVIDER_STRICT_MODE: "true",
+      TRADEFLOW_DEEPGRAM_API_KEY: "",
+      TRADEFLOW_TRANSCRIPTION_PROVIDER_URL: "",
+      TRADEFLOW_OPENAI_API_KEY: "",
+      TRADEFLOW_EXTRACTION_PROVIDER_URL: ""
+    }
+  });
+
+  try {
+    const readyResponse = await fetch(`${backend.baseUrl}/health/ready`);
+    assert.equal(readyResponse.status, 503);
+
+    const readyBody = await readyResponse.json();
+    assert.equal(readyBody.ready, false);
+    assert.equal(readyBody.providerReadiness?.strictMode, true);
+    assert.equal(readyBody.providerReadiness?.transcription?.configured, false);
+    assert.equal(readyBody.providerReadiness?.extraction?.configured, false);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("strict provider mode reports ready on /health/ready when provider config is present", async () => {
+  const backend = await startBackend({
+    envOverrides: {
+      TRADEFLOW_PROVIDER_STRICT_MODE: "true",
+      TRADEFLOW_DEEPGRAM_API_KEY: "test-deepgram-key",
+      TRADEFLOW_OPENAI_API_KEY: "test-openai-key"
+    }
+  });
+
+  try {
+    const readyResponse = await fetch(`${backend.baseUrl}/health/ready`);
+    assert.equal(readyResponse.status, 200);
+
+    const readyBody = await readyResponse.json();
+    assert.equal(readyBody.ready, true);
+    assert.equal(readyBody.providerReadiness?.strictMode, true);
+    assert.equal(readyBody.providerReadiness?.transcription?.configured, true);
+    assert.equal(readyBody.providerReadiness?.extraction?.configured, true);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("strict provider mode reports not ready when extraction provider config is missing", async () => {
+  const backend = await startBackend({
+    envOverrides: {
+      TRADEFLOW_PROVIDER_STRICT_MODE: "true",
+      TRADEFLOW_DEEPGRAM_API_KEY: "test-deepgram-key",
+      TRADEFLOW_OPENAI_API_KEY: "",
+      TRADEFLOW_EXTRACTION_PROVIDER_URL: ""
+    }
+  });
+
+  try {
+    const readyResponse = await fetch(`${backend.baseUrl}/health/ready`);
+    assert.equal(readyResponse.status, 503);
+
+    const readyBody = await readyResponse.json();
+    assert.equal(readyBody.ready, false);
+    assert.equal(readyBody.providerReadiness?.strictMode, true);
+    assert.equal(readyBody.providerReadiness?.transcription?.configured, true);
+    assert.equal(readyBody.providerReadiness?.extraction?.configured, false);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("strict provider mode reports not ready when transcription provider config is missing", async () => {
+  const backend = await startBackend({
+    envOverrides: {
+      TRADEFLOW_PROVIDER_STRICT_MODE: "true",
+      TRADEFLOW_DEEPGRAM_API_KEY: "",
+      TRADEFLOW_TRANSCRIPTION_PROVIDER_URL: "",
+      TRADEFLOW_OPENAI_API_KEY: "test-openai-key"
+    }
+  });
+
+  try {
+    const readyResponse = await fetch(`${backend.baseUrl}/health/ready`);
+    assert.equal(readyResponse.status, 503);
+
+    const readyBody = await readyResponse.json();
+    assert.equal(readyBody.ready, false);
+    assert.equal(readyBody.providerReadiness?.strictMode, true);
+    assert.equal(readyBody.providerReadiness?.transcription?.configured, false);
+    assert.equal(readyBody.providerReadiness?.extraction?.configured, true);
   } finally {
     await backend.stop();
   }
@@ -357,6 +635,75 @@ test("startup load is serialized so concurrent first requests preserve seeded an
     const ids = new Set((listBody.jobs || []).map((job) => job.id));
     assert.equal(ids.has("job-seeded"), true);
     assert.equal(ids.has("job-new"), true);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("production mode does not allow dev token fallback when auth token map is missing or invalid", async () => {
+  const missingMapBackend = await startBackend({
+    envOverrides: {
+      NODE_ENV: "production",
+      TRADEFLOW_AUTH_TOKENS: ""
+    }
+  });
+
+  try {
+    const response = await fetch(`${missingMapBackend.baseUrl}/api/jobs`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+
+    assert.equal(response.status, 401);
+    const body = await response.json();
+    assert.match(body.error, /Invalid bearer token/);
+  } finally {
+    await missingMapBackend.stop();
+  }
+
+  const invalidMapBackend = await startBackend({
+    envOverrides: {
+      NODE_ENV: "production",
+      TRADEFLOW_AUTH_TOKENS: "{not-json"
+    }
+  });
+
+  try {
+    const response = await fetch(`${invalidMapBackend.baseUrl}/api/jobs`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+
+    assert.equal(response.status, 401);
+    const body = await response.json();
+    assert.match(body.error, /Invalid bearer token/);
+  } finally {
+    await invalidMapBackend.stop();
+  }
+});
+
+test("production mode accepts explicitly configured auth token map", async () => {
+  const backend = await startBackend({
+    envOverrides: {
+      NODE_ENV: "production",
+      TRADEFLOW_AUTH_TOKENS: JSON.stringify({
+        "prod-token": {
+          orgId: "org-demo",
+          userId: "user-prod"
+        }
+      })
+    }
+  });
+
+  try {
+    const response = await fetch(`${backend.baseUrl}/api/jobs`, {
+      method: "GET",
+      headers: authHeaders({ token: "prod-token", orgId: "org-demo" })
+    });
+
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.ok(Array.isArray(body.jobs));
   } finally {
     await backend.stop();
   }

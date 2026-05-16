@@ -68,6 +68,166 @@ test("provider pipeline maps Deepgram response into validated transcript", async
   assert.equal(calls[0].init.headers["Content-Type"], "audio/wav");
 });
 
+test("provider pipeline accepts custom https Deepgram URL", async () => {
+  const calls = [];
+  const pipeline = createProviderPipeline({
+    env: {
+      TRADEFLOW_DEEPGRAM_API_KEY: "deepgram-key",
+      TRADEFLOW_DEEPGRAM_URL: "https://speech.allowed-provider.test/v1/listen"
+    },
+    fetchImpl: async (url, init = {}) => {
+      calls.push({ url, init });
+      return createJsonResponse(200, {
+        results: {
+          channels: [
+            {
+              alternatives: [
+                { transcript: "repaired outdoor faucet and tested pressure" }
+              ]
+            }
+          ]
+        }
+      });
+    }
+  });
+
+  const result = await pipeline.transcribe({
+    audioBase64: Buffer.from("fake-audio-bytes").toString("base64"),
+    mimeType: "audio/wav"
+  });
+
+  assert.equal(result.meta.usedFallback, false);
+  assert.equal(result.meta.source, "provider");
+  assert.match(calls[0].url, /^https:\/\/speech\.allowed-provider\.test\/v1\/listen\?/);
+});
+
+test("provider pipeline rejects non-https remote provider URLs in strict URL mode", async () => {
+  const pipeline = createProviderPipeline({
+    env: {
+      TRADEFLOW_PROVIDER_STRICT_MODE: "true",
+      TRADEFLOW_DEEPGRAM_API_KEY: "deepgram-key",
+      TRADEFLOW_DEEPGRAM_URL: "http://insecure-provider.test/listen"
+    },
+    fetchImpl: async () => {
+      throw new Error("fetch should not be called when URL policy rejects provider endpoint");
+    }
+  });
+
+  await assert.rejects(
+    () =>
+      pipeline.transcribe({
+        transcript: "fallback transcript"
+      }),
+    (error) => {
+      assert.equal(error instanceof ProviderRequestError, true);
+      assert.equal(error.statusCode, 503);
+      assert.match(error.message, /strict mode.*transcription provider configuration is missing/i);
+      return true;
+    }
+  );
+});
+
+test("provider pipeline allows localhost http provider URL for development", async () => {
+  const calls = [];
+  const pipeline = createProviderPipeline({
+    env: {
+      TRADEFLOW_PROVIDER_STRICT_MODE: "true",
+      TRADEFLOW_EXTRACTION_PROVIDER_URL: "http://localhost:4010/extract",
+      TRADEFLOW_EXTRACTION_PROVIDER_KEY: "local-dev-key"
+    },
+    fetchImpl: async (url, init = {}) => {
+      calls.push({ url, init });
+      return createJsonResponse(200, {
+        summary: "Legacy output",
+        lineItems: [
+          { description: "Labor", quantity: 1, unitPrice: 95 }
+        ],
+        recommendedFollowUp: "No follow-up needed.",
+        customerMessage: "Done."
+      });
+    }
+  });
+
+  const result = await pipeline.extract({
+    job: makeJob(),
+    transcript: "Labor took one hour."
+  });
+
+  assert.equal(result.meta.source, "provider");
+  assert.equal(result.meta.usedFallback, false);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "http://localhost:4010/extract");
+});
+
+test("provider pipeline allows hostlisted provider URL", async () => {
+  const calls = [];
+  const pipeline = createProviderPipeline({
+    env: {
+      TRADEFLOW_OPENAI_API_KEY: "openai-key",
+      TRADEFLOW_OPENAI_URL: "https://allowed-provider.test/v1/chat/completions",
+      TRADEFLOW_PROVIDER_ALLOWED_HOSTS: "allowed-provider.test"
+    },
+    fetchImpl: async (url, init = {}) => {
+      calls.push({ url, init });
+      return createJsonResponse(200, {
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                summary: "Completed faucet repair",
+                lineItems: [
+                  { description: "Labor", quantity: 2, unitPrice: 95 },
+                  { description: "Parts", quantity: 1, unitPrice: 28.5 }
+                ],
+                recommendedFollowUp: "Check pressure next visit",
+                customerMessage: "Hi Sarah, this is complete."
+              })
+            }
+          }
+        ]
+      });
+    }
+  });
+
+  const result = await pipeline.extract({
+    job: makeJob(),
+    transcript: "Labor took two hours. Parts were 28 dollars."
+  });
+
+  assert.equal(result.meta.source, "provider");
+  assert.equal(result.meta.usedFallback, false);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "https://allowed-provider.test/v1/chat/completions");
+});
+
+test("provider pipeline rejects provider URL outside allowlist and strict mode fails closed", async () => {
+  const pipeline = createProviderPipeline({
+    env: {
+      TRADEFLOW_PROVIDER_STRICT_MODE: "true",
+      TRADEFLOW_OPENAI_API_KEY: "openai-key",
+      TRADEFLOW_OPENAI_URL: "https://blocked-provider.test/v1/chat/completions",
+      TRADEFLOW_PROVIDER_ALLOWED_HOSTS: "allowed-provider.test"
+    },
+    fetchImpl: async () => {
+      throw new Error("fetch should not be called when allowlist rejects provider endpoint");
+    }
+  });
+
+  await assert.rejects(
+    () =>
+      pipeline.extract({
+        job: makeJob(),
+        transcript: "Replaced valve."
+      }),
+    (error) => {
+      assert.equal(error instanceof ProviderRequestError, true);
+      assert.equal(error.statusCode, 503);
+      assert.match(error.message, /strict mode.*extraction provider configuration is missing/i);
+      return true;
+    }
+  );
+});
+
 test("provider pipeline falls back to input transcript when Deepgram fails", async () => {
   const pipeline = createProviderPipeline({
     env: {
