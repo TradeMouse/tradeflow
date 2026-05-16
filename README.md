@@ -81,8 +81,8 @@ Slice 2 implementation is complete in code. Automated tests are passing; remaini
 
 Automated verification complete:
 
-- `node --test tests/mobile-tradeflow-client.test.js` passed (`4/4`).
-- `node --test tests/*.test.js` passed (`90/90`).
+- `node --test tests/mobile-tradeflow-client.test.js` passed (`5/5`).
+- `node --test tests/*.test.js` passed (`91/91`).
 
 Runtime command evidence from T-092 (2026-05-16):
 
@@ -244,7 +244,7 @@ npm test
 node --test tests/*.test.js
 ```
 
-Most recent verification run (2026-05-16): `node --test tests/*.test.js` passed (90/90), including provider contract coverage, backend send endpoint integration coverage, mobile approve/send contract coverage, and mobile capture pipeline contract coverage. Phase 3 closure evidence is recorded in `docs/PHASE3_PROVIDER_SLO.md` and `docs/PHASE3_LIVE_ROLLOUT_CHECKLIST.md`; current P0 focus is completing manual runtime validation for Phase 4 mobile capture flow.
+Most recent verification run (2026-05-16): `node --test tests/*.test.js` passed (91/91), including provider contract coverage, backend send endpoint integration coverage, mobile approve/send contract coverage, and mobile capture pipeline contract coverage. Phase 3 closure evidence is recorded in `docs/PHASE3_PROVIDER_SLO.md` and `docs/PHASE3_LIVE_ROLLOUT_CHECKLIST.md`; current P0 focus is completing manual runtime validation for Phase 4 mobile capture flow.
 
 ### Run backend scaffold
 

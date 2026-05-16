@@ -11,6 +11,7 @@ This folder now contains a practical Expo + React Native baseline wired to exist
 - Local persistence of backend config in device storage
 - Native voice capture controls with microphone permission handling (`expo-av`)
 - Native camera capture + library pick controls with permission handling (`expo-image-picker`)
+- Mobile backend URL guardrails that block insecure non-local `http://` endpoints
 - Backend-authoritative mobile processing pipeline for draft jobs:
   - `draft -> recording_added -> transcribing -> extracting -> ready_for_review`
   - `POST /api/providers/transcribe` + `POST /api/providers/extract`
@@ -62,8 +63,8 @@ Current mobile sequence for draft processing:
 
 Automated verification completed:
 
-- `node --test tests/mobile-tradeflow-client.test.js` -> `4/4` pass
-- `node --test tests/*.test.js` -> `90/90` pass
+- `node --test tests/mobile-tradeflow-client.test.js` -> `5/5` pass
+- `node --test tests/*.test.js` -> `91/91` pass
 
 Runtime closeout evidence from T-092 (2026-05-16):
 
@@ -129,11 +130,15 @@ This app uses the current backend API shape already implemented in `apps/backend
 
 ## Device connectivity note
 
-If running on a physical device, set backend URL to your machine LAN IP, for example:
+Backend URL safety rules in mobile config:
 
-- `http://192.168.1.50:4180`
+- Allowed over `http://`: `localhost`, `127.0.0.1`, `::1`, `10.0.2.2`, `10.0.3.2`
+- All other hosts must use `https://`
 
-`http://localhost:4180` only works when the app runtime shares localhost with the backend.
+Practical implication:
+
+- Physical-device LAN URLs like `http://192.168.1.50:4180` are intentionally blocked.
+- Use an HTTPS endpoint (or tunnel) for non-local device testing.
 
 ## File map
 

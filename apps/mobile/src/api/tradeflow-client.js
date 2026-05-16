@@ -11,8 +11,13 @@ export function createTradeflowClient(config) {
   const baseUrl = normalizeBaseUrl(config?.baseUrl || "http://localhost:4180");
   const authToken = sanitizeToken(config?.authToken || "dev-local-token");
   const orgId = sanitizeString(config?.orgId || "org-demo", "org-demo");
+  const transportGuard = resolveTransportGuard(baseUrl);
 
   async function request(path, options = {}) {
+    if (!transportGuard.ok) {
+      throw new ApiError(transportGuard.error, 400);
+    }
+
     const response = await fetch(`${baseUrl}${path}`, {
       method: options.method || "GET",
       headers: {
@@ -74,10 +79,7 @@ export function createTradeflowClient(config) {
           }
         });
       } catch (error) {
-        if (error instanceof ApiError) {
-          error.approvedJob = approvedJob;
-        }
-        throw error;
+        throw asApprovedSendError(error, approvedJob);
       }
     },
     processCapturedJob: async (job, { transcript, audioBase64, mimeType, photos } = {}) => {
@@ -287,6 +289,54 @@ async function safeJson(response) {
 
 function normalizeBaseUrl(value) {
   return sanitizeString(value, "http://localhost:4180").replace(/\/+$/, "");
+}
+
+function resolveTransportGuard(baseUrl) {
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(baseUrl);
+  } catch {
+    return {
+      ok: false,
+      error: "Backend URL is invalid. Use a full http(s) URL."
+    };
+  }
+
+  const protocol = sanitizeString(parsedUrl.protocol, "").toLowerCase();
+  if (protocol !== "http:" && protocol !== "https:") {
+    return {
+      ok: false,
+      error: "Backend URL must use http or https."
+    };
+  }
+
+  const host = sanitizeString(parsedUrl.hostname, "").toLowerCase();
+  const localhostHosts = new Set(["localhost", "127.0.0.1", "::1", "10.0.2.2", "10.0.3.2"]);
+  if (protocol === "http:" && !localhostHosts.has(host)) {
+    return {
+      ok: false,
+      error: "Insecure backend URL blocked. Use https for non-localhost backends."
+    };
+  }
+
+  return {
+    ok: true,
+    error: ""
+  };
+}
+
+function asApprovedSendError(error, approvedJob) {
+  if (error instanceof ApiError) {
+    error.approvedJob = approvedJob;
+    return error;
+  }
+
+  const wrapped = new ApiError(
+    sanitizeString(error?.message, "Job approved, but send failed due to network/runtime error."),
+    502
+  );
+  wrapped.approvedJob = approvedJob;
+  return wrapped;
 }
 
 function sanitizeToken(value) {

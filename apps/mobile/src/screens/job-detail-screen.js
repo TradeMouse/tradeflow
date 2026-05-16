@@ -156,7 +156,6 @@ export function JobDetailScreen({
       const result = await ImagePicker.launchCameraAsync({
         mediaTypes: ImagePicker.MediaTypeOptions.Images,
         quality: 0.7,
-        base64: true,
         allowsEditing: false
       });
 
@@ -171,7 +170,6 @@ export function JobDetailScreen({
 
       await onAddPhoto({
         uri: asset.uri,
-        base64: asset.base64 || "",
         width: Number(asset.width || 0),
         height: Number(asset.height || 0)
       });
@@ -199,7 +197,6 @@ export function JobDetailScreen({
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ImagePicker.MediaTypeOptions.Images,
         quality: 0.7,
-        base64: true,
         allowsEditing: false
       });
 
@@ -214,7 +211,6 @@ export function JobDetailScreen({
 
       await onAddPhoto({
         uri: asset.uri,
-        base64: asset.base64 || "",
         width: Number(asset.width || 0),
         height: Number(asset.height || 0)
       });

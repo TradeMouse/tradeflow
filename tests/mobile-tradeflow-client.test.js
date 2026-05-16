@@ -43,7 +43,7 @@ test("mobile client approveAndSend approves then calls send endpoint", async () 
   };
 
   const client = createTradeflowClient({
-    baseUrl: "http://backend.test",
+    baseUrl: "https://backend.test",
     authToken: "token-mobile",
     orgId: "org-mobile"
   });
@@ -85,12 +85,12 @@ test("mobile client approveAndSend approves then calls send endpoint", async () 
     assert.equal(response.delivery?.recipient, "+15550007777");
 
     assert.equal(requests.length, 2);
-    assert.equal(requests[0].url, `http://backend.test/api/jobs/${encodeURIComponent(job.id)}`);
+    assert.equal(requests[0].url, `https://backend.test/api/jobs/${encodeURIComponent(job.id)}`);
     assert.equal(requests[0].init.method, "PUT");
     assert.equal(requests[0].init.headers.Authorization, "Bearer token-mobile");
     assert.equal(requests[0].init.headers["x-tradeflow-org"], "org-mobile");
 
-    assert.equal(requests[1].url, `http://backend.test/api/jobs/${encodeURIComponent(job.id)}/send`);
+    assert.equal(requests[1].url, `https://backend.test/api/jobs/${encodeURIComponent(job.id)}/send`);
     assert.equal(requests[1].init.method, "POST");
     assert.equal(typeof requests[1].init.headers["Idempotency-Key"], "string");
     assert.ok(requests[1].init.headers["Idempotency-Key"].startsWith("mobile-send-job-mobile-approve-send-"));
@@ -108,7 +108,7 @@ test("mobile client exposes approvedJob when send endpoint fails", async () => {
   };
 
   const client = createTradeflowClient({
-    baseUrl: "http://backend.test",
+    baseUrl: "https://backend.test",
     authToken: "token-mobile",
     orgId: "org-mobile"
   });
@@ -146,6 +146,55 @@ test("mobile client exposes approvedJob when send endpoint fails", async () => {
   }
 });
 
+test("mobile client preserves approved job context when send fails with network error", async () => {
+  const job = makeJob("job-mobile-send-network-failure");
+  const approvedJob = {
+    ...job,
+    status: "approved",
+    customerMessage: "Approved but network send fails."
+  };
+
+  const client = createTradeflowClient({
+    baseUrl: "https://backend.test",
+    authToken: "token-mobile",
+    orgId: "org-mobile"
+  });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (url.endsWith(`/api/jobs/${encodeURIComponent(job.id)}`)) {
+      return createJsonResponse(200, {
+        job: approvedJob
+      });
+    }
+
+    if (url.endsWith(`/api/jobs/${encodeURIComponent(job.id)}/send`)) {
+      const networkError = new TypeError("Network request failed");
+      // Model a non-HTTP transport error while keeping approved context available for UI recovery.
+      networkError.approvedJob = approvedJob;
+      throw networkError;
+    }
+
+    return createJsonResponse(404, { error: "Not found" });
+  };
+
+  try {
+    await assert.rejects(
+      async () => client.approveAndSend(job, approvedJob.customerMessage),
+      (error) => {
+        assert.equal(error.name, "ApiError");
+        assert.equal(error.status, 502);
+        assert.match(error.message, /network request failed/i);
+        assert.equal(error.approvedJob?.id, approvedJob.id);
+        assert.equal(error.approvedJob?.status, "approved");
+        return true;
+      }
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("mobile client processCapturedJob runs staged status pipeline and provider calls", async () => {
   const requests = [];
   const job = makeJob("job-mobile-capture", {
@@ -159,7 +208,7 @@ test("mobile client processCapturedJob runs staged status pipeline and provider 
   });
 
   const client = createTradeflowClient({
-    baseUrl: "http://backend.test",
+    baseUrl: "https://backend.test",
     authToken: "token-mobile",
     orgId: "org-mobile"
   });
@@ -212,6 +261,8 @@ test("mobile client processCapturedJob runs staged status pipeline and provider 
     const jobSaves = requests
       .filter((entry) => entry.url.endsWith(`/api/jobs/${encodeURIComponent(job.id)}`))
       .map((entry) => JSON.parse(entry.init.body || "{}"));
+    const transcribeCall = requests.find((entry) => entry.url.endsWith("/api/providers/transcribe"));
+    const extractCall = requests.find((entry) => entry.url.endsWith("/api/providers/extract"));
 
     assert.equal(jobSaves.length, 5);
     assert.equal(jobSaves[0].status, "draft");
@@ -222,6 +273,26 @@ test("mobile client processCapturedJob runs staged status pipeline and provider 
 
     const finalSave = jobSaves[jobSaves.length - 1];
     assert.equal(finalSave.rawTranscript, "transcribed text");
+    assert.equal(finalSave.summary, "Customer needs leak repair");
+    assert.equal(finalSave.recommendedFollowUp, "Recheck pressure in 30 days");
+    assert.equal(finalSave.customerMessage, "Estimate is ready.");
+
+    assert.ok(transcribeCall, "Expected transcribe provider call");
+    assert.equal(transcribeCall.init.method, "POST");
+    const transcribeBody = JSON.parse(transcribeCall.init.body || "{}");
+    assert.equal(transcribeBody.audioBase64, "UklGRiQAAABXQVZFZm10IBAAAAABAAEA");
+    assert.equal(transcribeBody.mimeType, "audio/wav");
+    assert.equal(transcribeBody.transcript, "");
+
+    assert.ok(extractCall, "Expected extract provider call");
+    assert.equal(extractCall.init.method, "POST");
+    const extractBody = JSON.parse(extractCall.init.body || "{}");
+    assert.equal(extractBody.transcript, "transcribed text");
+    assert.equal(extractBody.job?.status, "extracting");
+    assert.equal(extractBody.job?.rawTranscript, "transcribed text");
+    assert.equal(Array.isArray(extractBody.job?.photos), true);
+    assert.equal(extractBody.job?.photos?.length, 1);
+    assert.equal(extractBody.job?.photos?.[0]?.url, "file:///tmp/leak.jpg");
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -229,7 +300,7 @@ test("mobile client processCapturedJob runs staged status pipeline and provider 
 
 test("mobile client processCapturedJob requires draft status", async () => {
   const client = createTradeflowClient({
-    baseUrl: "http://backend.test",
+    baseUrl: "https://backend.test",
     authToken: "token-mobile",
     orgId: "org-mobile"
   });
