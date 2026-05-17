@@ -26,6 +26,15 @@ This folder now contains a practical Expo + React Native baseline wired to exist
 
 Code-level Slice 2 implementation is complete; remaining verification is simulator/device runtime validation.
 
+### Runtime preflight gate (required before manual checks)
+
+Run preflight from repo root:
+
+- `npm.cmd --prefix apps/mobile run runtime:preflight`
+- fallback: `node apps/mobile/scripts/runtime-preflight.mjs`
+
+Do not proceed to Android/iOS runtime checks while preflight is failing for the target platform. Latest command evidence is in `docs/PHASE4_RUNTIME_PREFLIGHT_TEST_REPORT.md`.
+
 ### Native capture flow
 
 1. Request microphone permission before recording.
@@ -84,28 +93,38 @@ Runtime closeout evidence from T-092 (2026-05-16):
   - Android check: `$env:CI='1'; npm.cmd --prefix apps/mobile run android -- --port 8086` failed due missing Android SDK path and missing `adb`.
   - iOS check: `$env:CI='1'; npm.cmd --prefix apps/mobile run ios -- --port 8087` failed in non-interactive mode with Xcode installation requirement prompt.
   - Web check: `$env:CI='1'; npm.cmd --prefix apps/mobile run web -- --port 8085` booted and probe `Invoke-WebRequest http://127.0.0.1:8085` returned `200`.
+- Runtime preflight report (2026-05-16):
+  - default PATH command `npm.cmd --prefix apps/mobile run runtime:preflight` may fail with `EPERM` in local `nodejs-portable` wrapper path.
+  - workspace-local runtime command passes (`exit 0`) after local SDK setup:
+    - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run runtime:preflight`
+  - Android launch now progresses past SDK checks and fails on device availability (`No Android connected device found...`).
+  - local emulator provisioning is complete (`tradeflow_api34`), but persistent emulator availability during Expo detection is still inconsistent in this automated environment.
 
 Remaining manual-closeout actions (T-093):
 
 1. Use `CI=1` mode instead of `--non-interactive`.
-2. Use alternate Metro port (recommended `8082`) while `8081` is occupied.
-3. Startup command:
+2. Run preflight and require pass before platform runtime checks:
+   - `npm.cmd --prefix apps/mobile run runtime:preflight`
+3. Use alternate Metro port (recommended `8082`) while `8081` is occupied.
+4. Startup command:
    - `set CI=1&& npm.cmd --prefix apps/mobile run start -- --offline --port 8082`
-4. If offline still blocks, retry without offline:
+5. If offline still blocks, retry without offline:
    - `set CI=1&& npm.cmd --prefix apps/mobile run start -- --port 8082`
-5. Web runtime check command:
+6. Web runtime check command:
    - `set CI=1&& npm.cmd --prefix apps/mobile run web -- --port 8082`
-6. After runtime boots, record pass/fail evidence for:
+7. After runtime boots, record pass/fail evidence for:
   - iOS microphone permission prompt
   - Android microphone permission prompt
   - iOS photo/camera permission prompt
   - Android photo/camera permission prompt
   - capture -> transcribe -> extract -> review -> approve/send
   - send delivery metadata visibility after `POST /api/jobs/:id/send`
+8. Before sharing evidence externally, redact usernames, device serials, and machine-specific paths.
 
 Current environment blockers for completing those manual checks:
 
-- Android SDK + `adb` are not installed/configured in this workspace.
+- stable Android emulator attachment is not yet reliable in this automated environment; run emulator interactively (or use a physical device) before `expo start --android`.
+- default PATH-based npm wrapper can still hit `EPERM`; use workspace-local runtime path.
 - iOS runtime launch requires macOS + Xcode (non-interactive Windows environment cannot complete this step).
 
 ## Backend contract assumptions

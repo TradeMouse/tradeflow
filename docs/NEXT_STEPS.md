@@ -35,6 +35,9 @@ Ship iOS + Android clients without rewriting core business logic by preserving t
 - Completed (Phase 4 slice 2 automated verification): mobile capture pipeline contract tests + full regression suite pass (`tests/mobile-tradeflow-client.test.js`: `8/8`, `tests/mobile-ui-error-sanitization.test.js`: `4/4`, `node --test tests/*.test.js`: `102/102`).
 - Completed (Phase 4 slice 2 remediation pass): fixed approve/send network-failure recovery context handling, removed unused photo base64 capture path, and added non-local backend transport guardrails in mobile client config.
 - Completed (Phase 4 slice 2 residual hardening): replaced device-local photo URI persistence with backend media upload references (`POST /api/media`) and applied UI-facing error sanitization boundary for mobile screens.
+- Completed (Phase 4 slice 2 runtime closeout prep): added runtime preflight gate (`npm.cmd --prefix apps/mobile run runtime:preflight`), Phase 4 device runtime checklist, preflight test report, and security review conditions (TLS requirement, safer PATH persistence guidance, and log redaction requirements).
+- Completed (Phase 4 runtime environment slice): patched preflight npm detection for workspace-local runtime, installed local Android platform-tools at `tools/android-sdk/platform-tools`, and verified Android prerequisite preflight pass via local Node/npm path.
+- Completed (Phase 4 emulator provisioning slice): installed local JDK + Android command-line tools, installed emulator/system-image packages via sdkmanager, and created AVD `tradeflow_api34`.
 - In Progress (Phase 4 slice 2 manual closeout): runtime Expo startup checks advanced in T-092; `CI=1` + `--port 8082` path now works after installing missing web deps, with remaining simulator/device permission-flow checks pending.
 
 ## P0 (delivery-critical)
@@ -123,26 +126,41 @@ Runtime command evidence from T-092:
   - Android: `$env:CI='1'; npm.cmd --prefix apps/mobile run android -- --port 8086` failed (`ANDROID_HOME` default path missing; `adb` not found).
   - iOS: `$env:CI='1'; npm.cmd --prefix apps/mobile run ios -- --port 8087` failed in CI/non-interactive mode with Xcode installation prompt.
   - Web: `$env:CI='1'; npm.cmd --prefix apps/mobile run web -- --port 8085` succeeded; probe `Invoke-WebRequest http://127.0.0.1:8085` returned `200`.
+- Runtime preflight gate report (2026-05-16):
+  - default PATH command `npm.cmd --prefix apps/mobile run runtime:preflight` may still fail with `EPERM` from `nodejs-portable`.
+  - workspace-local runtime command passed with exit `0` after local SDK setup:
+    - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run runtime:preflight`
+  - Android launch command progressed past SDK/adb checks and currently fails on device availability:
+    - `No Android connected device found, and no emulators could be started automatically.`
+  - Local AVD provisioning is complete (`tradeflow_api34`), but stable emulator availability during Expo detection remains inconsistent in this execution environment.
 
 Concrete remaining actions (manual closeout):
 
-1. Use alternate port `8082` while `8081` remains occupied.
-2. Use `CI=1` environment mode for non-interactive command flow.
-3. Run:
+1. Run preflight first and require pass before platform runtime checks:
+   - `npm.cmd --prefix apps/mobile run runtime:preflight`
+   - fallback: `node apps/mobile/scripts/runtime-preflight.mjs`
+2. Keep transport policy strict for runtime checks:
+   - local/emulator hosts may use `http://`
+   - any non-local backend host must use `https://`
+3. Use alternate port `8082` while `8081` remains occupied.
+4. Use `CI=1` environment mode for non-interactive command flow.
+5. Run:
    - `set CI=1&& npm.cmd --prefix apps/mobile run start -- --offline --port 8082`
-4. If offline mode blocks startup, rerun without offline:
+6. If offline mode blocks startup, rerun without offline:
    - `set CI=1&& npm.cmd --prefix apps/mobile run start -- --port 8082`
-5. Run web check on alternate port:
+7. Run web check on alternate port:
    - `set CI=1&& npm.cmd --prefix apps/mobile run web -- --port 8082`
-6. After runtime boots, record pass/fail results for:
+8. After runtime boots, record pass/fail results for:
   - microphone permission behavior (iOS, Android)
   - photo/camera permission behavior (iOS, Android)
   - capture -> transcribe -> extract -> review -> approve/send
   - delivery metadata visibility after `POST /api/jobs/:id/send`
+9. Before sharing logs/evidence outside local secure channels, redact usernames, device serials, and machine-specific paths.
 
 Environment prerequisites to clear before final manual closeout:
 
-- Install/configure Android SDK + `adb` for local Android runtime checks.
+- Launch an Android emulator in an interactive local session (or connect a physical Android device) so Expo can detect a persistent attached target during `npm run android`.
+- Keep using the workspace-local runtime command path when default PATH-based `npm.cmd` is blocked by local permission boundaries.
 - Run iOS runtime checks from a macOS/Xcode environment (required by Expo iOS launch path).
 
 ## P1 (hardening and release)

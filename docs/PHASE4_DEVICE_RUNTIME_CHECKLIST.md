@@ -1,0 +1,219 @@
+# Phase 4 Device Runtime Checklist
+
+Updated: 2026-05-16
+Project root: `C:\Users\Nick\Documents\tradeflow`
+
+Use this checklist to close the remaining Phase 4 runtime validation blockers for mobile device/simulator testing.
+
+## 0) Mandatory preflight gate (run before Android/iOS checks)
+
+Run from repo root:
+
+```powershell
+npm.cmd --prefix apps/mobile run runtime:preflight
+```
+
+Fallback direct script run:
+
+```powershell
+node apps/mobile/scripts/runtime-preflight.mjs
+```
+
+Workspace-local runtime fallback (recommended on this machine when default `npm.cmd` hits `EPERM`):
+
+```powershell
+$env:ANDROID_HOME='c:\Users\Nick\Documents\tradeflow\tools\android-sdk'
+$env:ANDROID_SDK_ROOT=$env:ANDROID_HOME
+$env:Path='c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0;' + "$env:ANDROID_HOME\platform-tools;" + $env:Path
+c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run runtime:preflight
+```
+
+Gate rule:
+
+1. If preflight returns non-zero exit code, do not continue runtime closeout.
+2. Remediate failures first, then rerun until pass for the target platform.
+3. Known current blocker evidence is captured in `docs/PHASE4_RUNTIME_PREFLIGHT_TEST_REPORT.md` (current primary blockers: Android device/emulator availability and iOS macOS/Xcode environment).
+
+## 0.1 Mandatory backend transport rule
+
+For manual runtime validation:
+
+1. `http://` is allowed only for local loopback/emulator aliases: `localhost`, `127.0.0.1`, `::1`, `10.0.2.2`, `10.0.3.2`.
+2. Any non-local backend host must use `https://`.
+3. Do not run shared-network runtime checks against non-TLS endpoints.
+
+## 1) Windows + Android prerequisites (required for local Android runtime checks)
+
+### 1.1 Install Android tooling
+
+1. Install Android Studio (includes SDK Manager + emulator tooling).
+   - Recommended command (PowerShell):
+     ```powershell
+     winget install --id Google.AndroidStudio -e
+     ```
+2. In Android Studio -> SDK Manager, install:
+   - Android SDK Platform (API 34 or current stable)
+   - Android SDK Platform-Tools (contains `adb`)
+   - Android SDK Command-line Tools (`latest`)
+   - Android Emulator
+3. In Android Studio -> Device Manager, create at least one emulator (AVD).
+
+Expected pass indicators:
+- SDK path exists at `C:\Users\<you>\AppData\Local\Android\Sdk`
+- AVD appears in Device Manager
+
+Fail indicators:
+- Expo reports missing SDK path
+- `adb` is not found
+
+### 1.2 Set environment variables
+
+Run in PowerShell (current session):
+
+```powershell
+$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
+$env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
+$env:Path = "$env:ANDROID_HOME\platform-tools;$env:ANDROID_HOME\emulator;$env:ANDROID_HOME\cmdline-tools\latest\bin;$env:Path"
+```
+
+Persist for future sessions (user scope, safer path update pattern):
+
+```powershell
+setx ANDROID_HOME "$env:LOCALAPPDATA\Android\Sdk"
+setx ANDROID_SDK_ROOT "$env:LOCALAPPDATA\Android\Sdk"
+
+$androidPaths = @(
+  "$env:LOCALAPPDATA\Android\Sdk\platform-tools",
+  "$env:LOCALAPPDATA\Android\Sdk\emulator",
+  "$env:LOCALAPPDATA\Android\Sdk\cmdline-tools\latest\bin"
+)
+$userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+$segments = @($userPath -split ';' | Where-Object { $_ -and $_.Trim() })
+foreach ($pathEntry in $androidPaths) {
+  if (-not ($segments -contains $pathEntry)) {
+    $segments += $pathEntry
+  }
+}
+[Environment]::SetEnvironmentVariable("Path", ($segments -join ';'), "User")
+```
+
+Expected pass indicators:
+- `echo $env:ANDROID_HOME` returns a valid SDK path
+- `where.exe adb` resolves to `...\Android\Sdk\platform-tools\adb.exe`
+
+Fail indicators:
+- Empty `ANDROID_HOME`/`ANDROID_SDK_ROOT`
+- `INFO: Could not find files for the given pattern(s).` from `where.exe adb`
+
+### 1.3 Verify Android toolchain
+
+```powershell
+Test-Path "$env:ANDROID_HOME"
+where.exe adb
+adb version
+emulator -list-avds
+adb devices
+```
+
+Expected pass indicators:
+- `Test-Path` -> `True`
+- `where.exe adb` resolves to configured SDK path
+- `adb version` prints Android Debug Bridge version
+- `emulator -list-avds` prints >= 1 AVD name
+- `adb devices` shows at least one target as `device` (not `offline`)
+
+Fail indicators:
+- `Test-Path` -> `False`
+- `adb` or `emulator` command not recognized
+- No devices/emulators listed
+
+### 1.4 Run Tradeflow Android runtime check
+
+From repo root (`C:\Users\Nick\Documents\tradeflow`):
+
+```powershell
+$env:CI='1'; npm.cmd --prefix apps/mobile run android -- --port 8086
+```
+
+If Expo still reports no connected device, start emulator manually in an interactive local session first:
+
+```powershell
+$env:ANDROID_HOME='c:\Users\Nick\Documents\tradeflow\tools\android-sdk'
+$env:ANDROID_SDK_ROOT=$env:ANDROID_HOME
+$env:JAVA_HOME='c:\Users\Nick\Documents\tradeflow\tools\jdk-21\jdk-21.0.11+10'
+$env:Path="$env:JAVA_HOME\bin;$env:ANDROID_HOME\emulator;$env:ANDROID_HOME\platform-tools;$env:Path"
+emulator -avd tradeflow_api34
+```
+
+Expected pass indicators:
+- Metro starts without SDK/adb errors
+- Android emulator/device launches Tradeflow app
+- Mic/photo permission prompts appear in-app
+
+Fail indicators:
+- `Failed to resolve the Android SDK path`
+- `adb` not found / no connected device
+- Metro launch exits with non-zero code
+
+## 2) iOS/macOS handoff prerequisites (cannot be completed on Windows)
+
+Explicit requirement: iOS runtime checks must run on macOS with Xcode installed.
+
+### 2.1 macOS environment setup
+
+1. Install Xcode from App Store.
+2. Launch Xcode once and accept license/components.
+3. Install iOS Simulator runtime(s) in Xcode Settings.
+4. Ensure Node + npm are installed.
+5. Open repo and install dependencies.
+
+Suggested commands on macOS Terminal:
+
+```bash
+cd /path/to/tradeflow
+npm --prefix apps/mobile install
+xcodebuild -version
+xcrun simctl list devices
+npm --prefix apps/mobile run runtime:preflight
+```
+
+Expected pass indicators:
+- `xcodebuild -version` returns Xcode + Build version
+- `xcrun simctl list devices` returns available simulator devices
+
+Fail indicators:
+- Xcode command not found
+- No simulator runtimes/devices listed
+
+### 2.2 Run Tradeflow iOS runtime check on macOS
+
+```bash
+cd /path/to/tradeflow
+CI=1 npm --prefix apps/mobile run ios -- --port 8087
+```
+
+Expected pass indicators:
+- iOS simulator boots and launches Tradeflow app
+- Mic and photo/camera permission prompts appear
+- Capture -> transcribe -> extract -> review -> approve/send flow completes
+
+Fail indicators:
+- Prompt/error indicating Xcode is missing or incomplete
+- No simulator target available
+- Runtime exits before simulator launch
+
+## 3) Final runtime closeout evidence to record
+
+After Android and iOS checks complete, capture pass/fail evidence for:
+
+1. Microphone permission prompt behavior (Android + iOS)
+2. Camera/photo permission prompt behavior (Android + iOS)
+3. End-to-end flow: capture -> transcribe -> extract -> review -> approve/send
+4. Delivery metadata visible after `POST /api/jobs/:id/send`
+5. Command used, date/time, platform, and result
+
+Before sharing evidence outside local secure channels, redact:
+
+1. Usernames and absolute machine paths
+2. Device identifiers/serials from `adb devices`
+3. Any org/customer-identifying fields used in test payloads

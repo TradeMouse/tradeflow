@@ -1,0 +1,153 @@
+# Phase 4 Runtime Preflight Test Report
+
+- Date: 2026-05-16
+- Role: tester
+- Repo: `C:\Users\Nick\Documents\tradeflow`
+
+## Commands Run
+
+1. `npm.cmd --prefix apps/mobile run runtime:preflight`
+2. `node apps/mobile/scripts/runtime-preflight.mjs`
+
+## Observed Results
+
+### 1) npm preflight command
+
+- Exit code: `1` (captured via `EXIT_CODE=1`)
+- Outcome: Fail
+- Output summary:
+  - Node process failed with `EPERM: operation not permitted, lstat 'C:\Users\Nick\AppData\Local\Programs\nodejs-portable'`
+  - Error printed twice by the npm invocation path
+
+### 2) direct script command
+
+- Exit code: `1` (captured via `EXIT_CODE=1`)
+- Outcome: Fail (expected on missing Android prerequisites in Windows)
+- Output summary:
+  - `[PASS]` Node detected
+  - `[FAIL]` npm unavailable (`EPERM` on `nodejs-portable` path)
+  - `[WARN]` `ANDROID_HOME` not set
+  - `[WARN]` `ANDROID_SDK_ROOT` not set
+  - `[FAIL]` Android SDK env not configured
+  - `[FAIL]` `adb` not found on `PATH`
+  - `[WARN]` iOS runtime checks require macOS + Xcode; skipped on this platform
+
+## Alignment With `docs/NEXT_STEPS.md`
+
+Expected blockers from the plan:
+- Android SDK + `adb` missing
+- iOS runtime requires macOS/Xcode
+
+Validation result:
+- Match: direct preflight script output confirms both blockers.
+- Additional blocker observed: npm/Node wrapper environment has an `EPERM` issue against `C:\Users\Nick\AppData\Local\Programs\nodejs-portable`, which is not explicitly listed in `docs/NEXT_STEPS.md`.
+
+## Pass/Fail Summary
+
+- Overall: Fail (preflight gate not clear)
+- Reason: Android prerequisites are missing on Windows, iOS runtime is non-actionable on Windows, and npm wrapper currently has an environment permission failure.
+
+## Recheck (2026-05-16)
+
+### Recheck Commands
+
+1. `node apps/mobile/scripts/runtime-preflight.mjs`
+2. `npm.cmd --prefix apps/mobile run runtime:preflight` (optional wrapper re-run)
+
+### Recheck Evidence
+
+#### 1) Direct script re-run
+
+- Exit code: `1`
+- Outcome: Fail (expected while blockers remain)
+- Hardened adb behavior confirmed:
+  - SDK prerequisite check still present:
+    - `[FAIL] Android SDK env: Neither ANDROID_HOME nor ANDROID_SDK_ROOT is set on Windows.`
+  - Windows `where.exe adb` reporting now visible:
+    - `[FAIL] adb resolved paths: Unable to resolve adb: INFO: Could not find files for the given pattern(s).`
+  - Execution-path failure still explicit:
+    - `[FAIL] adb: Unable to execute adb: spawnSync adb ENOENT`
+- Other lines remained consistent:
+  - `[FAIL] npm: Not available: Error: EPERM ... nodejs-portable`
+  - `[WARN] iOS runtime checks require macOS + Xcode; skipped on this platform.`
+
+#### 2) npm wrapper re-run (optional)
+
+- Exit code: `1`
+- Outcome: Fail
+- Behavior: unchanged wrapper-level `EPERM` (`lstat` on `C:\Users\Nick\AppData\Local\Programs\nodejs-portable`) before normal npm script flow.
+
+### Recheck Verdict
+
+- Verdict: **Preflight still blocked (expected).**
+- Consistency check: **Pass** for expected blocker behavior.
+- Mismatch check:
+  - No mismatch on Android/iOS blocker expectations.
+  - Existing additional environment issue remains: npm wrapper `EPERM` on `nodejs-portable` path.
+
+## Execution Update (2026-05-16, ENGINEER)
+
+### Commands Run
+
+1. Download Android platform-tools (elevated network):  
+   `Invoke-WebRequest https://dl.google.com/android/repository/platform-tools-latest-windows.zip`
+2. Extract local SDK path:  
+   `C:\Users\Nick\Documents\tradeflow\tools\android-sdk\platform-tools\adb.exe`
+3. Session env setup + preflight run:
+   - `$env:ANDROID_HOME='c:\Users\Nick\Documents\tradeflow\tools\android-sdk'`
+   - `$env:ANDROID_SDK_ROOT=$env:ANDROID_HOME`
+   - `$env:Path='c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0;$env:ANDROID_HOME\platform-tools;' + $env:Path`
+   - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run runtime:preflight`
+4. Android runtime launch check:
+   - `$env:CI='1'`
+   - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android -- --port 8086`
+
+### Results
+
+1. Preflight command: **Pass** (`exit 0`) with:
+   - `[PASS] npm` via workspace-local runtime
+   - `[PASS] ANDROID_HOME` / `ANDROID_SDK_ROOT`
+   - `[PASS] adb resolved path trust`
+   - `[WARN] iOS runtime requires macOS + Xcode` (expected)
+2. Android launch command: **Fail** (`exit 1`) with:
+   - `CommandError: No Android connected device found, and no emulators could be started automatically.`
+3. Blocker shift:
+   - Cleared: npm `EPERM` for runtime-preflight path (when using workspace-local runtime)
+   - Cleared: missing Android SDK/`adb`
+   - Remaining: no connected Android device/emulator; iOS still macOS/Xcode-only
+
+### Current Verdict
+
+- **Preflight gate passes for Android prerequisites** in this workspace when using local runtime + session env setup.
+- **Runtime closeout remains blocked** on device/emulator availability (Android) and macOS/Xcode environment (iOS).
+
+## Emulator Provisioning Update (2026-05-16, ENGINEER)
+
+### Actions Run
+
+1. Installed local Android command-line tools under:
+   - `tools/android-sdk/cmdline-tools/latest`
+2. Installed local JDK for sdkmanager:
+   - `tools/jdk-21/jdk-21.0.11+10`
+3. Installed Android packages via sdkmanager (`EXIT_CODE=0`):
+   - `platforms;android-34`
+   - `platform-tools`
+   - `emulator`
+   - `system-images;android-34;google_apis;x86_64`
+4. Created AVD:
+   - `tradeflow_api34`
+
+### Evidence
+
+1. `emulator.exe -list-avds` shows `tradeflow_api34`.
+2. Verbose emulator run reached boot-complete path (`Boot completed in ... ms`) in the same command session.
+3. Expo Android launch command still returned:
+   - `CommandError: No Android connected device found, and no emulators could be started automatically.`
+4. Final Android preflight rerun after toolchain provisioning passed (`EXIT_CODE=0`) using workspace-local runtime + SDK/JDK env.
+
+### Updated Blocker Status
+
+- Android prerequisites: **installed/configured**
+- AVD definition: **created**
+- Android runtime gate: **still blocked** by unstable emulator availability across automated command boundaries in this environment (or lack of persistent attached device during Expo detection).
+- iOS runtime gate: **still blocked** on macOS/Xcode requirement.
