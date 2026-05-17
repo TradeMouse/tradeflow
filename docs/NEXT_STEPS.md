@@ -119,6 +119,10 @@ Runtime command evidence from T-092:
   - Installed required web deps: `react-native-web@~0.19.10`, `react-dom@18.2.0`, `@expo/metro-runtime@~3.2.3`
   - `set CI=1&& npm.cmd --prefix apps/mobile run web -- --port 8082` launched runtime server
   - Probe check: `Invoke-WebRequest http://127.0.0.1:8082` returned `200`
+- Additional runtime validation refresh (2026-05-16):
+  - Android: `$env:CI='1'; npm.cmd --prefix apps/mobile run android -- --port 8086` failed (`ANDROID_HOME` default path missing; `adb` not found).
+  - iOS: `$env:CI='1'; npm.cmd --prefix apps/mobile run ios -- --port 8087` failed in CI/non-interactive mode with Xcode installation prompt.
+  - Web: `$env:CI='1'; npm.cmd --prefix apps/mobile run web -- --port 8085` succeeded; probe `Invoke-WebRequest http://127.0.0.1:8085` returned `200`.
 
 Concrete remaining actions (manual closeout):
 
@@ -131,10 +135,15 @@ Concrete remaining actions (manual closeout):
 5. Run web check on alternate port:
    - `set CI=1&& npm.cmd --prefix apps/mobile run web -- --port 8082`
 6. After runtime boots, record pass/fail results for:
-   - microphone permission behavior (iOS, Android)
-   - photo/camera permission behavior (iOS, Android)
-   - capture -> transcribe -> extract -> review -> approve/send
-   - delivery metadata visibility after `POST /api/jobs/:id/send`
+  - microphone permission behavior (iOS, Android)
+  - photo/camera permission behavior (iOS, Android)
+  - capture -> transcribe -> extract -> review -> approve/send
+  - delivery metadata visibility after `POST /api/jobs/:id/send`
+
+Environment prerequisites to clear before final manual closeout:
+
+- Install/configure Android SDK + `adb` for local Android runtime checks.
+- Run iOS runtime checks from a macOS/Xcode environment (required by Expo iOS launch path).
 
 ## P1 (hardening and release)
 

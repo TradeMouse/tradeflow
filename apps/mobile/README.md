@@ -80,6 +80,10 @@ Runtime closeout evidence from T-092 (2026-05-16):
   - Installed missing Expo web deps: `react-native-web@~0.19.10`, `react-dom@18.2.0`, `@expo/metro-runtime@~3.2.3`
   - Ran: `set CI=1&& npm.cmd --prefix apps/mobile run web -- --port 8082`
   - Runtime health probe: `Invoke-WebRequest http://127.0.0.1:8082` returned `200`
+- Additional runtime validation refresh (2026-05-16):
+  - Android check: `$env:CI='1'; npm.cmd --prefix apps/mobile run android -- --port 8086` failed due missing Android SDK path and missing `adb`.
+  - iOS check: `$env:CI='1'; npm.cmd --prefix apps/mobile run ios -- --port 8087` failed in non-interactive mode with Xcode installation requirement prompt.
+  - Web check: `$env:CI='1'; npm.cmd --prefix apps/mobile run web -- --port 8085` booted and probe `Invoke-WebRequest http://127.0.0.1:8085` returned `200`.
 
 Remaining manual-closeout actions (T-093):
 
@@ -92,12 +96,17 @@ Remaining manual-closeout actions (T-093):
 5. Web runtime check command:
    - `set CI=1&& npm.cmd --prefix apps/mobile run web -- --port 8082`
 6. After runtime boots, record pass/fail evidence for:
-   - iOS microphone permission prompt
-   - Android microphone permission prompt
-   - iOS photo/camera permission prompt
-   - Android photo/camera permission prompt
-   - capture -> transcribe -> extract -> review -> approve/send
-   - send delivery metadata visibility after `POST /api/jobs/:id/send`
+  - iOS microphone permission prompt
+  - Android microphone permission prompt
+  - iOS photo/camera permission prompt
+  - Android photo/camera permission prompt
+  - capture -> transcribe -> extract -> review -> approve/send
+  - send delivery metadata visibility after `POST /api/jobs/:id/send`
+
+Current environment blockers for completing those manual checks:
+
+- Android SDK + `adb` are not installed/configured in this workspace.
+- iOS runtime launch requires macOS + Xcode (non-interactive Windows environment cannot complete this step).
 
 ## Backend contract assumptions
 

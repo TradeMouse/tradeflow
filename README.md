@@ -97,6 +97,10 @@ Runtime command evidence from T-092 (2026-05-16):
   - installed missing web deps: `react-native-web@~0.19.10`, `react-dom@18.2.0`, `@expo/metro-runtime@~3.2.3`
   - `set CI=1&& npm.cmd --prefix apps/mobile run web -- --port 8082` launched runtime
   - health probe `Invoke-WebRequest http://127.0.0.1:8082` returned `200`
+- Additional runtime validation refresh (2026-05-16):
+  - Android check: `$env:CI='1'; npm.cmd --prefix apps/mobile run android -- --port 8086` failed due missing Android SDK at `C:\\Users\\Nick\\AppData\\Local\\Android\\Sdk` and missing `adb`.
+  - iOS check: `$env:CI='1'; npm.cmd --prefix apps/mobile run ios -- --port 8087` failed in non-interactive mode with Xcode installation requirement prompt.
+  - Web check: `$env:CI='1'; npm.cmd --prefix apps/mobile run web -- --port 8085` started Metro and `Invoke-WebRequest http://127.0.0.1:8085` returned `200`.
 
 Manual closeout actions now pending:
 
@@ -109,10 +113,14 @@ Manual closeout actions now pending:
 5. Run web check on alternate port:
    - `set CI=1&& npm.cmd --prefix apps/mobile run web -- --port 8082`
 6. After runtime starts, record pass/fail for:
-   - iOS/Android microphone permission prompts
-   - iOS/Android photo/camera permission prompts
-   - capture -> transcribe -> extract -> review -> approve/send
-   - send delivery metadata visibility after `POST /api/jobs/:id/send`
+  - iOS/Android microphone permission prompts
+  - iOS/Android photo/camera permission prompts
+  - capture -> transcribe -> extract -> review -> approve/send
+  - send delivery metadata visibility after `POST /api/jobs/:id/send`
+
+Environment prerequisites still needed for full manual closeout in this workspace:
+- Android SDK + `adb` installed and configured (`ANDROID_HOME`/`PATH`).
+- iOS runtime checks must be run on macOS with Xcode (or another iOS-capable environment) in interactive mode.
 
 ## Persistence and security posture (practical)
 
