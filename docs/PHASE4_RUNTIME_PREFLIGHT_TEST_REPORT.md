@@ -245,3 +245,120 @@ Validation result:
 
 - Primary blocker: outbound TCP/443 connectivity policy to `api.expo.dev` in this runtime environment (`TCP_443_FAILURE`).
 - Secondary blocker (offline path only): Expo Go not installed on `tradeflow_api34`, so offline fallback cannot complete launch even after bypassing reachability gate.
+
+## T-125 Tester Execution (2026-05-16)
+
+### Commands Run
+
+1. Baseline command:
+   `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local`
+2. Auto-provision path:
+   `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local -- -AutoProvisionAvd`
+3. Combined debug path:
+   `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local -- -AutoProvisionAvd -OfflineFallback`
+
+### Command Outcomes
+
+#### 1) Baseline command
+
+- Exit code: `1`
+- Stage progression:
+  - Stage 1/5 Configure local runtime paths: `[PASS]` (includes `ANDROID_USER_HOME` and `ANDROID_AVD_HOME`)
+  - Stage 2/5 Run runtime preflight: `[PASS]`
+  - Stage 3/5 Ensure emulator readiness: fails immediately after `adb start-server`
+- First failure point / classification:
+  - Script exception (unclassified): `The property 'Serial' cannot be found on this object.`
+  - Location: `apps/mobile/scripts/android-launch-local.ps1:440`
+
+#### 2) Auto-provision path (`-AutoProvisionAvd`)
+
+- Exit code: `1`
+- Stage progression:
+  - Stage 1/5 Configure local runtime paths: `[PASS]`
+  - Stage 2/5 Run runtime preflight: `[PASS]`
+  - Stage 3/5 Ensure emulator readiness: fails at same script point before auto-provision branch executes
+- First failure point / classification:
+  - Script exception (unclassified): `The property 'Serial' cannot be found on this object.`
+  - Location: `apps/mobile/scripts/android-launch-local.ps1:440`
+
+#### 3) Combined debug path (`-AutoProvisionAvd -OfflineFallback`)
+
+- Exit code: `1`
+- Stage progression:
+  - Stage 1/5 Configure local runtime paths: `[PASS]`
+  - Stage 2/5 Run runtime preflight: `[PASS]`
+  - Stage 3/5 Ensure emulator readiness: same failure as above
+- First failure point / classification:
+  - Script exception (unclassified): `The property 'Serial' cannot be found on this object.`
+  - Location: `apps/mobile/scripts/android-launch-local.ps1:440`
+
+### Missing-AVD Blocker Status
+
+- Missing-AVD blocker is not observed as the first failure in any `T-125` run.
+- `T-124` deterministic AVD-home setup appears active (`ANDROID_USER_HOME` / `ANDROID_AVD_HOME` printed as pass), but end-to-end AVD auto-provision validation is blocked by the Stage 3 script exception before AVD discovery/provision logic can complete.
+
+### Current First Blocker
+
+- First blocker has shifted to a launcher script runtime bug in Stage 3:
+  - `PropertyNotFoundStrict` on `Serial` field access at `android-launch-local.ps1:440`.
+- Reachability classification (`TCP_443_FAILURE`) and offline Expo Go checks were not reached in `T-125` because execution stops earlier.
+
+## T-129 Tester Execution (2026-05-16)
+
+### Commands Run
+
+1. Baseline command:
+   `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local`
+2. Auto-provision command:
+   `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local -- -AutoProvisionAvd`
+3. Optional combined path:
+   `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local -- -AutoProvisionAvd -OfflineFallback`
+
+### Command Outcomes
+
+#### 1) Baseline command
+
+- Exit code: `1`
+- Stage progression:
+  - Stage 1/5 Configure local runtime paths: `[PASS]`
+  - Stage 2/5 Run runtime preflight: `[PASS]`
+  - Stage 3/5 Ensure emulator readiness: `[FAIL] Requested AVD 'tradeflow_api34' was not found.`
+- First failure/classification:
+  - Deterministic missing-AVD failure (no transport classification token).
+  - Guidance emitted to rerun with `-AutoProvisionAvd`.
+
+#### 2) Auto-provision command (`-AutoProvisionAvd`)
+
+- Exit code: `1`
+- Stage progression:
+  - Stage 1/5 Configure local runtime paths: `[PASS]`
+  - Stage 2/5 Run runtime preflight: `[PASS]`
+  - Stage 3/5 Ensure emulator readiness: `[PASS]` (system image present, AVD auto-provisioned, emulator ready)
+  - Stage 4/5 Validate Expo API reachability: `[FAIL]`
+- First failure/classification:
+  - `[FAIL] Classification: TCP_443_FAILURE`
+  - Endpoint: `https://api.expo.dev/v2/sdks/51.0.0/native-modules`
+
+#### 3) Optional combined path (`-AutoProvisionAvd -OfflineFallback`)
+
+- Exit code: `1`
+- Stage progression:
+  - Stage 1/5 Configure local runtime paths: `[PASS]`
+  - Stage 2/5 Run runtime preflight: `[PASS]`
+  - Stage 3/5 Ensure emulator readiness: `[PASS] Emulator ready: emulator-5554`
+  - Stage 4/5 Reachability classification: `[FAIL] Classification: TCP_443_FAILURE`, then fallback continues
+  - Stage 5/5 Offline launch attempted and failed
+- First failure/classification:
+  - Reachability first-failure classification remains `TCP_443_FAILURE`.
+  - Final launch failure after fallback: `adb shell pm list packages` returned non-zero (`cmd: Can't find service: package`).
+
+### Serial Bug Re-Verification
+
+- Explicit result: **Fixed**.
+- No `PropertyNotFoundStrict` / `The property 'Serial' cannot be found on this object.` exceptions were observed in any `T-129` run.
+
+### Blocker Verdict
+
+- Baseline (`android:local`) first blocker: missing AVD (`tradeflow_api34`) in current launcher context.
+- With `-AutoProvisionAvd`, missing-AVD blocker is cleared and the next first blocker is network reachability classification:
+  - `TCP_443_FAILURE` to Expo API endpoint.

@@ -1,6 +1,6 @@
 # Phase 4 Device Runtime Checklist
 
-Updated: 2026-05-16
+Updated: 2026-05-17
 Project root: `C:\Users\Nick\Documents\tradeflow`
 
 Use this checklist to close the remaining Phase 4 runtime validation blockers for mobile device/simulator testing.
@@ -140,9 +140,26 @@ c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobi
 Behavior:
 
 1. `android:local` runs preflight, starts/validates emulator readiness, then performs an Expo API reachability gate.
-2. Default behavior is fail-closed: if reachability to `https://api.expo.dev/v2/sdks/51.0.0/native-modules` fails, launch exits with a classified reason.
-3. Use classification output to differentiate DNS/TCP/TLS/HTTP failures before retrying launch.
-4. Latest `T-120` tester evidence shows deterministic failure classification `TCP_443_FAILURE` after preflight + emulator readiness pass.
+2. If `ANDROID_USER_HOME` or `ANDROID_AVD_HOME` is unset, launcher defaults them to repo-scoped paths (`<repo>\.android` and `<repo>\.android\avd`) and ensures directories exist.
+3. If a physical Android device is already in `adb devices` with state `device`, launcher bypasses AVD-required flow and continues.
+4. Default behavior is fail-closed: if reachability to `https://api.expo.dev/v2/sdks/51.0.0/native-modules` fails, launch exits with a classified reason.
+5. Use classification output to differentiate DNS/TCP/TLS/HTTP failures before retrying launch.
+6. Latest tester evidence (`T-129`) verifies the current blocker chain: default `android:local` fails first at missing AVD (`tradeflow_api34` not found), and controlled `-AutoProvisionAvd` clears that path then fails at Stage 4 reachability classification `TCP_443_FAILURE`.
+
+Optional AVD provisioning assist:
+
+```powershell
+c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local -- -AutoProvisionAvd
+```
+
+`-AutoProvisionAvd` behavior:
+
+1. Controlled recovery path only; keep `android:local` as the default run path.
+2. Only applies when requested AVD is missing.
+3. Verifies `sdkmanager` and `avdmanager` under `cmdline-tools`.
+4. Installs `system-images;android-34;google_apis;x86_64` if missing.
+5. Creates `tradeflow_api34` using `avdmanager --force`, then retries emulator branch.
+6. On failure, launcher exits non-zero and prints explicit remediation commands.
 
 Optional fallback (local debug only):
 
@@ -177,6 +194,8 @@ Expected pass indicators:
 Fail indicators:
 - `Failed to resolve the Android SDK path`
 - `adb` not found / no connected device
+- Default-path AVD missing failure: requested AVD `tradeflow_api34` not found
+- Controlled recovery follow-on blocker (`-AutoProvisionAvd`): Expo reachability classification `TCP_443_FAILURE`
 - Expo reachability gate classification (`DNS_RESOLVE_FAILURE`, `TCP_443_FAILURE`, `HTTP_NON_2XX`, `HTTP_TIMEOUT`, `TLS_FETCH_FAILURE`, `HTTP_FETCH_FAILURE`)
 - Metro launch exits with non-zero code
 
@@ -243,8 +262,9 @@ Before sharing evidence outside local secure channels, redact:
 2. Device identifiers/serials from `adb devices`
 3. Any org/customer-identifying fields used in test payloads
 
-Security posture note (`T-121`):
+Security posture note (`T-126`):
 
-1. Current launcher guardrail posture is conditionally approved for local usage.
+1. Current launcher guardrail posture is conditionally approved for local usage (`T-126`).
 2. Keep TLS and redaction requirements mandatory.
-3. Treat `C:\Users\Nick\Documents\tradeflow\tools` as a controlled trust boundary until binary provenance checks are added.
+3. Keep `-AutoProvisionAvd` as opt-in controlled recovery (not default).
+4. Treat `C:\Users\Nick\Documents\tradeflow\tools` as a controlled trust boundary until binary provenance checks are added.

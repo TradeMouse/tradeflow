@@ -1,86 +1,96 @@
 # Phase 4 Runtime Security Review
 
-Date: 2026-05-17 (T-121 follow-up after T-119 launcher changes)  
+Date: 2026-05-17 (T-126 follow-up after T-124 AVD auto-provision changes)  
 Role: `security`  
 Scope reviewed:
 - `apps/mobile/scripts/android-launch-local.ps1`
-- `docs/PHASE4_RUNTIME_SECURITY_REVIEW.md` (prior T-115 baseline)
+- prior baseline in `docs/PHASE4_RUNTIME_SECURITY_REVIEW.md` (T-121)
 
-## T-121 Revalidation Summary
+## T-126 Revalidation Summary
 
-Security posture improved versus T-115 due to the new fail-closed network gate and explicit error classification before Expo launch. Remaining risk is primarily local operational security (toolchain integrity and log hygiene), not application credential handling.
+The launcher now includes repo-scoped `ANDROID_USER_HOME` / `ANDROID_AVD_HOME` defaults, directory creation, and opt-in AVD auto-provision (`sdkmanager` + `avdmanager`). This improves local recoverability but expands local host mutation surface. Overall security posture remains acceptable for local development with guardrails, and approval remains conditional.
 
 ## Findings (Severity Ordered)
 
-### 1) Medium - Toolchain provenance/integrity remains trust-based
+### 1) Medium - Toolchain provenance risk increases impact with auto-provision execution path
 
 - Artifact: `apps/mobile/scripts/android-launch-local.ps1`
-- Detail: The launcher executes local binaries from `tools/` by absolute path (`node.exe`, `npm.cmd`, `adb.exe`, `emulator.exe`, JDK), but does not validate file signatures or hashes before execution.
-- Impact: A tampered local tool binary would execute with user privileges.
+- Detail: The script executes local binaries from `tools/` (`node.exe`, `npm.cmd`, `adb.exe`, `emulator.exe`, `sdkmanager`, `avdmanager`, JDK) via absolute paths but without signature/hash verification.
+- Impact: A tampered tool binary can now affect both runtime launch and provisioning operations (package install + AVD creation), increasing operational blast radius on the host.
 
 Mitigations:
-1. Add an integrity gate before Stage 2 (for example `Get-FileHash` allowlist and optional `Get-AuthenticodeSignature` checks where available).
-2. Restrict write access to `C:\Users\Nick\Documents\tradeflow\tools` to trusted local principals.
-3. Record periodic integrity evidence for tool binaries in runtime closeout artifacts.
+1. Add a pre-execution integrity gate for all critical binaries (`Get-FileHash` allowlist, plus `Get-AuthenticodeSignature` when available).
+2. Lock down ACLs for `C:\Users\Nick\Documents\tradeflow\tools` to trusted local principals.
+3. Capture periodic integrity evidence (hash snapshot) as part of runtime closeout.
 
 ---
 
-### 2) Low - Diagnostic guidance can expose sensitive local networking metadata if copied raw
+### 2) Low - Host mutation risk from repo-scoped Android home creation and auto-provision writes
 
 - Artifact: `apps/mobile/scripts/android-launch-local.ps1`
-- Detail: On reachability failure, the script prints proxy/certificate diagnostic commands:
-  - `netsh winhttp show proxy`
-  - `Get-ChildItem Env:HTTP_PROXY,Env:HTTPS_PROXY,Env:NO_PROXY,Env:NODE_EXTRA_CA_CERTS`
-- Impact: If users run and share raw output, proxy endpoints, usernames, or certificate-path metadata could leak.
+- Detail: The launcher creates `ANDROID_USER_HOME` / `ANDROID_AVD_HOME` directories and writes emulator/AVD state; with `-AutoProvisionAvd`, it can install system images and create AVD definitions.
+- Impact: Expected local mutation for dev setup. Risk is primarily operational state drift and disk growth, not direct credential exposure.
 
 Mitigations:
-1. Keep the existing "non-secret-safe" warning and require redaction before external sharing.
-2. Document a redacted reporting pattern (mask proxy credentials/host specifics and local paths).
-3. Treat diagnostics as local-only unless scrubbed.
+1. Keep repo-scoped defaults as-is (current behavior is safer than implicit global profile locations).
+2. Add explicit cleanup guidance (`.android/avd` and cache lifecycle) to runtime docs.
+3. For stricter mode, optionally require paths to remain under repo root when `-AutoProvisionAvd` is enabled.
 
 ---
 
-### 3) Low - `-OfflineFallback` introduces controlled but real policy-bypass risk
+### 3) Low - Trust boundary for auto-provision command resolution remains local and mutable
 
 - Artifact: `apps/mobile/scripts/android-launch-local.ps1`
-- Detail: The default flow is fail-closed on Expo API reachability failure. With `-OfflineFallback`, the launcher continues with Expo `--offline`.
-- Impact: This can bypass intended reachability gating and may hide network/TLS misconfiguration during validation, or run against stale local cache state.
+- Detail: `Resolve-CmdlineToolExecutable` discovers `sdkmanager` / `avdmanager` under `cmdline-tools` and executes the first matching candidate.
+- Impact: If `cmdline-tools` contents are replaced locally, a malicious binary/script could be executed.
 
 Mitigations:
-1. Keep offline mode opt-in only (current behavior).
-2. Restrict `-OfflineFallback` to local development/debug sessions; do not use for final runtime gate evidence.
-3. Require explicit note in test evidence whenever offline mode is used.
+1. Pin command resolution to an expected path (`cmdline-tools/latest/bin`) unless explicitly overridden.
+2. Validate discovered executable path against allowed root before execution.
+3. Pair with binary hash/signature checks from Finding 1.
 
 ---
 
-### 4) Informational - Fail-closed reachability gate improves default security posture
+### 4) Low - Diagnostic/remediation output still needs redaction discipline
 
 - Artifact: `apps/mobile/scripts/android-launch-local.ps1`
-- Detail: Stage 4 now classifies failure modes (`DNS_RESOLVE_FAILURE`, `TCP_443_FAILURE`, `HTTP_NON_2XX`, `HTTP_TIMEOUT`, `TLS_FETCH_FAILURE`, `HTTP_FETCH_FAILURE`) and exits unless operator explicitly enables offline fallback.
-- Impact: Reduces accidental execution under ambiguous network conditions and improves operational diagnosability.
+- Detail: Failure output includes remediation commands and proxy/cert diagnostics that can reveal host-specific path or network metadata if copied raw.
+- Impact: Low confidentiality leakage risk in shared tickets/channels.
 
-## Review Focus Answers
+Mitigations:
+1. Keep existing non-secret-safe warning.
+2. Require redaction before external sharing of runtime evidence.
 
-1. Are new diagnostics safe enough for local usage?
-   - Yes, with redaction discipline. Diagnostics are command guidance (not automatic dumps), but outputs can contain local network metadata and must be treated as sensitive.
-2. Does fail-closed gate improve posture as intended?
-   - Yes. Default behavior is stricter and blocks launch on unresolved network trust/connectivity errors.
-3. Does optional `-OfflineFallback` introduce new risks?
-   - Yes, low severity: it can bypass the network gate and reduce confidence in final validation if used as a default path.
-4. Additional mitigations for provenance/integrity controls?
-   - Add hash/signature verification and controlled ACLs on the `tools/` trust boundary.
+---
+
+### 5) Informational - First-blocker shift does not reduce security controls
+
+- Artifact: launcher stage flow (`Stage 3` readiness/provisioning path)
+- Detail: The "first blocker" moved from Expo reachability to host AVD availability/provisioning in some runs.
+- Impact: This is an operational sequencing change; it does not weaken existing fail-closed reachability behavior or TLS guidance. Security recommendation remains unchanged.
+
+## Focus Area Answers
+
+1. Host mutation risk from `.android` dirs and sdk/avd tooling:
+   - Present but controlled for local dev; default repo-scoped location is safer than unmanaged global path mutation.
+2. Command safety/trust boundaries for auto-provision path:
+   - Improved operator UX with explicit remediation and fail-fast behavior, but trust remains bounded by local toolchain integrity.
+3. Residual toolchain provenance/supply-chain posture:
+   - Still the top security concern until hash/signature validation is added.
+4. Impact of first-blocker shift on recommendation:
+   - No downgrade or upgrade to approval posture solely from blocker shift; remains conditionally approved.
 
 ## Residual Risk Statement
 
 Residual risk is **Low to Moderate** for local usage:
-1. Low for application-layer secret exposure in reviewed scope.
-2. Moderate for local supply-chain integrity until binary provenance checks are enforced.
-3. Low operational leakage risk if redaction guidance is followed.
+1. **Moderate**: local supply-chain/toolchain provenance risk (unverified binaries in `tools/` and `cmdline-tools`).
+2. **Low**: host-state mutation/operational drift from auto-provisioned SDK/AVD artifacts.
+3. **Low**: metadata leakage risk if diagnostics are shared without redaction.
 
-## Updated Posture
+## Updated Approval Posture
 
-- **Conditionally Approved** for local runtime execution.
-- Approval conditions:
-1. Keep fail-closed mode as default.
-2. Use `-OfflineFallback` only for local debugging, not final release evidence.
-3. Apply and document provenance/integrity controls for `tools/` binaries before declaring full runtime security closeout.
+- **Conditionally Approved** for local runtime usage with AVD auto-provision.
+- Conditions:
+1. Keep `-AutoProvisionAvd` opt-in (do not make it default).
+2. Keep network gate fail-closed by default; `-OfflineFallback` remains debug-only.
+3. Implement/prove toolchain integrity checks before final security closeout.

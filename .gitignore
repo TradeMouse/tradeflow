@@ -3,6 +3,7 @@ apps/backend/.env
 node_modules/
 apps/*/node_modules/
 apps/mobile/.expo/
+.android/
 tools/node-v24.15.0/
 tools/android-sdk/
 tools/downloads/

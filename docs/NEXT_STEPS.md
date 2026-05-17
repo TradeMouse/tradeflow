@@ -1,6 +1,6 @@
 # NEXT STEPS
 
-Updated: 2026-05-16
+Updated: 2026-05-17
 Project root: `C:\Users\Nick\Documents\tradeflow`
 
 ## Goal
@@ -39,7 +39,7 @@ Ship iOS + Android clients without rewriting core business logic by preserving t
 - Completed (Phase 4 runtime environment slice): patched preflight npm detection for workspace-local runtime, installed local Android platform-tools at `tools/android-sdk/platform-tools`, and verified Android prerequisite preflight pass via local Node/npm path.
 - Completed (Phase 4 emulator provisioning slice): installed local JDK + Android command-line tools, installed emulator/system-image packages via sdkmanager, and created AVD `tradeflow_api34`.
 - Completed (Phase 4 Android launch path slice): added `apps/mobile/scripts/android-launch-local.ps1`, wired `android:local` npm script, and documented fallback launch sequence in `docs/PHASE4_ANDROID_LAUNCH_RESEARCH.md`.
-- In Progress (Phase 4 slice 2 manual closeout): runtime checks now pass preflight with workspace-local tooling; remaining blockers are stable Android target attachment during Expo launch and macOS/Xcode-only iOS validation.
+- In Progress (Phase 4 slice 2 manual closeout): runtime checks now pass preflight with workspace-local tooling; default `android:local` now fails first at missing AVD (`tradeflow_api34`), and the controlled `-AutoProvisionAvd` path advances to Stage 4 before failing with Expo reachability classification `TCP_443_FAILURE`.
 
 ## P0 (delivery-critical)
 
@@ -133,12 +133,21 @@ Runtime command evidence from T-092:
     - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run runtime:preflight`
   - recommended Android launch path:
     - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local`
+  - launcher now sets deterministic repo-scoped defaults when unset:
+    - `ANDROID_USER_HOME=<repo>\\.android`
+    - `ANDROID_AVD_HOME=<repo>\\.android\\avd`
+  - launcher bypasses AVD requirements when a physical Android device is already in `adb devices` with state `device`.
+  - controlled AVD recovery path (not default):
+    - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local -- -AutoProvisionAvd`
+    - use only when requested AVD is missing; this verifies cmdline tools, installs missing system image, and attempts AVD creation.
   - `android:local` now uses default fail-closed semantics at launch stage: Expo API reachability check against `https://api.expo.dev/v2/sdks/51.0.0/native-modules` must pass or launch exits with classified diagnostics (`DNS_RESOLVE_FAILURE`, `TCP_443_FAILURE`, `HTTP_NON_2XX`, `HTTP_TIMEOUT`, `TLS_FETCH_FAILURE`, `HTTP_FETCH_FAILURE`).
   - optional debug-only override exists:
     - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local -- -OfflineFallback`
   - `-OfflineFallback` constraints: local troubleshooting only, do not treat as production-closeout evidence, and only use when Expo cache/offline artifacts are already present.
-  - `T-120` tester result: launch failure mode is now classified deterministically as `TCP_443_FAILURE` to `https://api.expo.dev/v2/sdks/51.0.0/native-modules` after successful preflight + emulator readiness.
-  - `T-120` fallback result: `-OfflineFallback` progressed to launch stage but failed with `Expo Go is not installed on device "tradeflow_api34", while running in offline mode`.
+  - `T-129` tester result (newest): default `android:local` fails first at missing AVD (`tradeflow_api34` not found).
+  - `T-129` with controlled recovery (`android:local -- -AutoProvisionAvd`) clears Stage 3 and reaches Stage 4, then fails with reachability classification `TCP_443_FAILURE` for `https://api.expo.dev/v2/sdks/51.0.0/native-modules`.
+  - `T-129` optional debug run (`android:local -- -AutoProvisionAvd -OfflineFallback`) continues past Stage 4 but is still non-closeout evidence and failed at Stage 5 (`adb shell pm list packages` non-zero, `Can't find service: package`).
+  - `T-126` security posture: conditionally approved for local usage with `-AutoProvisionAvd` opt-in retained and local toolchain provenance controls still required.
 
 Concrete remaining actions (manual closeout):
 
@@ -147,31 +156,35 @@ Concrete remaining actions (manual closeout):
    - fallback: `node apps/mobile/scripts/runtime-preflight.mjs`
 2. Use local Android launcher path (single recommended command):
    - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local`
-3. Keep default fail-closed semantics for reachability failures; only use `-OfflineFallback` for local debug and never as final closeout evidence.
-4. If Android launch still fails, run the fallback sequence in:
+3. If requested AVD is missing, use controlled recovery path (not default):
+   - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local -- -AutoProvisionAvd`
+4. Treat the first blocker chain as environment/runtime gating: default path fails first at missing AVD (`tradeflow_api34`); if using controlled `-AutoProvisionAvd`, next blocker is Stage 4 reachability (`TCP_443_FAILURE`).
+5. Keep default fail-closed semantics for reachability failures; only use `-OfflineFallback` for local debug and never as final closeout evidence.
+6. If Android launch still fails, run the fallback sequence in:
    - `docs/PHASE4_ANDROID_LAUNCH_RESEARCH.md` (manual emulator-first, USB-device, and two-terminal flows)
-5. Keep transport policy strict for runtime checks:
+7. Keep transport policy strict for runtime checks:
    - local/emulator hosts may use `http://`
    - any non-local backend host must use `https://`
-6. Use alternate port `8082` for web startup while `8081` remains occupied.
-7. Use `CI=1` environment mode for non-interactive command flow.
-8. Run web check on alternate port:
+8. Use alternate port `8082` for web startup while `8081` remains occupied.
+9. Use `CI=1` environment mode for non-interactive command flow.
+10. Run web check on alternate port:
    - `set CI=1&& npm.cmd --prefix apps/mobile run web -- --port 8082`
-9. After runtime boots, record pass/fail results for:
+11. After runtime boots, record pass/fail results for:
   - microphone permission behavior (iOS, Android)
   - photo/camera permission behavior (iOS, Android)
   - capture -> transcribe -> extract -> review -> approve/send
   - delivery metadata visibility after `POST /api/jobs/:id/send`
-10. Run iOS runtime checks on macOS/Xcode and capture equivalent permission + E2E evidence.
-11. Before sharing logs/evidence outside local secure channels, redact usernames, device serials, and machine-specific paths.
+12. Run iOS runtime checks on macOS/Xcode and capture equivalent permission + E2E evidence.
+13. Before sharing logs/evidence outside local secure channels, redact usernames, device serials, and machine-specific paths.
 
 Environment prerequisites to clear before final manual closeout:
 
 - Launch Android from an interactive local session (or connect a physical Android device) so Expo can detect a persistent attached target during `android:local`.
 - Keep using workspace-local Node/npm path when default PATH-based `npm.cmd` is blocked by local permission boundaries (`EPERM` on `nodejs-portable`).
-- Resolve network path/proxy/firewall controls causing `TCP_443_FAILURE` for `api.expo.dev` in local launch flow.
+- Current first blocker on the default path: missing AVD (`tradeflow_api34` not found). With controlled `-AutoProvisionAvd`, the next blocker is Stage 4 Expo endpoint reachability (`TCP_443_FAILURE`).
+- Use `-AutoProvisionAvd` only as a controlled recovery when AVD is missing; do not treat it as the default launch flow.
 - If using `-OfflineFallback`, ensure Expo Go is installed on the Android target first; fallback remains debug-only and not final closeout evidence.
-- Security posture for launcher guardrails is currently conditional (`T-121`): keep TLS/redaction controls and treat `tools/` as a controlled local trust boundary until binary provenance checks are added.
+- Security posture for launcher guardrails is conditionally approved (`T-126`): keep TLS/redaction controls, keep `-AutoProvisionAvd` opt-in only, and treat `tools/` as a controlled local trust boundary until binary provenance checks are added.
 - Run iOS runtime checks from a macOS/Xcode environment (required by Expo iOS launch path).
 
 ## P1 (hardening and release)
