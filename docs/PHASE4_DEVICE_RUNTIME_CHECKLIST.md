@@ -44,6 +44,8 @@ For manual runtime validation:
 
 ## 1) Windows + Android prerequisites (required for local Android runtime checks)
 
+Reference: `docs/PHASE4_ANDROID_LAUNCH_RESEARCH.md` captures the full manual sequence and fallbacks.
+
 ### 1.1 Install Android tooling
 
 1. Install Android Studio (includes SDK Manager + emulator tooling).
@@ -133,6 +135,18 @@ From repo root (`C:\Users\Nick\Documents\tradeflow`):
 
 ```powershell
 $env:CI='1'; npm.cmd --prefix apps/mobile run android -- --port 8086
+```
+
+Preferred local launcher (runs preflight, ensures emulator readiness, then launches Android):
+
+```powershell
+c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local
+```
+
+Direct script entry:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File c:\Users\Nick\Documents\tradeflow\apps\mobile\scripts\android-launch-local.ps1
 ```
 
 If Expo still reports no connected device, start emulator manually in an interactive local session first:

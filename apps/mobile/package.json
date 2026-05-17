@@ -8,6 +8,7 @@
   "scripts": {
     "start": "expo start",
     "android": "expo start --android",
+    "android:local": "powershell -ExecutionPolicy Bypass -File ./scripts/android-launch-local.ps1",
     "ios": "expo start --ios",
     "web": "expo start --web",
     "runtime:preflight": "node ./scripts/runtime-preflight.mjs"

@@ -97,19 +97,22 @@ Runtime closeout evidence from T-092 (2026-05-16):
   - default PATH command `npm.cmd --prefix apps/mobile run runtime:preflight` may fail with `EPERM` in local `nodejs-portable` wrapper path.
   - workspace-local runtime command passes (`exit 0`) after local SDK setup:
     - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run runtime:preflight`
-  - Android launch now progresses past SDK checks and fails on device availability (`No Android connected device found...`).
-  - local emulator provisioning is complete (`tradeflow_api34`), but persistent emulator availability during Expo detection is still inconsistent in this automated environment.
+  - Android local launch path is now available:
+    - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local`
+    - script: `apps/mobile/scripts/android-launch-local.ps1`
+  - local emulator provisioning is complete (`tradeflow_api34`), but persistent emulator/device availability during Expo detection is still inconsistent in this automated environment.
+  - fallback sequence for emulator-first/USB/two-terminal modes is documented in `docs/PHASE4_ANDROID_LAUNCH_RESEARCH.md`.
 
 Remaining manual-closeout actions (T-093):
 
 1. Use `CI=1` mode instead of `--non-interactive`.
 2. Run preflight and require pass before platform runtime checks:
-   - `npm.cmd --prefix apps/mobile run runtime:preflight`
-3. Use alternate Metro port (recommended `8082`) while `8081` is occupied.
-4. Startup command:
-   - `set CI=1&& npm.cmd --prefix apps/mobile run start -- --offline --port 8082`
-5. If offline still blocks, retry without offline:
-   - `set CI=1&& npm.cmd --prefix apps/mobile run start -- --port 8082`
+   - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run runtime:preflight`
+3. Launch Android through local guarded flow:
+   - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local`
+4. If Android launch still fails, run fallback sequence from:
+   - `docs/PHASE4_ANDROID_LAUNCH_RESEARCH.md`
+5. Use alternate Metro port (recommended `8082`) while `8081` is occupied.
 6. Web runtime check command:
    - `set CI=1&& npm.cmd --prefix apps/mobile run web -- --port 8082`
 7. After runtime boots, record pass/fail evidence for:
@@ -119,11 +122,12 @@ Remaining manual-closeout actions (T-093):
   - Android photo/camera permission prompt
   - capture -> transcribe -> extract -> review -> approve/send
   - send delivery metadata visibility after `POST /api/jobs/:id/send`
-8. Before sharing evidence externally, redact usernames, device serials, and machine-specific paths.
+8. Run iOS runtime checks on macOS/Xcode and capture equivalent evidence.
+9. Before sharing evidence externally, redact usernames, device serials, and machine-specific paths.
 
 Current environment blockers for completing those manual checks:
 
-- stable Android emulator attachment is not yet reliable in this automated environment; run emulator interactively (or use a physical device) before `expo start --android`.
+- stable Android emulator/device attachment is not yet reliable in this automated environment; run emulator interactively (or use a physical device) before `android:local`.
 - default PATH-based npm wrapper can still hit `EPERM`; use workspace-local runtime path.
 - iOS runtime launch requires macOS + Xcode (non-interactive Windows environment cannot complete this step).
 

@@ -114,22 +114,26 @@ Runtime command evidence from T-092 (2026-05-16):
   - default PATH command `npm.cmd --prefix apps/mobile run runtime:preflight` may fail with `EPERM` in local `nodejs-portable` wrapper path.
   - workspace-local runtime command passes (`exit 0`) after local SDK setup:
     - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run runtime:preflight`
-  - Android launch now progresses past SDK checks and fails on device availability (`No Android connected device found...`).
-  - local emulator provisioning is complete (`tradeflow_api34`), but persistent emulator availability during Expo detection is still inconsistent in this automated environment.
+  - Android local launch script is available and now the preferred path:
+    - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local`
+    - script: `apps/mobile/scripts/android-launch-local.ps1`
+  - local emulator provisioning is complete (`tradeflow_api34`), but persistent emulator/device availability during Expo detection is still inconsistent in this automated environment.
+  - fallback launch sequence for emulator-first/USB/two-terminal modes is documented in:
+    - `docs/PHASE4_ANDROID_LAUNCH_RESEARCH.md`
 
 Manual closeout actions now pending:
 
 1. Run preflight and require pass before platform runtime checks:
-   - `npm.cmd --prefix apps/mobile run runtime:preflight`
+   - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run runtime:preflight`
 2. Keep transport policy strict:
    - `http://` only for `localhost`, `127.0.0.1`, `::1`, `10.0.2.2`, `10.0.3.2`
    - any non-local backend host must use `https://`
-3. Use `CI=1` mode instead of `--non-interactive`.
-4. Use alternate port (`8082`) while `8081` remains in use.
-5. Run:
-   - `set CI=1&& npm.cmd --prefix apps/mobile run start -- --offline --port 8082`
-6. If offline remains blocked, rerun without offline:
-   - `set CI=1&& npm.cmd --prefix apps/mobile run start -- --port 8082`
+3. Launch Android through local guarded flow:
+   - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local`
+4. If Android launch still fails, run fallback sequence from:
+   - `docs/PHASE4_ANDROID_LAUNCH_RESEARCH.md`
+5. Use `CI=1` mode instead of `--non-interactive`.
+6. Use alternate port (`8082`) while `8081` remains in use.
 7. Run web check on alternate port:
    - `set CI=1&& npm.cmd --prefix apps/mobile run web -- --port 8082`
 8. After runtime starts, record pass/fail for:
@@ -137,10 +141,11 @@ Manual closeout actions now pending:
   - iOS/Android photo/camera permission prompts
   - capture -> transcribe -> extract -> review -> approve/send
   - send delivery metadata visibility after `POST /api/jobs/:id/send`
-9. Before sharing logs/evidence, redact usernames, device serials, and machine-specific absolute paths.
+9. Run iOS runtime checks on macOS/Xcode and capture equivalent evidence.
+10. Before sharing logs/evidence, redact usernames, device serials, and machine-specific absolute paths.
 
 Environment prerequisites still needed for full manual closeout in this workspace:
-- Launch an Android emulator in an interactive local session (or connect a physical Android device) for `npm run android`.
+- Launch Android from an interactive local session (or connect a physical Android device) for `android:local`.
 - Use workspace-local runtime path when default PATH-based `npm.cmd` is blocked by local permission boundaries.
 - iOS runtime checks must be run on macOS with Xcode (or another iOS-capable environment) in interactive mode.
 

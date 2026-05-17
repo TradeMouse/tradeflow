@@ -1,95 +1,79 @@
 # Phase 4 Runtime Security Review
 
-Date: 2026-05-16 (follow-up recheck)  
+Date: 2026-05-17 (T-115 local launch follow-up)  
 Role: `security`  
 Scope reviewed:
+- `apps/mobile/scripts/android-launch-local.ps1`
+- `docs/PHASE4_ANDROID_LAUNCH_RESEARCH.md`
 - `docs/PHASE4_DEVICE_RUNTIME_CHECKLIST.md`
-- `docs/NEXT_STEPS.md`
-- `apps/mobile/README.md`
-- `README.md`
-- `apps/mobile/scripts/runtime-preflight.mjs`
 
-## Recheck Result: Prior Conditions
+## Findings (Severity Ordered)
 
-### 1) Explicit TLS requirement for non-local backends
+### 1) Medium - Local toolchain binary provenance is not enforced before execution
 
-Status: **Met**
-
-Evidence:
-1. `docs/PHASE4_DEVICE_RUNTIME_CHECKLIST.md` now includes a mandatory backend transport rule: only loopback/emulator hosts may use `http://`; non-local hosts must use `https://`.
-2. `apps/mobile/README.md`, `README.md`, and `docs/NEXT_STEPS.md` align with the same non-local TLS requirement and testing guidance.
-
----
-
-### 2) Safer PATH persistence guidance
-
-Status: **Met**
-
-Evidence:
-1. Checklist guidance replaced broad `setx PATH "$env:PATH;..."` rewrite with a safer deduplicating user-path update pattern.
-2. Session-scoped environment commands are still provided for short-lived validation runs.
-
----
-
-### 3) Redaction guidance for runtime evidence
-
-Status: **Met**
-
-Evidence:
-1. Checklist includes explicit redaction requirements before sharing logs (usernames, machine paths, device identifiers, and org/customer fields).
-2. `docs/NEXT_STEPS.md`, `apps/mobile/README.md`, and `README.md` reinforce external-sharing redaction requirements.
-
----
-
-### 4) `adb` path-trust validation improvement
-
-Status: **Met**
-
-Evidence in `apps/mobile/scripts/runtime-preflight.mjs`:
-1. Builds expected `adb` path from configured SDK roots.
-2. Checks expected `platform-tools/adb(.exe)` existence.
-3. On Windows, captures resolved `adb` paths via `where.exe adb`.
-4. Fails when resolved path does not include configured SDK `platform-tools` directory.
-5. Uses absolute expected `adb` binary when available, rather than only relying on first `PATH` match.
-
-## Current Findings (Ordered by Severity)
-
-### 1) Low - Persistent user-scope environment mutation still carries operational risk
-
-- Artifacts: `docs/PHASE4_DEVICE_RUNTIME_CHECKLIST.md`
-- Detail: Even with safer dedupe logic, persistent user-scope `Path` updates can outlive test sessions and affect other local tooling.
-- Practical impact: Primarily operational drift on shared/dev workstations, not a direct data exposure issue.
+- Artifacts: `apps/mobile/scripts/android-launch-local.ps1`
+- Detail: The launcher executes workspace-local binaries from `tools/` (`npm.cmd`, `adb.exe`, `emulator.exe`, `node.exe`, JDK) using trusted absolute paths, but no signature/hash verification is performed before use.
+- Risk: If local toolchain binaries are modified or replaced, the script will execute tampered binaries with user privileges.
 
 Mitigations:
-1. Prefer session-scoped env changes for short validation windows.
-2. Use persistent user-scope updates only when Android runtime checks are routinely required.
-3. Add a rollback snippet to docs in a future documentation pass.
+1. Add a pre-execution integrity check step for critical binaries (hash allowlist and/or Authenticode validation where available).
+2. Restrict write access to `C:\Users\Nick\Documents\tradeflow\tools` to trusted local principals only.
+3. Capture and review periodic integrity evidence for the toolchain directory during Phase 4 closeout.
 
 ---
 
-### 2) Low - Diagnostic output may include local identifiers if copied without redaction
+### 2) Low - Research flow uses PATH-resolved `adb`/`emulator` commands without an explicit trust check
 
-- Artifacts: checklist + preflight output behavior
-- Detail: Runtime/preflight evidence can include absolute paths and device identifiers.
-- Practical impact: Low confidentiality leakage in shared tickets/PRs if guidance is ignored.
+- Artifacts: `docs/PHASE4_ANDROID_LAUNCH_RESEARCH.md`
+- Detail: Research commands call `adb` and `emulator` after PATH mutation but do not require an explicit binary-location assertion in that flow.
+- Risk: On misconfigured hosts, PATH confusion could invoke unexpected binaries.
 
 Mitigations:
-1. Keep existing mandatory redaction guidance and enforce it in review/checklist sign-off.
-2. Consider a future `--redact` reporting mode for preflight output intended for external artifacts.
+1. In research flow, add `where.exe adb` and resolved emulator path checks before launch commands.
+2. Prefer absolute-path invocation to SDK binaries when producing shareable runbooks.
+3. Keep `runtime:preflight` as a hard gate before any `adb`/`emulator` use.
 
-## Positive Security Notes
+---
 
-1. Transport guidance is now explicitly fail-safe for non-local hosts (`https://` required).
-2. Preflight now performs stronger `adb` provenance checks instead of trusting first `PATH` match.
-3. No secrets/tokens are embedded in `apps/mobile/package.json` scripts or emitted by preflight logic by design.
+### 3) Low - Redaction guidance is strong in checklist but not repeated in research diagnostics section
+
+- Artifacts: `docs/PHASE4_DEVICE_RUNTIME_CHECKLIST.md`, `docs/PHASE4_ANDROID_LAUNCH_RESEARCH.md`
+- Detail: The checklist includes explicit redaction requirements, but the research note’s diagnostic/evidence commands can still emit device identifiers and local paths without nearby redaction reminder.
+- Risk: Low confidentiality leakage risk if raw logs are copied to tickets/PRs.
+
+Mitigations:
+1. Add one-line redaction reminder near research diagnostics output collection.
+2. Keep external-sharing reviews gated on redaction confirmation.
+
+---
+
+### 4) Low - Session-scoped environment mutation remains an operational hygiene risk
+
+- Artifacts: `apps/mobile/scripts/android-launch-local.ps1`, `docs/PHASE4_DEVICE_RUNTIME_CHECKLIST.md`
+- Detail: The launcher mutates process environment (`PATH`, `ANDROID_HOME`, `ANDROID_SDK_ROOT`, `JAVA_HOME`) for the active session.
+- Risk: Low direct security impact; primarily operational confusion if commands are run in reused shells with stale env state.
+
+Mitigations:
+1. Continue using dedicated shells for runtime checks.
+2. Print resolved binary locations in evidence logs for auditability.
+
+## Positive Controls Confirmed
+
+1. `android-launch-local.ps1` uses `Set-StrictMode -Version Latest` and fail-fast exits.
+2. Script uses absolute binary paths for critical execution steps, reducing PATH hijack surface relative to generic command invocation.
+3. Preflight (`runtime:preflight`) runs as a mandatory gate before emulator/Expo launch.
+4. `docs/PHASE4_DEVICE_RUNTIME_CHECKLIST.md` enforces non-local TLS (`https://`) and includes explicit log-redaction requirements.
+5. No credential material, tokens, or secrets are hardcoded in the reviewed script/docs.
 
 ## Residual Risk
 
-- Residual risk: **Low** for Phase 4 runtime closeout in development/test environments.
-- Remaining risk is operational process adherence (correct backend URL use, log redaction hygiene, and controlled environment mutation), not a high-severity application security flaw in reviewed artifacts.
+- Residual risk: **Low to Moderate** for local development usage.
+- Main residual concern is local toolchain integrity/provenance (operational supply-chain surface), not application data-path secrets exposure in reviewed artifacts.
 
-## Approval Status (Final Posture)
+## Final Posture for Local Usage
 
-- **Approved** for Phase 4 runtime closeout documentation/script usage.
-- Approval basis: all previously required conditional-approval items are implemented and verified in the reviewed artifacts.
-- Constraint: approval assumes runtime checks continue to follow documented TLS and redaction requirements.
+- **Conditionally Approved** for local Phase 4 runtime execution.
+- Conditions to maintain approval:
+1. Continue mandatory preflight before Android launch.
+2. Follow checklist TLS and redaction rules for any shared evidence.
+3. Treat `tools/` directory integrity as controlled local trust boundary until binary provenance checks are added.

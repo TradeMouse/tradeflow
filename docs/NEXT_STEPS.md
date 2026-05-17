@@ -38,7 +38,8 @@ Ship iOS + Android clients without rewriting core business logic by preserving t
 - Completed (Phase 4 slice 2 runtime closeout prep): added runtime preflight gate (`npm.cmd --prefix apps/mobile run runtime:preflight`), Phase 4 device runtime checklist, preflight test report, and security review conditions (TLS requirement, safer PATH persistence guidance, and log redaction requirements).
 - Completed (Phase 4 runtime environment slice): patched preflight npm detection for workspace-local runtime, installed local Android platform-tools at `tools/android-sdk/platform-tools`, and verified Android prerequisite preflight pass via local Node/npm path.
 - Completed (Phase 4 emulator provisioning slice): installed local JDK + Android command-line tools, installed emulator/system-image packages via sdkmanager, and created AVD `tradeflow_api34`.
-- In Progress (Phase 4 slice 2 manual closeout): runtime Expo startup checks advanced in T-092; `CI=1` + `--port 8082` path now works after installing missing web deps, with remaining simulator/device permission-flow checks pending.
+- Completed (Phase 4 Android launch path slice): added `apps/mobile/scripts/android-launch-local.ps1`, wired `android:local` npm script, and documented fallback launch sequence in `docs/PHASE4_ANDROID_LAUNCH_RESEARCH.md`.
+- In Progress (Phase 4 slice 2 manual closeout): runtime checks now pass preflight with workspace-local tooling; remaining blockers are stable Android target attachment during Expo launch and macOS/Xcode-only iOS validation.
 
 ## P0 (delivery-critical)
 
@@ -130,24 +131,24 @@ Runtime command evidence from T-092:
   - default PATH command `npm.cmd --prefix apps/mobile run runtime:preflight` may still fail with `EPERM` from `nodejs-portable`.
   - workspace-local runtime command passed with exit `0` after local SDK setup:
     - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run runtime:preflight`
-  - Android launch command progressed past SDK/adb checks and currently fails on device availability:
-    - `No Android connected device found, and no emulators could be started automatically.`
-  - Local AVD provisioning is complete (`tradeflow_api34`), but stable emulator availability during Expo detection remains inconsistent in this execution environment.
+  - `android:local` launch path is now available and enforces preflight + adb/emulator readiness:
+    - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local`
+  - Local AVD provisioning is complete (`tradeflow_api34`), but stable emulator/device attachment during Expo detection is still inconsistent in this execution environment.
 
 Concrete remaining actions (manual closeout):
 
 1. Run preflight first and require pass before platform runtime checks:
-   - `npm.cmd --prefix apps/mobile run runtime:preflight`
+   - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run runtime:preflight`
    - fallback: `node apps/mobile/scripts/runtime-preflight.mjs`
-2. Keep transport policy strict for runtime checks:
+2. Use local Android launcher path (preflight + emulator readiness + Expo launch):
+   - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local`
+3. If Android launch still fails, run the fallback sequence in:
+   - `docs/PHASE4_ANDROID_LAUNCH_RESEARCH.md` (manual emulator-first, USB-device, and two-terminal flows)
+4. Keep transport policy strict for runtime checks:
    - local/emulator hosts may use `http://`
    - any non-local backend host must use `https://`
-3. Use alternate port `8082` while `8081` remains occupied.
-4. Use `CI=1` environment mode for non-interactive command flow.
-5. Run:
-   - `set CI=1&& npm.cmd --prefix apps/mobile run start -- --offline --port 8082`
-6. If offline mode blocks startup, rerun without offline:
-   - `set CI=1&& npm.cmd --prefix apps/mobile run start -- --port 8082`
+5. Use alternate port `8082` for web startup while `8081` remains occupied.
+6. Use `CI=1` environment mode for non-interactive command flow.
 7. Run web check on alternate port:
    - `set CI=1&& npm.cmd --prefix apps/mobile run web -- --port 8082`
 8. After runtime boots, record pass/fail results for:
@@ -155,12 +156,13 @@ Concrete remaining actions (manual closeout):
   - photo/camera permission behavior (iOS, Android)
   - capture -> transcribe -> extract -> review -> approve/send
   - delivery metadata visibility after `POST /api/jobs/:id/send`
-9. Before sharing logs/evidence outside local secure channels, redact usernames, device serials, and machine-specific paths.
+9. Run iOS runtime checks on macOS/Xcode and capture equivalent permission + E2E evidence.
+10. Before sharing logs/evidence outside local secure channels, redact usernames, device serials, and machine-specific paths.
 
 Environment prerequisites to clear before final manual closeout:
 
-- Launch an Android emulator in an interactive local session (or connect a physical Android device) so Expo can detect a persistent attached target during `npm run android`.
-- Keep using the workspace-local runtime command path when default PATH-based `npm.cmd` is blocked by local permission boundaries.
+- Launch Android from an interactive local session (or connect a physical Android device) so Expo can detect a persistent attached target during `android:local`.
+- Keep using workspace-local Node/npm path when default PATH-based `npm.cmd` is blocked by local permission boundaries (`EPERM` on `nodejs-portable`).
 - Run iOS runtime checks from a macOS/Xcode environment (required by Expo iOS launch path).
 
 ## P1 (hardening and release)

@@ -151,3 +151,48 @@ Validation result:
 - AVD definition: **created**
 - Android runtime gate: **still blocked** by unstable emulator availability across automated command boundaries in this environment (or lack of persistent attached device during Expo detection).
 - iOS runtime gate: **still blocked** on macOS/Xcode requirement.
+
+## T-114 Tester Execution (2026-05-16)
+
+### Commands Run
+
+1. Preferred flow:
+   `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local`
+2. Direct script fallback with explicit timeout:
+   `powershell -ExecutionPolicy Bypass -File C:\Users\Nick\Documents\tradeflow\apps\mobile\scripts\android-launch-local.ps1 -AvdName tradeflow_api34 -Port 8086 -EmulatorTimeoutSeconds 240`
+
+### Command Outcomes
+
+#### 1) Preferred `android:local`
+
+- Exit code: `1`
+- Verdict: Fail
+- Key output lines:
+  - `[PASS] runtime preflight`
+  - `[PASS] Emulator ready: emulator-5554`
+  - `expo start --android --port 8086`
+  - `[FAIL] Expo Android launch failed (exit code: 1)`
+  - `FetchError: request to https://api.expo.dev/v2/sdks/51.0.0/native-modules failed`
+
+#### 2) Direct script fallback
+
+- Exit code: `1`
+- Verdict: Fail
+- Key output lines:
+  - `[PASS] runtime preflight`
+  - `[PASS] Emulator ready: emulator-5554`
+  - `expo start --android --port 8086`
+  - `[FAIL] Expo Android launch failed (exit code: 1)`
+  - `FetchError: request to https://api.expo.dev/v2/sdks/51.0.0/native-modules failed`
+
+### Device/Emulator Detection Result
+
+- Expo launch path reached an attached target:
+  - Emulator readiness confirmed before Expo launch (`emulator-5554`).
+- Failure occurred after target readiness, during Expo dependency metadata fetch from `api.expo.dev`.
+
+### Remaining Blocker
+
+- Current blocker is outbound network access/reachability to Expo API endpoint:
+  - `https://api.expo.dev/v2/sdks/51.0.0/native-modules`
+- Android SDK, `adb`, and emulator detection are no longer the immediate blocker in this run.
