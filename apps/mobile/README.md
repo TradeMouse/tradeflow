@@ -100,6 +100,15 @@ Runtime closeout evidence from T-092 (2026-05-16):
   - Android local launch path is now available:
     - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local`
     - script: `apps/mobile/scripts/android-launch-local.ps1`
+  - launcher now enforces a pre-launch Expo reachability gate for:
+    - `https://api.expo.dev/v2/sdks/51.0.0/native-modules`
+  - default behavior is fail-closed on gate failure with classified diagnostics (`DNS_RESOLVE_FAILURE`, `TCP_443_FAILURE`, `HTTP_NON_2XX`, `HTTP_TIMEOUT`, `TLS_FETCH_FAILURE`, `HTTP_FETCH_FAILURE`) plus proxy/cert env check commands.
+  - optional fallback:
+    - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local -- -OfflineFallback`
+    - this continues with `expo ... --offline` when the reachability gate fails.
+    - use only for local troubleshooting, never as final Phase 4 closeout evidence.
+  - `T-120` tester result: deterministic classified failure is `TCP_443_FAILURE` for `https://api.expo.dev/v2/sdks/51.0.0/native-modules` after preflight + emulator readiness pass.
+  - `T-120` fallback result: offline launch path failed because `Expo Go is not installed on device "tradeflow_api34"` in offline mode.
   - local emulator provisioning is complete (`tradeflow_api34`), but persistent emulator/device availability during Expo detection is still inconsistent in this automated environment.
   - fallback sequence for emulator-first/USB/two-terminal modes is documented in `docs/PHASE4_ANDROID_LAUNCH_RESEARCH.md`.
 
@@ -110,25 +119,29 @@ Remaining manual-closeout actions (T-093):
    - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run runtime:preflight`
 3. Launch Android through local guarded flow:
    - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local`
-4. If Android launch still fails, run fallback sequence from:
+4. Keep reachability gate behavior fail-closed by default; use `-OfflineFallback` only for local debugging.
+5. If Android launch still fails, run fallback sequence from:
    - `docs/PHASE4_ANDROID_LAUNCH_RESEARCH.md`
-5. Use alternate Metro port (recommended `8082`) while `8081` is occupied.
-6. Web runtime check command:
+6. Use alternate Metro port (recommended `8082`) while `8081` is occupied.
+7. Web runtime check command:
    - `set CI=1&& npm.cmd --prefix apps/mobile run web -- --port 8082`
-7. After runtime boots, record pass/fail evidence for:
+8. After runtime boots, record pass/fail evidence for:
   - iOS microphone permission prompt
   - Android microphone permission prompt
   - iOS photo/camera permission prompt
   - Android photo/camera permission prompt
   - capture -> transcribe -> extract -> review -> approve/send
   - send delivery metadata visibility after `POST /api/jobs/:id/send`
-8. Run iOS runtime checks on macOS/Xcode and capture equivalent evidence.
-9. Before sharing evidence externally, redact usernames, device serials, and machine-specific paths.
+9. Run iOS runtime checks on macOS/Xcode and capture equivalent evidence.
+10. Before sharing evidence externally, redact usernames, device serials, and machine-specific paths.
 
 Current environment blockers for completing those manual checks:
 
 - stable Android emulator/device attachment is not yet reliable in this automated environment; run emulator interactively (or use a physical device) before `android:local`.
 - default PATH-based npm wrapper can still hit `EPERM`; use workspace-local runtime path.
+- Android launch now fails deterministically at reachability gate (`TCP_443_FAILURE`) until network/proxy/firewall path to `api.expo.dev` is fixed.
+- `-OfflineFallback` also needs Expo Go preinstalled on target and remains debug-only (not final closeout evidence).
+- security posture is conditionally approved (`T-121`): keep TLS/redaction controls and treat local `tools/` binaries as a managed trust boundary until provenance checks are implemented.
 - iOS runtime launch requires macOS + Xcode (non-interactive Windows environment cannot complete this step).
 
 ## Backend contract assumptions

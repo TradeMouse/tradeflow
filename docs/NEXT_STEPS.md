@@ -131,38 +131,47 @@ Runtime command evidence from T-092:
   - default PATH command `npm.cmd --prefix apps/mobile run runtime:preflight` may still fail with `EPERM` from `nodejs-portable`.
   - workspace-local runtime command passed with exit `0` after local SDK setup:
     - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run runtime:preflight`
-  - `android:local` launch path is now available and enforces preflight + adb/emulator readiness:
+  - recommended Android launch path:
     - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local`
-  - Local AVD provisioning is complete (`tradeflow_api34`), but stable emulator/device attachment during Expo detection is still inconsistent in this execution environment.
+  - `android:local` now uses default fail-closed semantics at launch stage: Expo API reachability check against `https://api.expo.dev/v2/sdks/51.0.0/native-modules` must pass or launch exits with classified diagnostics (`DNS_RESOLVE_FAILURE`, `TCP_443_FAILURE`, `HTTP_NON_2XX`, `HTTP_TIMEOUT`, `TLS_FETCH_FAILURE`, `HTTP_FETCH_FAILURE`).
+  - optional debug-only override exists:
+    - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local -- -OfflineFallback`
+  - `-OfflineFallback` constraints: local troubleshooting only, do not treat as production-closeout evidence, and only use when Expo cache/offline artifacts are already present.
+  - `T-120` tester result: launch failure mode is now classified deterministically as `TCP_443_FAILURE` to `https://api.expo.dev/v2/sdks/51.0.0/native-modules` after successful preflight + emulator readiness.
+  - `T-120` fallback result: `-OfflineFallback` progressed to launch stage but failed with `Expo Go is not installed on device "tradeflow_api34", while running in offline mode`.
 
 Concrete remaining actions (manual closeout):
 
 1. Run preflight first and require pass before platform runtime checks:
    - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run runtime:preflight`
    - fallback: `node apps/mobile/scripts/runtime-preflight.mjs`
-2. Use local Android launcher path (preflight + emulator readiness + Expo launch):
+2. Use local Android launcher path (single recommended command):
    - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local`
-3. If Android launch still fails, run the fallback sequence in:
+3. Keep default fail-closed semantics for reachability failures; only use `-OfflineFallback` for local debug and never as final closeout evidence.
+4. If Android launch still fails, run the fallback sequence in:
    - `docs/PHASE4_ANDROID_LAUNCH_RESEARCH.md` (manual emulator-first, USB-device, and two-terminal flows)
-4. Keep transport policy strict for runtime checks:
+5. Keep transport policy strict for runtime checks:
    - local/emulator hosts may use `http://`
    - any non-local backend host must use `https://`
-5. Use alternate port `8082` for web startup while `8081` remains occupied.
-6. Use `CI=1` environment mode for non-interactive command flow.
-7. Run web check on alternate port:
+6. Use alternate port `8082` for web startup while `8081` remains occupied.
+7. Use `CI=1` environment mode for non-interactive command flow.
+8. Run web check on alternate port:
    - `set CI=1&& npm.cmd --prefix apps/mobile run web -- --port 8082`
-8. After runtime boots, record pass/fail results for:
+9. After runtime boots, record pass/fail results for:
   - microphone permission behavior (iOS, Android)
   - photo/camera permission behavior (iOS, Android)
   - capture -> transcribe -> extract -> review -> approve/send
   - delivery metadata visibility after `POST /api/jobs/:id/send`
-9. Run iOS runtime checks on macOS/Xcode and capture equivalent permission + E2E evidence.
-10. Before sharing logs/evidence outside local secure channels, redact usernames, device serials, and machine-specific paths.
+10. Run iOS runtime checks on macOS/Xcode and capture equivalent permission + E2E evidence.
+11. Before sharing logs/evidence outside local secure channels, redact usernames, device serials, and machine-specific paths.
 
 Environment prerequisites to clear before final manual closeout:
 
 - Launch Android from an interactive local session (or connect a physical Android device) so Expo can detect a persistent attached target during `android:local`.
 - Keep using workspace-local Node/npm path when default PATH-based `npm.cmd` is blocked by local permission boundaries (`EPERM` on `nodejs-portable`).
+- Resolve network path/proxy/firewall controls causing `TCP_443_FAILURE` for `api.expo.dev` in local launch flow.
+- If using `-OfflineFallback`, ensure Expo Go is installed on the Android target first; fallback remains debug-only and not final closeout evidence.
+- Security posture for launcher guardrails is currently conditional (`T-121`): keep TLS/redaction controls and treat `tools/` as a controlled local trust boundary until binary provenance checks are added.
 - Run iOS runtime checks from a macOS/Xcode environment (required by Expo iOS launch path).
 
 ## P1 (hardening and release)

@@ -131,25 +131,35 @@ Fail indicators:
 
 ### 1.4 Run Tradeflow Android runtime check
 
-From repo root (`C:\Users\Nick\Documents\tradeflow`):
-
-```powershell
-$env:CI='1'; npm.cmd --prefix apps/mobile run android -- --port 8086
-```
-
-Preferred local launcher (runs preflight, ensures emulator readiness, then launches Android):
+Recommended command path from repo root (`C:\Users\Nick\Documents\tradeflow`):
 
 ```powershell
 c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local
 ```
 
-Direct script entry:
+Behavior:
+
+1. `android:local` runs preflight, starts/validates emulator readiness, then performs an Expo API reachability gate.
+2. Default behavior is fail-closed: if reachability to `https://api.expo.dev/v2/sdks/51.0.0/native-modules` fails, launch exits with a classified reason.
+3. Use classification output to differentiate DNS/TCP/TLS/HTTP failures before retrying launch.
+4. Latest `T-120` tester evidence shows deterministic failure classification `TCP_443_FAILURE` after preflight + emulator readiness pass.
+
+Optional fallback (local debug only):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File c:\Users\Nick\Documents\tradeflow\apps\mobile\scripts\android-launch-local.ps1
+c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local -- -OfflineFallback
 ```
 
-If Expo still reports no connected device, start emulator manually in an interactive local session first:
+`-OfflineFallback` constraints:
+
+1. Use only for local troubleshooting when reachability gate fails.
+2. Do not use fallback runs as final Phase 4 closeout evidence.
+3. Use only when local Expo cache/offline artifacts are already present.
+4. Ensure Expo Go is installed on the Android target before relying on offline fallback.
+
+If the recommended command still fails, run the fallback sequence in `docs/PHASE4_ANDROID_LAUNCH_RESEARCH.md` (manual emulator-first, USB-device, and two-terminal flows).
+
+If Expo still reports no connected device after fallback sequencing, start emulator manually in an interactive local session first:
 
 ```powershell
 $env:ANDROID_HOME='c:\Users\Nick\Documents\tradeflow\tools\android-sdk'
@@ -167,6 +177,7 @@ Expected pass indicators:
 Fail indicators:
 - `Failed to resolve the Android SDK path`
 - `adb` not found / no connected device
+- Expo reachability gate classification (`DNS_RESOLVE_FAILURE`, `TCP_443_FAILURE`, `HTTP_NON_2XX`, `HTTP_TIMEOUT`, `TLS_FETCH_FAILURE`, `HTTP_FETCH_FAILURE`)
 - Metro launch exits with non-zero code
 
 ## 2) iOS/macOS handoff prerequisites (cannot be completed on Windows)
@@ -231,3 +242,9 @@ Before sharing evidence outside local secure channels, redact:
 1. Usernames and absolute machine paths
 2. Device identifiers/serials from `adb devices`
 3. Any org/customer-identifying fields used in test payloads
+
+Security posture note (`T-121`):
+
+1. Current launcher guardrail posture is conditionally approved for local usage.
+2. Keep TLS and redaction requirements mandatory.
+3. Treat `C:\Users\Nick\Documents\tradeflow\tools` as a controlled trust boundary until binary provenance checks are added.

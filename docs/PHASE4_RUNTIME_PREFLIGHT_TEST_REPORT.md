@@ -196,3 +196,52 @@ Validation result:
 - Current blocker is outbound network access/reachability to Expo API endpoint:
   - `https://api.expo.dev/v2/sdks/51.0.0/native-modules`
 - Android SDK, `adb`, and emulator detection are no longer the immediate blocker in this run.
+
+## T-120 Tester Execution (2026-05-16)
+
+### Commands Run
+
+1. Default fail-closed path:
+   `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local`
+2. Offline fallback path:
+   `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local -- -OfflineFallback`
+
+### Command Outcomes
+
+#### 1) Default fail-closed path
+
+- Exit code: `1`
+- Verdict: Fail (expected while endpoint is blocked)
+- Stage evidence:
+  - Stage 1/5 path config: `[PASS]`
+  - Stage 2/5 runtime preflight: `[PASS]`
+  - Stage 3/5 emulator readiness: `[PASS] Emulator ready: emulator-5554`
+  - Stage 4/5 reachability gate: `[FAIL] Expo API reachability gate failed.`
+  - Failure classification emitted: `[FAIL] Classification: TCP_443_FAILURE`
+  - Endpoint emitted: `https://api.expo.dev/v2/sdks/51.0.0/native-modules`
+
+#### 2) Offline fallback path (`-OfflineFallback`)
+
+- Exit code: `1`
+- Verdict: Fail (expected in this environment)
+- Stage evidence:
+  - Stage 1/5 path config: `[PASS]`
+  - Stage 2/5 runtime preflight: `[PASS]`
+  - Stage 3/5 emulator readiness: `[PASS] Emulator ready: emulator-5554`
+  - Stage 4/5 reachability gate still classifies and fails first:
+    - `[FAIL] Classification: TCP_443_FAILURE`
+    - `[WARN] Offline fallback enabled; continuing with Expo --offline.`
+  - Stage 5/5 Expo offline launch attempted:
+    - `expo start --android --offline --port 8086`
+    - `CommandError: Expo Go is not installed on device "tradeflow_api34", while running in offline mode.`
+
+### Classification Validation
+
+- Deterministic classification present in both required runs: `TCP_443_FAILURE`
+- No contradictory classification tokens observed (`DNS_RESOLVE_FAILURE`, `HTTP_NON_2XX`, `HTTP_TIMEOUT`, `TLS_FETCH_FAILURE`, `HTTP_FETCH_FAILURE` not emitted in this execution).
+- Classification behavior is consistent with a socket-level 443 connection policy failure before HTTP response.
+
+### Remaining Blocker
+
+- Primary blocker: outbound TCP/443 connectivity policy to `api.expo.dev` in this runtime environment (`TCP_443_FAILURE`).
+- Secondary blocker (offline path only): Expo Go not installed on `tradeflow_api34`, so offline fallback cannot complete launch even after bypassing reachability gate.
