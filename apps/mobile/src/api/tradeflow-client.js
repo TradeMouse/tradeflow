@@ -48,6 +48,29 @@ export function createTradeflowClient(config) {
       method: "PUT",
       body: job
     }),
+    uploadMedia: async ({ imageBase64, mimeType, fileName, width, height } = {}) => {
+      const payload = await request("/api/media", {
+        method: "POST",
+        body: {
+          imageBase64: sanitizeString(imageBase64, ""),
+          mimeType: sanitizeString(mimeType, ""),
+          fileName: sanitizeString(fileName, ""),
+          width: Number.isFinite(Number(width)) ? Number(width) : undefined,
+          height: Number.isFinite(Number(height)) ? Number(height) : undefined
+        }
+      });
+
+      if (!payload?.media || typeof payload.media !== "object") {
+        throw new ApiError("Media upload response did not include media metadata.", 502);
+      }
+
+      const mediaUrl = sanitizeString(payload.media.url, "");
+      if (!mediaUrl) {
+        throw new ApiError("Media upload response did not include media URL.", 502);
+      }
+
+      return payload.media;
+    },
     approveAndSend: async (job, customerMessage) => {
       const payload = {
         ...job,

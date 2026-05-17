@@ -5,6 +5,7 @@ import { BackendConfigScreen } from "./src/screens/backend-config-screen";
 import { JobDetailScreen } from "./src/screens/job-detail-screen";
 import { JobListScreen } from "./src/screens/job-list-screen";
 import { loadBackendConfig, saveBackendConfig } from "./src/storage/backend-config-store";
+import { logUiError, toUserFacingErrorMessage } from "./src/ui/user-facing-error";
 
 const SCREEN = Object.freeze({
   CONFIG: "config",
@@ -82,7 +83,8 @@ export default function App() {
       const sorted = data.slice().sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
       setJobs(sorted);
     } catch (error) {
-      setJobsError(error?.message || "Failed to fetch jobs.");
+      logUiError("jobs_list", error);
+      setJobsError(toUserFacingErrorMessage(error, { context: "jobs_list" }));
     } finally {
       setJobsLoading(false);
     }
@@ -115,8 +117,10 @@ export default function App() {
       setSelectedJob(payload.job);
       setScreen(SCREEN.DETAIL);
     } catch (error) {
-      setDetailError(error?.message || "Failed to fetch job detail.");
-      Alert.alert("Job Detail", error?.message || "Failed to fetch job detail.");
+      logUiError("job_detail", error);
+      const message = toUserFacingErrorMessage(error, { context: "job_detail" });
+      setDetailError(message);
+      Alert.alert("Job Detail", message);
     } finally {
       setDetailLoading(false);
     }
@@ -139,7 +143,8 @@ export default function App() {
       setSelectedJob(payload.job);
       setJobs((previous) => previous.map((item) => (item.id === payload.job.id ? payload.job : item)));
     } catch (error) {
-      setDetailError(error?.message || "Failed to refresh job detail.");
+      logUiError("job_refresh", error);
+      setDetailError(toUserFacingErrorMessage(error, { context: "job_refresh" }));
     } finally {
       setDetailLoading(false);
     }
@@ -176,7 +181,8 @@ export default function App() {
       );
       setCaptureStatusText("");
     } catch (error) {
-      const message = error?.message || "Voice capture processing failed.";
+      logUiError("voice_capture", error);
+      const message = toUserFacingErrorMessage(error, { context: "voice_capture" });
       setCaptureStatusText("");
       setDetailError(message);
       Alert.alert("Voice Capture", message);
@@ -191,13 +197,25 @@ export default function App() {
     }
 
     setCaptureProcessing(true);
-    setCaptureStatusText("Saving photo attachment...");
+    setCaptureStatusText("Uploading photo attachment...");
     setCaptureResultText("");
     setDetailError("");
 
     try {
       const photoName = `mobile-photo-${Date.now()}.jpg`;
-      const photoUrl = sanitizeString(uri, "") || "";
+      const imageBase64 = await readFileUriAsBase64(uri, {
+        readError: "Could not read photo file from device.",
+        encodeError: "Could not encode captured photo."
+      });
+      const uploadedMedia = await client.uploadMedia({
+        imageBase64,
+        mimeType: "image/jpeg",
+        fileName: photoName,
+        width,
+        height
+      });
+      const photoUrl = sanitizeString(uploadedMedia?.url, "");
+      assertPersistablePhotoUrl(photoUrl);
       const description = width && height ? `${width}x${height}` : "";
 
       const nextPhotos = Array.isArray(selectedJob.photos) ? selectedJob.photos.slice() : [];
@@ -219,7 +237,8 @@ export default function App() {
       setCaptureStatusText("");
       setCaptureResultText("Photo attached to job draft.");
     } catch (error) {
-      const message = error?.message || "Failed to attach photo.";
+      logUiError("photo_capture", error);
+      const message = toUserFacingErrorMessage(error, { context: "photo_capture" });
       setCaptureStatusText("");
       setDetailError(message);
       Alert.alert("Photo Capture", message);
@@ -246,6 +265,7 @@ export default function App() {
       setJobs((previous) => previous.map((item) => (item.id === payload.job.id ? payload.job : item)));
       Alert.alert("Approved", "Job approved and send action recorded.");
     } catch (error) {
+      logUiError("approve_send", error);
       if (error?.approvedJob) {
         setSelectedJob(error.approvedJob);
         setJobs((previous) =>
@@ -253,9 +273,7 @@ export default function App() {
         );
       }
 
-      const message = error?.approvedJob
-        ? `Job approved, but send failed: ${error?.message || "unknown error"}`
-        : (error?.message || "Approve/send request failed.");
+      const message = toUserFacingErrorMessage(error, { context: "approve_send" });
       setDetailError(message);
       Alert.alert("Approve + Send", message);
     } finally {
@@ -311,6 +329,7 @@ export default function App() {
         captureStatusText={captureStatusText}
         errorText={detailError}
         job={selectedJob}
+        mediaHeaders={buildMediaRequestHeaders(backendConfig)}
         onAddPhoto={handleAttachPhoto}
         onApprove={handleApproveAndSend}
         onBack={() => setScreen(SCREEN.JOBS)}
@@ -342,25 +361,37 @@ export default function App() {
   );
 }
 
-async function readFileUriAsBase64(uri) {
+async function readFileUriAsBase64(uri, { readError, encodeError } = {}) {
   const response = await fetch(uri);
   if (!response.ok) {
-    throw new Error("Could not read recording file from device.");
+    throw new Error(sanitizeString(readError, "Could not read file from device."));
   }
 
   const blob = await response.blob();
-  return blobToBase64(blob);
+  return blobToBase64(blob, encodeError);
 }
 
-function blobToBase64(blob) {
+function assertPersistablePhotoUrl(url) {
+  const value = sanitizeString(url, "");
+  if (!value) {
+    throw new Error("Uploaded photo URL is missing.");
+  }
+
+  if (/^(?:file|content|ph|assets-library|blob):/i.test(value)) {
+    throw new Error("Photo upload did not return a backend URL.");
+  }
+}
+
+function blobToBase64(blob, errorMessage) {
+  const message = sanitizeString(errorMessage, "Could not encode captured file.");
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
 
-    reader.onerror = () => reject(new Error("Could not encode recording audio."));
+    reader.onerror = () => reject(new Error(message));
     reader.onloadend = () => {
       const result = reader.result;
       if (typeof result !== "string") {
-        reject(new Error("Could not encode recording audio."));
+        reject(new Error(message));
         return;
       }
 
@@ -395,6 +426,19 @@ function formatDuration(durationMillis) {
   }
 
   return `${minutes}m ${seconds}s`;
+}
+
+function buildMediaRequestHeaders(config) {
+  const authToken = sanitizeString(config?.authToken, "");
+  const orgId = sanitizeString(config?.orgId, "");
+  if (!authToken || !orgId) {
+    return undefined;
+  }
+
+  return {
+    Authorization: `Bearer ${authToken}`,
+    "x-tradeflow-org": orgId
+  };
 }
 
 const styles = StyleSheet.create({

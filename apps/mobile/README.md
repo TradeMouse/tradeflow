@@ -31,7 +31,7 @@ Code-level Slice 2 implementation is complete; remaining verification is simulat
 1. Request microphone permission before recording.
 2. Capture short voice note and produce an upload-ready payload (`audioBase64` + `mimeType`).
 3. Request camera/library permission before attaching photos.
-4. Capture or select photo(s), then map to backend-compatible job photo fields.
+4. Capture or select photo(s), upload media to backend (`POST /api/media`), then attach returned backend media URLs to job photo fields.
 5. Persist job updates through backend endpoints, then continue review/approve/send.
 
 ### Permission notes
@@ -63,8 +63,9 @@ Current mobile sequence for draft processing:
 
 Automated verification completed:
 
-- `node --test tests/mobile-tradeflow-client.test.js` -> `7/7` pass
-- `node --test tests/*.test.js` -> `93/93` pass
+- `node --test tests/mobile-tradeflow-client.test.js` -> `8/8` pass
+- `node --test tests/mobile-ui-error-sanitization.test.js` -> `4/4` pass
+- `node --test tests/*.test.js` -> `102/102` pass
 
 Runtime closeout evidence from T-092 (2026-05-16):
 
@@ -106,6 +107,8 @@ This app uses the current backend API shape already implemented in `apps/backend
 - `GET /api/jobs/:id`
 - `PUT /api/jobs/:id`
 - `POST /api/jobs/:id/send`
+- `POST /api/media` (authenticated upload, org-scoped)
+- `GET /api/media/:orgId/:mediaFileName` (authenticated read, org-scoped)
 - Required headers:
   - `Authorization: Bearer <token>`
   - `x-tradeflow-org: <org-id>`

@@ -32,8 +32,9 @@ Ship iOS + Android clients without rewriting core business logic by preserving t
 - Completed (Phase 4 slice 1): added authenticated backend send endpoint `POST /api/jobs/:id/send` with delivery persistence + idempotency semantics and integration coverage.
 - Completed (Phase 4 slice 1): wired mobile foundation approve/send flow to execute real backend send path (approve via `PUT /api/jobs/:id`, then outbound send via `POST /api/jobs/:id/send`) and added mobile API contract tests.
 - Completed (Phase 4 slice 2 implementation): added native voice recording + photo capture/pick controls in mobile detail flow with runtime permission handling (`expo-av`, `expo-image-picker`) and backend draft-processing pipeline wiring.
-- Completed (Phase 4 slice 2 automated verification): mobile capture pipeline contract tests + full regression suite pass (`tests/mobile-tradeflow-client.test.js`: `7/7`, `node --test tests/*.test.js`: `93/93`).
+- Completed (Phase 4 slice 2 automated verification): mobile capture pipeline contract tests + full regression suite pass (`tests/mobile-tradeflow-client.test.js`: `8/8`, `tests/mobile-ui-error-sanitization.test.js`: `4/4`, `node --test tests/*.test.js`: `102/102`).
 - Completed (Phase 4 slice 2 remediation pass): fixed approve/send network-failure recovery context handling, removed unused photo base64 capture path, and added non-local backend transport guardrails in mobile client config.
+- Completed (Phase 4 slice 2 residual hardening): replaced device-local photo URI persistence with backend media upload references (`POST /api/media`) and applied UI-facing error sanitization boundary for mobile screens.
 - In Progress (Phase 4 slice 2 manual closeout): runtime Expo startup checks advanced in T-092; `CI=1` + `--port 8082` path now works after installing missing web deps, with remaining simulator/device permission-flow checks pending.
 
 ## P0 (delivery-critical)
@@ -102,8 +103,9 @@ Status: `In Progress` (Slice 1 + Slice 2 implementation complete; manual runtime
 
 Automated checks complete:
 
-- `node --test tests/mobile-tradeflow-client.test.js` -> `7/7` pass
-- `node --test tests/*.test.js` -> `93/93` pass
+- `node --test tests/mobile-tradeflow-client.test.js` -> `8/8` pass
+- `node --test tests/mobile-ui-error-sanitization.test.js` -> `4/4` pass
+- `node --test tests/*.test.js` -> `102/102` pass
 
 Runtime command evidence from T-092:
 

@@ -419,3 +419,57 @@ test("mobile client transport guard rejects malformed or non-http base URLs", as
     globalThis.fetch = originalFetch;
   }
 });
+
+test("mobile client uploadMedia posts image payload and returns backend media reference", async () => {
+  const requests = [];
+  const client = createTradeflowClient({
+    baseUrl: "https://backend.test",
+    authToken: "token-mobile",
+    orgId: "org-mobile"
+  });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    requests.push({ url, init });
+    if (url.endsWith("/api/media")) {
+      return createJsonResponse(200, {
+        media: {
+          id: "media-123",
+          url: "https://backend.test/api/media/org-mobile/media-123.jpg",
+          mimeType: "image/jpeg",
+          fileName: "job-photo.jpg",
+          bytes: 1234,
+          createdAt: "2026-05-16T00:00:00.000Z"
+        }
+      });
+    }
+
+    return createJsonResponse(404, { error: "Not found" });
+  };
+
+  try {
+    const media = await client.uploadMedia({
+      imageBase64: "aW1hZ2UtYnl0ZXM=",
+      mimeType: "image/jpeg",
+      fileName: "job-photo.jpg",
+      width: 1200,
+      height: 800
+    });
+
+    assert.equal(media.id, "media-123");
+    assert.equal(media.url, "https://backend.test/api/media/org-mobile/media-123.jpg");
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].url, "https://backend.test/api/media");
+    assert.equal(requests[0].init.method, "POST");
+    assert.equal(requests[0].init.headers.Authorization, "Bearer token-mobile");
+    assert.equal(requests[0].init.headers["x-tradeflow-org"], "org-mobile");
+    const body = JSON.parse(requests[0].init.body || "{}");
+    assert.equal(body.imageBase64, "aW1hZ2UtYnl0ZXM=");
+    assert.equal(body.mimeType, "image/jpeg");
+    assert.equal(body.fileName, "job-photo.jpg");
+    assert.equal(body.width, 1200);
+    assert.equal(body.height, 800);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

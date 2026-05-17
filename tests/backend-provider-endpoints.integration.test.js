@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -74,7 +75,7 @@ async function startBackend({
     }
   }
 
-  const port = 4700 + Math.floor(Math.random() * 800);
+  const port = await allocateFreePort();
   const baseUrl = `http://127.0.0.1:${port}`;
   const child = spawn(process.execPath, ["apps/backend/src/server.js"], {
     cwd: process.cwd(),
@@ -117,6 +118,31 @@ async function startBackend({
       return { stdout, stderr };
     }
   };
+}
+
+async function allocateFreePort() {
+  return new Promise((resolve, reject) => {
+    const socket = createNetServer();
+    socket.unref();
+    socket.on("error", reject);
+    socket.listen(0, "127.0.0.1", () => {
+      const address = socket.address();
+      const port = typeof address === "object" && address ? address.port : 0;
+      socket.close((error) => {
+        if (error) {
+          reject(error);
+          return;
+        }
+
+        if (!port) {
+          reject(new Error("Could not allocate free port."));
+          return;
+        }
+
+        resolve(port);
+      });
+    });
+  });
 }
 
 async function waitForHealth(baseUrl) {
@@ -253,6 +279,98 @@ test("provider endpoints deny cross-org access", async () => {
     assert.equal(response.status, 403);
     const body = await response.json();
     assert.match(body.error, /Cross-org access denied/);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("media upload endpoint requires bearer auth", async () => {
+  const backend = await startBackend();
+
+  try {
+    const response = await fetch(`${backend.baseUrl}/api/media`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-tradeflow-org": "org-demo"
+      },
+      body: JSON.stringify({
+        imageBase64: "aGVsbG8=",
+        mimeType: "image/jpeg",
+        fileName: "capture.jpg"
+      })
+    });
+
+    assert.equal(response.status, 401);
+    const body = await response.json();
+    assert.match(body.error, /Missing bearer token/);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("media upload endpoint denies cross-org access", async () => {
+  const backend = await startBackend();
+
+  try {
+    const response = await fetch(`${backend.baseUrl}/api/media`, {
+      method: "POST",
+      headers: authHeaders({ token: "dev-local-token", orgId: "org-other" }),
+      body: JSON.stringify({
+        imageBase64: "aGVsbG8=",
+        mimeType: "image/jpeg",
+        fileName: "capture.jpg"
+      })
+    });
+
+    assert.equal(response.status, 403);
+    const body = await response.json();
+    assert.match(body.error, /Cross-org access denied/);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("media upload endpoint persists media and returns backend reference URL", async () => {
+  const backend = await startBackend();
+
+  try {
+    const uploadResponse = await fetch(`${backend.baseUrl}/api/media`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({
+        imageBase64: "aGVsbG8=",
+        mimeType: "image/jpeg",
+        fileName: "capture.jpg",
+        width: 640,
+        height: 480
+      })
+    });
+
+    assert.equal(uploadResponse.status, 200);
+    const uploadBody = await uploadResponse.json();
+    assert.equal(typeof uploadBody.media?.id, "string");
+    assert.equal(uploadBody.media?.orgId, "org-demo");
+    assert.equal(uploadBody.media?.mimeType, "image/jpeg");
+    assert.equal(uploadBody.media?.fileName, "capture.jpg");
+    assert.equal(uploadBody.media?.bytes, 5);
+    assert.equal(uploadBody.media?.width, 640);
+    assert.equal(uploadBody.media?.height, 480);
+    assert.match(uploadBody.media?.url, /^http:\/\/127\.0\.0\.1:\d+\/api\/media\/org-demo\/[a-z0-9]+\.jpg$/i);
+
+    const unauthMediaResponse = await fetch(uploadBody.media.url);
+    assert.equal(unauthMediaResponse.status, 401);
+    const unauthMediaBody = await unauthMediaResponse.json();
+    assert.match(unauthMediaBody.error, /Missing bearer token/);
+
+    const mediaResponse = await fetch(uploadBody.media.url, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(mediaResponse.status, 200);
+    assert.equal(mediaResponse.headers.get("content-type"), "image/jpeg");
+    const mediaBuffer = Buffer.from(await mediaResponse.arrayBuffer());
+    assert.equal(mediaBuffer.toString("utf8"), "hello");
   } finally {
     await backend.stop();
   }
@@ -413,6 +531,43 @@ test("send endpoint is idempotent for repeated requests with the same key", asyn
     assert.equal(findBody.job?.delivery?.attemptCount, 1);
     assert.equal(findBody.job?.delivery?.attempts?.length, 1);
     assert.equal(findBody.job?.delivery?.message, "First send body should win.");
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("job persistence drops device-local photo URIs and keeps backend-style URLs", async () => {
+  const backend = await startBackend();
+  const job = makeJob("job-photo-uri-guard", {
+    photos: [
+      { name: "local", url: "file:///var/mobile/Containers/Data/photo.jpg" },
+      { name: "android", url: "content://media/external/images/media/99" },
+      { name: "remote", url: "https://backend.test/api/media/org-demo/media-1.jpg" }
+    ]
+  });
+
+  try {
+    const saveResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(job.id)}`, {
+      method: "PUT",
+      headers: authHeaders(),
+      body: JSON.stringify(job)
+    });
+
+    assert.equal(saveResponse.status, 200);
+    const saveBody = await saveResponse.json();
+    assert.equal(Array.isArray(saveBody.job?.photos), true);
+    assert.equal(saveBody.job?.photos?.length, 1);
+    assert.equal(saveBody.job?.photos?.[0]?.name, "remote");
+    assert.equal(saveBody.job?.photos?.[0]?.url, "https://backend.test/api/media/org-demo/media-1.jpg");
+
+    const findResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(job.id)}`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(findResponse.status, 200);
+    const findBody = await findResponse.json();
+    assert.equal(findBody.job?.photos?.length, 1);
+    assert.equal(findBody.job?.photos?.[0]?.url, "https://backend.test/api/media/org-demo/media-1.jpg");
   } finally {
     await backend.stop();
   }

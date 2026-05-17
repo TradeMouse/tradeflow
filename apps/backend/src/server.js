@@ -1,7 +1,7 @@
 ﻿import { createServer } from "node:http";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { dirname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createProviderPipeline, ProviderRequestError } from "./provider-pipeline.js";
 import { JournalBackedJobStore } from "./storage/journal-backed-job-store.js";
@@ -26,6 +26,7 @@ const ENCRYPTED_VALUE_PREFIX = "enc_v1:";
 const REDACTED_SENSITIVE_VALUE = "";
 const ALLOWED_STATUS = new Set(STATUS_SEQUENCE);
 const requestBodyLimit = readRequestBodyLimit(process.env.TRADEFLOW_REQUEST_BODY_LIMIT_BYTES);
+const mediaUploadByteLimit = readMediaUploadLimit(process.env.TRADEFLOW_BACKEND_MEDIA_MAX_UPLOAD_BYTES);
 const transcriptPersistenceMode = readTranscriptPersistenceMode(process.env.TRADEFLOW_BACKEND_TRANSCRIPT_POLICY);
 const persistenceStrictMode = readBooleanFlag(process.env.TRADEFLOW_BACKEND_PERSISTENCE_STRICT_MODE);
 const encryptionKey = readEncryptionKey(process.env.TRADEFLOW_BACKEND_ENCRYPTION_KEY);
@@ -34,6 +35,7 @@ const decryptionKeys = buildDecryptionKeys({ primaryKey: encryptionKey, keyRing:
 
 const port = readPort(process.env.TRADEFLOW_BACKEND_PORT ?? process.env.PORT);
 const dataFile = resolve(process.env.TRADEFLOW_BACKEND_DATA_FILE || DEFAULT_DATA_FILE);
+const mediaDirectory = resolve(process.env.TRADEFLOW_BACKEND_MEDIA_DIR || resolve(dirname(dataFile), "media"));
 const storageMode = readStorageMode(process.env.TRADEFLOW_BACKEND_STORAGE_MODE);
 const storageLogFile = resolve(
   process.env.TRADEFLOW_BACKEND_STORAGE_LOG_FILE || `${dataFile}.wal.jsonl`
@@ -114,6 +116,62 @@ const server = createServer(async (request, response) => {
       }
 
       await handleProviderExtractionRequest(request, response);
+      return;
+    }
+
+    if (url.pathname === "/api/media") {
+      const auth = authenticate(request, tokenMap);
+      if (!auth.ok) {
+        writeJson(response, auth.status, { error: auth.error });
+        return;
+      }
+
+      const orgResolution = resolveRequestOrg(request, auth.principal.orgId);
+      if (!orgResolution.ok) {
+        writeJson(response, 403, { error: orgResolution.error });
+        return;
+      }
+
+      if (request.method !== "POST") {
+        writeJson(response, 405, { error: "Method not allowed" });
+        return;
+      }
+
+      await handleMediaUploadRequest(request, response, {
+        orgId: orgResolution.orgId,
+        requestOrigin: resolveRequestOrigin(request)
+      });
+      return;
+    }
+
+    const mediaLookup = parseMediaPath(url.pathname);
+    if (mediaLookup) {
+      const auth = authenticate(request, tokenMap);
+      if (!auth.ok) {
+        writeJson(response, auth.status, { error: auth.error });
+        return;
+      }
+
+      const orgResolution = resolveRequestOrg(request, auth.principal.orgId);
+      if (!orgResolution.ok) {
+        writeJson(response, 403, { error: orgResolution.error });
+        return;
+      }
+
+      if (mediaLookup.orgId !== orgResolution.orgId) {
+        writeJson(response, 403, { error: "Cross-org access denied for requested media path" });
+        return;
+      }
+
+      if (request.method !== "GET") {
+        writeJson(response, 405, { error: "Method not allowed" });
+        return;
+      }
+
+      await handleMediaReadRequest(response, {
+        orgId: orgResolution.orgId,
+        mediaFileName: mediaLookup.mediaFileName
+      });
       return;
     }
 
@@ -314,6 +372,79 @@ async function handleProviderExtractionRequest(request, response) {
   } catch (error) {
     handleProviderError(response, error);
   }
+}
+
+async function handleMediaUploadRequest(request, response, { orgId, requestOrigin }) {
+  let payload;
+  try {
+    payload = await readJsonBody(request);
+  } catch (error) {
+    writeJson(response, 400, { error: error.message });
+    return;
+  }
+
+  const parsedMedia = parseMediaUploadPayload(payload);
+  if (!parsedMedia.ok) {
+    writeJson(response, 422, { error: parsedMedia.error });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  const mediaId = createMediaId();
+  const mediaFileName = `${mediaId}.${parsedMedia.extension}`;
+  const orgMediaDirectory = resolve(mediaDirectory, orgId);
+  const mediaPath = resolve(orgMediaDirectory, mediaFileName);
+  if (!isWithinDirectory(mediaPath, orgMediaDirectory)) {
+    writeJson(response, 500, { error: "Media path resolution failed" });
+    return;
+  }
+
+  try {
+    await mkdir(orgMediaDirectory, { recursive: true });
+    await writeFile(mediaPath, parsedMedia.content);
+  } catch {
+    writeJson(response, 503, { error: "Media upload persistence failed" });
+    return;
+  }
+
+  const mediaUrl = `${requestOrigin}/api/media/${encodeURIComponent(orgId)}/${encodeURIComponent(mediaFileName)}`;
+
+  writeJson(response, 200, {
+    media: {
+      id: mediaId,
+      orgId,
+      url: mediaUrl,
+      mimeType: parsedMedia.mimeType,
+      fileName: parsedMedia.fileName,
+      bytes: parsedMedia.content.length,
+      width: parsedMedia.width,
+      height: parsedMedia.height,
+      createdAt: now
+    }
+  });
+}
+
+async function handleMediaReadRequest(response, { orgId, mediaFileName }) {
+  const mediaPath = resolve(mediaDirectory, orgId, mediaFileName);
+  const orgMediaDirectory = resolve(mediaDirectory, orgId);
+  if (!isWithinDirectory(mediaPath, orgMediaDirectory)) {
+    writeJson(response, 404, { error: "Media not found" });
+    return;
+  }
+
+  let content;
+  try {
+    content = await readFile(mediaPath);
+  } catch {
+    writeJson(response, 404, { error: "Media not found" });
+    return;
+  }
+
+  response.writeHead(200, {
+    "Content-Type": mediaMimeTypeFromFileName(mediaFileName),
+    "Cache-Control": "private, max-age=86400"
+  });
+  response.end(content);
 }
 
 async function handleJobSendRequest(request, response, { orgId, jobId }) {
@@ -785,6 +916,24 @@ function parseJobSendId(pathname) {
   return decodeURIComponent(match[1]);
 }
 
+function parseMediaPath(pathname) {
+  const match = /^\/api\/media\/([^/]+)\/([^/]+)$/.exec(pathname);
+  if (!match) {
+    return null;
+  }
+
+  const orgId = sanitizeOrgId(decodeURIComponent(match[1]));
+  const mediaFileName = sanitizeMediaFileName(decodeURIComponent(match[2]));
+  if (!orgId || !mediaFileName) {
+    return null;
+  }
+
+  return {
+    orgId,
+    mediaFileName
+  };
+}
+
 function readPort(value) {
   const parsed = Number(value);
   if (!Number.isFinite(parsed) || parsed <= 0) {
@@ -797,6 +946,15 @@ function readRequestBodyLimit(value) {
   const parsed = Number(value);
   if (!Number.isFinite(parsed) || parsed < 100_000 || parsed > 50_000_000) {
     return 12_000_000;
+  }
+
+  return Math.floor(parsed);
+}
+
+function readMediaUploadLimit(value) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 50_000 || parsed > 25_000_000) {
+    return 8_000_000;
   }
 
   return Math.floor(parsed);
@@ -1400,7 +1558,7 @@ function normalizePhotos(value) {
     }
 
     const name = sanitizeString(item.name, 256);
-    const url = sanitizeString(item.url, 2_000);
+    const url = sanitizePhotoUrl(item.url);
     if (!name || !url) {
       continue;
     }
@@ -1409,6 +1567,27 @@ function normalizePhotos(value) {
   }
 
   return normalized;
+}
+
+function sanitizePhotoUrl(value) {
+  const url = sanitizeString(value, 2_000);
+  if (!url) {
+    return null;
+  }
+
+  if (isDeviceLocalPhotoUrl(url)) {
+    return null;
+  }
+
+  if (!/^https?:\/\//i.test(url)) {
+    return null;
+  }
+
+  return url;
+}
+
+function isDeviceLocalPhotoUrl(url) {
+  return /^(?:file|content|ph|assets-library|blob):/i.test(url);
 }
 
 function normalizeDelivery(value) {
@@ -1487,6 +1666,211 @@ function normalizeDeliveryAttempts(value) {
   }
 
   return normalized;
+}
+
+function parseMediaUploadPayload(payload) {
+  if (!payload || typeof payload !== "object") {
+    return {
+      ok: false,
+      error: "Media upload requires a JSON payload"
+    };
+  }
+
+  const base64Input = sanitizeString(payload.imageBase64, 20_000_000);
+  if (!base64Input) {
+    return {
+      ok: false,
+      error: "Media upload requires imageBase64"
+    };
+  }
+
+  const extracted = extractBase64Payload(base64Input);
+  if (!extracted.base64) {
+    return {
+      ok: false,
+      error: "Media upload imageBase64 must be valid base64 content"
+    };
+  }
+
+  const mimeType = resolveMediaMimeType(payload.mimeType, extracted.mimeTypeFromDataUrl);
+  if (!mimeType) {
+    return {
+      ok: false,
+      error: "Media upload mimeType is unsupported"
+    };
+  }
+
+  const extension = mediaExtensionForMimeType(mimeType);
+  if (!extension) {
+    return {
+      ok: false,
+      error: "Media upload mimeType is unsupported"
+    };
+  }
+
+  let content;
+  try {
+    content = Buffer.from(extracted.base64, "base64");
+  } catch {
+    return {
+      ok: false,
+      error: "Media upload imageBase64 could not be decoded"
+    };
+  }
+
+  if (!Buffer.isBuffer(content) || content.length === 0) {
+    return {
+      ok: false,
+      error: "Media upload imageBase64 did not decode to file content"
+    };
+  }
+
+  if (content.length > mediaUploadByteLimit) {
+    return {
+      ok: false,
+      error: `Media upload exceeds byte limit (${mediaUploadByteLimit})`
+    };
+  }
+
+  return {
+    ok: true,
+    mimeType,
+    extension,
+    fileName: sanitizeMediaOriginalFileName(payload.fileName, extension),
+    width: sanitizePositiveInteger(payload.width),
+    height: sanitizePositiveInteger(payload.height),
+    content
+  };
+}
+
+function extractBase64Payload(value) {
+  const trimmed = sanitizeString(value, 20_000_000);
+  if (!trimmed) {
+    return {
+      base64: null,
+      mimeTypeFromDataUrl: null
+    };
+  }
+
+  const dataUrlMatch = /^data:([a-z0-9./+-]+);base64,(.+)$/i.exec(trimmed);
+  const raw = dataUrlMatch ? dataUrlMatch[2] : trimmed;
+  const base64 = raw.replace(/\s+/g, "");
+  if (!base64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) {
+    return {
+      base64: null,
+      mimeTypeFromDataUrl: null
+    };
+  }
+
+  return {
+    base64,
+    mimeTypeFromDataUrl: dataUrlMatch ? sanitizeString(dataUrlMatch[1], 128) : null
+  };
+}
+
+function resolveMediaMimeType(payloadMimeType, dataUrlMimeType) {
+  const candidate = sanitizeString(payloadMimeType, 128) || sanitizeString(dataUrlMimeType, 128);
+  if (!candidate) {
+    return null;
+  }
+
+  const normalized = candidate.toLowerCase();
+  if (normalized === "image/jpg") {
+    return "image/jpeg";
+  }
+
+  return mediaExtensionForMimeType(normalized) ? normalized : null;
+}
+
+function mediaExtensionForMimeType(mimeType) {
+  switch (mimeType) {
+    case "image/jpeg":
+      return "jpg";
+    case "image/png":
+      return "png";
+    case "image/webp":
+      return "webp";
+    default:
+      return null;
+  }
+}
+
+function mediaMimeTypeFromFileName(fileName) {
+  const normalized = sanitizeMediaFileName(fileName);
+  if (!normalized) {
+    return "application/octet-stream";
+  }
+
+  if (normalized.endsWith(".jpg") || normalized.endsWith(".jpeg")) {
+    return "image/jpeg";
+  }
+  if (normalized.endsWith(".png")) {
+    return "image/png";
+  }
+  if (normalized.endsWith(".webp")) {
+    return "image/webp";
+  }
+  return "application/octet-stream";
+}
+
+function sanitizeMediaOriginalFileName(value, extension) {
+  const fallback = `upload-${Date.now()}.${extension}`;
+  const raw = sanitizeString(value, 256);
+  if (!raw) {
+    return fallback;
+  }
+
+  const cleaned = raw
+    .replace(/[^A-Za-z0-9._-]/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^\.+/, "")
+    .slice(0, 256);
+
+  if (!cleaned) {
+    return fallback;
+  }
+
+  if (cleaned.toLowerCase().endsWith(`.${extension}`)) {
+    return cleaned;
+  }
+
+  return `${cleaned}.${extension}`;
+}
+
+function sanitizeMediaFileName(value) {
+  const raw = sanitizeString(value, 256);
+  if (!raw) {
+    return null;
+  }
+
+  if (raw.includes("/") || raw.includes("\\") || raw.includes("..")) {
+    return null;
+  }
+
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(raw)) {
+    return null;
+  }
+
+  return raw;
+}
+
+function createMediaId() {
+  return randomBytes(12).toString("hex");
+}
+
+function resolveRequestOrigin(request) {
+  const host = sanitizeString(request.headers?.host, 512) || "localhost";
+  const forwardedProto = sanitizeString(request.headers?.["x-forwarded-proto"], 32);
+  const protocol = sanitizeString(forwardedProto?.split(",")[0], 16)
+    || (request.socket?.encrypted ? "https" : "http");
+
+  return `${protocol.toLowerCase()}://${host}`;
+}
+
+function isWithinDirectory(targetPath, rootPath) {
+  const normalizedTarget = resolve(targetPath).toLowerCase();
+  const normalizedRoot = resolve(rootPath).toLowerCase();
+  return normalizedTarget === normalizedRoot || normalizedTarget.startsWith(`${normalizedRoot}${sep}`);
 }
 
 function sanitizeStatus(value) {

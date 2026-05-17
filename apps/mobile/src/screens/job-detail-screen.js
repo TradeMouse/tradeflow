@@ -16,6 +16,7 @@ export function JobDetailScreen({
   job,
   approving,
   errorText,
+  mediaHeaders,
   onBack,
   onRefresh,
   onApprove,
@@ -55,6 +56,17 @@ export function JobDetailScreen({
     const photos = Array.isArray(job.photos) ? job.photos : [];
     return photos.length > 0 ? photos[photos.length - 1] : null;
   }, [job.photos]);
+  const photoSource = useMemo(() => {
+    if (!latestPhoto?.url) {
+      return null;
+    }
+
+    const headers =
+      mediaHeaders && typeof mediaHeaders === "object" ? { ...mediaHeaders } : undefined;
+    return headers
+      ? { uri: latestPhoto.url, headers }
+      : { uri: latestPhoto.url };
+  }, [latestPhoto?.url, mediaHeaders]);
 
   const canApprove = job.status === "ready_for_review";
   const captureDisabled = approving || processingCapture || recordingBusy || captureBusy;
@@ -93,8 +105,8 @@ export function JobDetailScreen({
 
       recordingRef.current = created.recording;
       setIsRecording(true);
-    } catch (error) {
-      setCaptureErrorText(error?.message || "Could not start audio recording.");
+    } catch {
+      setCaptureErrorText("Could not start audio recording. Check microphone permission and retry.");
       setIsRecording(false);
       await Audio.setAudioModeAsync({ allowsRecordingIOS: false }).catch(() => {});
     } finally {
@@ -129,11 +141,11 @@ export function JobDetailScreen({
         mimeType: inferAudioMimeType(uri),
         durationMillis: Number(status?.durationMillis || 0)
       });
-    } catch (error) {
+    } catch {
       recordingRef.current = null;
       setIsRecording(false);
       await Audio.setAudioModeAsync({ allowsRecordingIOS: false }).catch(() => {});
-      setCaptureErrorText(error?.message || "Could not stop/process audio recording.");
+      setCaptureErrorText("Could not process voice recording. Try recording again.");
     } finally {
       setRecordingBusy(false);
     }
@@ -173,8 +185,8 @@ export function JobDetailScreen({
         width: Number(asset.width || 0),
         height: Number(asset.height || 0)
       });
-    } catch (error) {
-      setCaptureErrorText(error?.message || "Could not capture photo.");
+    } catch {
+      setCaptureErrorText("Could not capture photo. Check camera permission and retry.");
     } finally {
       setCaptureBusy(false);
     }
@@ -214,8 +226,8 @@ export function JobDetailScreen({
         width: Number(asset.width || 0),
         height: Number(asset.height || 0)
       });
-    } catch (error) {
-      setCaptureErrorText(error?.message || "Could not select photo.");
+    } catch {
+      setCaptureErrorText("Could not select photo. Check photo permission and retry.");
     } finally {
       setCaptureBusy(false);
     }
@@ -342,9 +354,9 @@ export function JobDetailScreen({
           </Pressable>
         </View>
 
-        {latestPhoto?.url ? (
+        {photoSource ? (
           <View style={styles.photoPreviewWrap}>
-            <Image source={{ uri: latestPhoto.url }} style={styles.photoPreview} />
+            <Image source={photoSource} style={styles.photoPreview} />
             <Text style={styles.bodyTextMuted}>{latestPhoto.name || "Latest photo"}</Text>
           </View>
         ) : null}

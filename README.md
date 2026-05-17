@@ -56,7 +56,7 @@ Slice 2 implementation is complete in code. Automated tests are passing; remaini
 1. Request runtime permission for microphone.
 2. Capture voice note and prepare backend payload (`audioBase64`, `mimeType`).
 3. Request runtime permission for camera/photo library.
-4. Capture/select photos and attach to job payload.
+4. Capture/select photos, upload to backend media endpoint, and attach returned backend media URL to job payload.
 5. Run backend-authoritative processing/review path, then approve/send.
 
 ### Permission handling notes
@@ -81,8 +81,9 @@ Slice 2 implementation is complete in code. Automated tests are passing; remaini
 
 Automated verification complete:
 
-- `node --test tests/mobile-tradeflow-client.test.js` passed (`7/7`).
-- `node --test tests/*.test.js` passed (`93/93`).
+- `node --test tests/mobile-tradeflow-client.test.js` passed (`8/8`).
+- `node --test tests/mobile-ui-error-sanitization.test.js` passed (`4/4`).
+- `node --test tests/*.test.js` passed (`102/102`).
 
 Runtime command evidence from T-092 (2026-05-16):
 
@@ -244,7 +245,7 @@ npm test
 node --test tests/*.test.js
 ```
 
-Most recent verification run (2026-05-16): `node --test tests/*.test.js` passed (93/93), including provider contract coverage, backend send endpoint integration coverage, mobile approve/send contract coverage, and mobile capture pipeline contract coverage. Phase 3 closure evidence is recorded in `docs/PHASE3_PROVIDER_SLO.md` and `docs/PHASE3_LIVE_ROLLOUT_CHECKLIST.md`; current P0 focus is completing manual runtime validation for Phase 4 mobile capture flow.
+Most recent verification run (2026-05-16): `node --test tests/*.test.js` passed (102/102), including provider contract coverage, backend send/media endpoint integration coverage, mobile approve/send/media-upload contract coverage, and mobile capture pipeline contract coverage. Phase 3 closure evidence is recorded in `docs/PHASE3_PROVIDER_SLO.md` and `docs/PHASE3_LIVE_ROLLOUT_CHECKLIST.md`; current P0 focus is completing manual runtime validation for Phase 4 mobile capture flow.
 
 ### Run backend scaffold
 
