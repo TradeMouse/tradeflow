@@ -221,6 +221,133 @@ function Write-ReachabilityDiagnostics {
   Write-Host "       Get-ChildItem Env:HTTP_PROXY,Env:HTTPS_PROXY,Env:NO_PROXY,Env:NODE_EXTRA_CA_CERTS"
 }
 
+function Invoke-AdbCapture {
+  param(
+    [string]$AdbPath,
+    [string]$Serial,
+    [string[]]$Arguments
+  )
+
+  $fullArgs = @()
+  if (-not [string]::IsNullOrWhiteSpace($Serial)) {
+    $fullArgs += '-s'
+    $fullArgs += $Serial
+  }
+  $fullArgs += $Arguments
+
+  $outputLines = @(& $AdbPath @fullArgs 2>&1)
+  $exitCode = $LASTEXITCODE
+  $outputText = ($outputLines | ForEach-Object { "$_" }) -join "`n"
+  return [PSCustomObject]@{
+    ExitCode = $exitCode
+    OutputText = $outputText.Trim()
+  }
+}
+
+function Normalize-AdbValue {
+  param([string]$Value)
+
+  if ($null -eq $Value) {
+    return ''
+  }
+
+  return (($Value -replace "`r", '') -replace "`n", '').Trim().ToLowerInvariant()
+}
+
+function Write-PackageServiceDiagnostics {
+  param(
+    [string]$Serial,
+    [string]$Classification,
+    [string]$Detail,
+    [string]$AvdNameValue
+  )
+
+  Write-Host "[FAIL] Android package-service readiness gate failed." -ForegroundColor Red
+  Write-Host "[FAIL] Classification: $Classification" -ForegroundColor Red
+  Write-Host "[FAIL] Device: $Serial" -ForegroundColor Red
+  Write-Host "[FAIL] Detail: $Detail" -ForegroundColor Red
+  Write-Host "[INFO] Readiness remediation commands:" -ForegroundColor Yellow
+  Write-Host "       & '$adbCmd' '-s' '$Serial' 'shell' 'getprop' 'sys.boot_completed'"
+  Write-Host "       & '$adbCmd' '-s' '$Serial' 'shell' 'getprop' 'dev.bootcomplete'"
+  Write-Host "       & '$adbCmd' '-s' '$Serial' 'shell' 'getprop' 'init.svc.bootanim'"
+  Write-Host "       & '$adbCmd' '-s' '$Serial' 'shell' 'service' 'list' | findstr /i package"
+  Write-Host "       & '$adbCmd' '-s' '$Serial' 'shell' 'cmd' 'package' 'list' 'packages' '--user' '0'"
+  Write-Host "       & '$adbCmd' '-s' '$Serial' 'emu' 'kill'"
+  Write-Host "       & '$emulatorCmd' '-avd' '$AvdNameValue' '-no-snapshot-load'"
+}
+
+function Wait-ForPackageServiceReady {
+  param(
+    [string]$AdbPath,
+    [string]$Serial,
+    [int]$TimeoutSeconds = 180,
+    [int]$PollIntervalSeconds = 5
+  )
+
+  $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+  $lastDetail = 'Package service readiness probes have not succeeded yet.'
+
+  while ((Get-Date) -lt $deadline) {
+    $waitProbe = Invoke-AdbCapture -AdbPath $AdbPath -Serial $Serial -Arguments @('wait-for-device')
+    if ($waitProbe.ExitCode -ne 0) {
+      $lastDetail = "adb wait-for-device failed (exit code $($waitProbe.ExitCode))."
+      Start-Sleep -Seconds $PollIntervalSeconds
+      continue
+    }
+
+    $sysBootProbe = Invoke-AdbCapture -AdbPath $AdbPath -Serial $Serial -Arguments @('shell', 'getprop', 'sys.boot_completed')
+    $devBootProbe = Invoke-AdbCapture -AdbPath $AdbPath -Serial $Serial -Arguments @('shell', 'getprop', 'dev.bootcomplete')
+    $bootAnimProbe = Invoke-AdbCapture -AdbPath $AdbPath -Serial $Serial -Arguments @('shell', 'getprop', 'init.svc.bootanim')
+
+    if ($sysBootProbe.ExitCode -ne 0 -or $devBootProbe.ExitCode -ne 0 -or $bootAnimProbe.ExitCode -ne 0) {
+      $lastDetail = "Boot property probes failed (sys:$($sysBootProbe.ExitCode), dev:$($devBootProbe.ExitCode), bootanim:$($bootAnimProbe.ExitCode))."
+      Start-Sleep -Seconds $PollIntervalSeconds
+      continue
+    }
+
+    $sysBoot = Normalize-AdbValue -Value $sysBootProbe.OutputText
+    $devBoot = Normalize-AdbValue -Value $devBootProbe.OutputText
+    $bootAnim = Normalize-AdbValue -Value $bootAnimProbe.OutputText
+    if ($sysBoot -ne '1' -or $devBoot -ne '1' -or $bootAnim -ne 'stopped') {
+      $lastDetail = "Boot properties not ready (sys.boot_completed='$sysBoot', dev.bootcomplete='$devBoot', init.svc.bootanim='$bootAnim')."
+      Start-Sleep -Seconds $PollIntervalSeconds
+      continue
+    }
+
+    $serviceListProbe = Invoke-AdbCapture -AdbPath $AdbPath -Serial $Serial -Arguments @('shell', 'service', 'list')
+    if ($serviceListProbe.ExitCode -ne 0) {
+      $lastDetail = "service list probe failed (exit code $($serviceListProbe.ExitCode))."
+      Start-Sleep -Seconds $PollIntervalSeconds
+      continue
+    }
+
+    $serviceList = $serviceListProbe.OutputText
+    if ($serviceList -notmatch '(?im)\bpackage:\s') {
+      $lastDetail = "Package service is not visible in service list output yet."
+      Start-Sleep -Seconds $PollIntervalSeconds
+      continue
+    }
+
+    $packageListProbe = Invoke-AdbCapture -AdbPath $AdbPath -Serial $Serial -Arguments @('shell', 'cmd', 'package', 'list', 'packages', '--user', '0')
+    if ($packageListProbe.ExitCode -ne 0) {
+      $lastDetail = "cmd package list packages --user 0 failed (exit code $($packageListProbe.ExitCode))."
+      Start-Sleep -Seconds $PollIntervalSeconds
+      continue
+    }
+
+    return @{
+      Success = $true
+      Detail = "Boot properties and package service probes passed for device '$Serial'."
+    }
+  }
+
+  return @{
+    Success = $false
+    Classification = 'PACKAGE_SERVICE_NOT_READY'
+    Detail = "$lastDetail Timed out after $TimeoutSeconds second(s)."
+  }
+}
+
 function Test-TcpPort {
   param(
     [string]$HostName,
@@ -415,8 +542,9 @@ $requiredSystemImagePackage = 'system-images;android-34;google_apis;x86_64'
 $requiredSystemImagePath = Join-Path $androidSdkRoot 'system-images\android-34\google_apis\x86_64'
 $repoAndroidUserHome = Join-Path $repoRoot '.android'
 $repoAndroidAvdHome = Join-Path $repoAndroidUserHome 'avd'
+$packageServiceTimeoutSeconds = 180
 
-Write-Stage "Stage 1/5: Configure local runtime paths"
+Write-Stage "Stage 1/6: Configure local runtime paths"
 Ensure-PathExists -PathValue $repoRoot -Label 'Repository root'
 Ensure-PathExists -PathValue $nodeCmd -Label 'Local Node executable'
 Ensure-PathExists -PathValue $npmCmd -Label 'Local npm executable'
@@ -452,14 +580,14 @@ Write-Host "[PASS] ANDROID_SDK_ROOT: $env:ANDROID_SDK_ROOT"
 Write-Host "[PASS] ANDROID_USER_HOME: $env:ANDROID_USER_HOME"
 Write-Host "[PASS] ANDROID_AVD_HOME: $env:ANDROID_AVD_HOME"
 
-Write-Stage "Stage 2/5: Run runtime preflight"
+Write-Stage "Stage 2/6: Run runtime preflight"
 Push-Location $repoRoot
 try {
   Invoke-Checked -Label 'runtime preflight' -Command {
     & $npmCmd '--prefix' 'apps/mobile' 'run' 'runtime:preflight'
   } -FailureReason 'Runtime preflight failed. Resolve preflight FAIL entries before launching Android'
 
-  Write-Stage "Stage 3/5: Ensure emulator readiness"
+  Write-Stage "Stage 3/6: Ensure emulator readiness"
   Invoke-Checked -Label 'adb start-server' -Command {
     & $adbCmd 'start-server'
   } -FailureReason 'Failed to start adb server'
@@ -562,7 +690,7 @@ try {
     Write-Host "[PASS] Emulator ready: $readyDevice" -ForegroundColor Green
   }
 
-  Write-Stage "Stage 4/5: Validate Expo API reachability"
+  Write-Stage "Stage 4/6: Validate Expo API reachability"
   $expoEndpoint = 'https://api.expo.dev/v2/sdks/51.0.0/native-modules'
   $reachability = Test-ExpoApiReachability -Endpoint $expoEndpoint -TimeoutSeconds 15
   $launchOffline = $false
@@ -579,7 +707,15 @@ try {
     }
   }
 
-  Write-Stage "Stage 5/5: Launch Expo Android"
+  Write-Stage "Stage 5/6: Validate package service readiness"
+  $packageReadiness = Wait-ForPackageServiceReady -AdbPath $adbCmd -Serial $readyDevice -TimeoutSeconds $packageServiceTimeoutSeconds -PollIntervalSeconds 5
+  if (-not $packageReadiness.Success) {
+    Write-PackageServiceDiagnostics -Serial $readyDevice -Classification $packageReadiness.Classification -Detail $packageReadiness.Detail -AvdNameValue $AvdName
+    Fail-AndExit "$($packageReadiness.Classification): $($packageReadiness.Detail)"
+  }
+  Write-Host "[PASS] Package service readiness: $($packageReadiness.Detail)" -ForegroundColor Green
+
+  Write-Stage "Stage 6/6: Launch Expo Android"
   if ($launchOffline) {
     Invoke-Checked -Label "expo android launch offline (port $Port)" -Command {
       & $npmCmd '--prefix' 'apps/mobile' 'run' 'android' '--' '--offline' '--port' "$Port"

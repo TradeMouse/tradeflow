@@ -362,3 +362,138 @@ Validation result:
 - Baseline (`android:local`) first blocker: missing AVD (`tradeflow_api34`) in current launcher context.
 - With `-AutoProvisionAvd`, missing-AVD blocker is cleared and the next first blocker is network reachability classification:
   - `TCP_443_FAILURE` to Expo API endpoint.
+
+## T-131 Tester Execution (2026-05-16)
+
+### Commands Run (Required Order)
+
+1. `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run runtime:preflight`
+2. `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local`
+3. `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local -- -AutoProvisionAvd`
+
+### Command Outcomes
+
+#### 1) `runtime:preflight`
+
+- Exit code: `1`
+- Stage progression: N/A (standalone preflight script run)
+- First failure/classification:
+  - `[FAIL] npm: Not available ... EPERM ... nodejs-portable`
+  - `[FAIL] Android SDK env: Neither ANDROID_HOME nor ANDROID_SDK_ROOT is set on Windows.`
+  - `[FAIL] adb: spawnSync adb ENOENT`
+  - No launcher stage classification token emitted in this command path.
+
+#### 2) `android:local`
+
+- Exit code: `1`
+- Stage progression:
+  - Stage 1/5 Configure local runtime paths: `[PASS]`
+  - Stage 2/5 Run runtime preflight: `[PASS]`
+  - Stage 3/5 Ensure emulator readiness: `[PASS]` (reused running emulator `emulator-5554`)
+  - Stage 4/5 Validate Expo API reachability: `[FAIL]`
+- First failure/classification:
+  - `[FAIL] Classification: TCP_443_FAILURE`
+  - Endpoint: `https://api.expo.dev/v2/sdks/51.0.0/native-modules`
+
+#### 3) `android:local -- -AutoProvisionAvd`
+
+- Exit code: `1`
+- Stage progression:
+  - Stage 1/5 Configure local runtime paths: `[PASS]`
+  - Stage 2/5 Run runtime preflight: `[PASS]`
+  - Stage 3/5 Ensure emulator readiness: `[PASS]` (reused running emulator `emulator-5554`)
+  - Stage 4/5 Validate Expo API reachability: `[FAIL]`
+- First failure/classification:
+  - `[FAIL] Classification: TCP_443_FAILURE`
+  - Endpoint: `https://api.expo.dev/v2/sdks/51.0.0/native-modules`
+
+### T-131 Blocker Verdict
+
+- Standalone preflight command currently fails first in this shell due to missing Android env + `adb` path and npm portable `EPERM` path resolution.
+- Launcher paths (`android:local` with and without `-AutoProvisionAvd`) set env internally and consistently fail first at Stage 4 reachability with `TCP_443_FAILURE`.
+
+## T-134 Tester Execution (2026-05-16)
+
+### Commands Run
+
+1. `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local`
+2. `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local -- -AutoProvisionAvd`
+3. `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local -- -AutoProvisionAvd -OfflineFallback` (debug path)
+
+### Command Outcomes
+
+#### 1) `android:local`
+
+- Exit code: `1`
+- Stage progression:
+  - Stage 1/6: `[PASS]`
+  - Stage 2/6: `[PASS]`
+  - Stage 3/6: `[PASS]` (reused running emulator `emulator-5554`)
+  - Stage 4/6: `[FAIL]`
+- First failure/classification:
+  - `[FAIL] Classification: TCP_443_FAILURE`
+  - Endpoint: `https://api.expo.dev/v2/sdks/51.0.0/native-modules`
+
+#### 2) `android:local -- -AutoProvisionAvd`
+
+- Exit code: `1`
+- Stage progression:
+  - Stage 1/6: `[PASS]`
+  - Stage 2/6: `[PASS]`
+  - Stage 3/6: `[PASS]` (reused running emulator `emulator-5554`)
+  - Stage 4/6: `[FAIL]`
+- First failure/classification:
+  - `[FAIL] Classification: TCP_443_FAILURE`
+  - Endpoint: `https://api.expo.dev/v2/sdks/51.0.0/native-modules`
+
+#### 3) `android:local -- -AutoProvisionAvd -OfflineFallback` (debug)
+
+- Exit code: `1`
+- Stage progression:
+  - Stage 1/6: `[PASS]`
+  - Stage 2/6: `[PASS]`
+  - Stage 3/6: `[PASS]` (reused running emulator `emulator-5554`)
+  - Stage 4/6: `[FAIL] Classification: TCP_443_FAILURE`, then fallback continues
+  - Stage 5/6: `[PASS] Package service readiness`
+  - Stage 6/6: `[FAIL]` Expo offline launch
+- First failure/classification:
+  - First classified blocker remains `TCP_443_FAILURE` at Stage 4.
+  - Final Stage 6 failure after fallback: `CommandError: Expo Go is not installed on device ""` (device serial missing in Expo log line).
+
+### PACKAGE_SERVICE_NOT_READY Check
+
+- `PACKAGE_SERVICE_NOT_READY` did not appear in this run.
+- Stage 5 readiness gate executed and passed under offline-fallback flow, indicating the new readiness check is active and prevented immediate package-service race failure in this sample.
+
+### T-134 Verdict
+
+- Post-`T-133` first blocker chain remains:
+  - default and auto-provision paths stop first at Stage 4 reachability classification `TCP_443_FAILURE`,
+  - debug fallback can pass Stage 5 readiness but still fails Stage 6 because Expo Go is not installed for the target session.
+
+## T-135 Tester Execution (2026-05-16)
+
+### Evidence Capture Attempts
+
+1. Runtime/launcher evidence from `T-134` debug path:
+   - Reached Stage 5/6 and passed package-service readiness checks.
+   - Reached Stage 6/6 Expo launch but failed before in-app interaction due to missing Expo Go.
+2. Non-interactive flow/metadata evidence via automated tests:
+   - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\node.exe --test tests/mobile-tradeflow-client.test.js tests/backend-provider-endpoints.integration.test.js`
+   - Result: `47/47` passing.
+   - Includes coverage for:
+     - mobile approve/send flow orchestration,
+     - send endpoint persistence of delivery metadata,
+     - idempotent send behavior and persisted delivery attempts.
+
+### What Remains Manual-Only
+
+- Permission behavior evidence (microphone/camera/photo permissions) requires interactive device/emulator app session.
+- Full UI end-to-end proof (`capture -> transcribe -> extract -> review -> approve/send`) requires Expo client installed and interactive runtime (cannot be validated from current non-interactive launcher output alone).
+- In-app delivery metadata visibility confirmation requires running app UI and job detail views.
+- iOS manual runtime validation remains macOS/Xcode dependent.
+
+### T-135 Verdict
+
+- Captured all non-interactive evidence currently available (launcher stages + automated approve/send/delivery metadata tests).
+- Manual closeout evidence is still blocked on interactive mobile runtime prerequisites (Expo Go/device session) and macOS/Xcode for iOS.

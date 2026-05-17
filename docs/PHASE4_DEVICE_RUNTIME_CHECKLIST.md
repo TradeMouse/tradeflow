@@ -144,7 +144,9 @@ Behavior:
 3. If a physical Android device is already in `adb devices` with state `device`, launcher bypasses AVD-required flow and continues.
 4. Default behavior is fail-closed: if reachability to `https://api.expo.dev/v2/sdks/51.0.0/native-modules` fails, launch exits with a classified reason.
 5. Use classification output to differentiate DNS/TCP/TLS/HTTP failures before retrying launch.
-6. Latest tester evidence (`T-129`) verifies the current blocker chain: default `android:local` fails first at missing AVD (`tradeflow_api34` not found), and controlled `-AutoProvisionAvd` clears that path then fails at Stage 4 reachability classification `TCP_443_FAILURE`.
+6. Latest combined evidence (`T-131` through `T-135` + ENGINEER elevated verification) shows context-split blockers:
+   - non-escalated/sandbox context: Stage 4 first blocker remains `TCP_443_FAILURE` to `https://api.expo.dev/v2/sdks/51.0.0/native-modules`.
+   - elevated host context with controlled `-AutoProvisionAvd`: Stage 4 PASS (`HTTP 200`) and Stage 5 PASS (package service ready), then Stage 6 fails during Expo Go APK fetch with `ECONNRESET` (`https://d1ahtucjixef4r.cloudfront.net/Exponent-2.31.2.apk`).
 
 Optional AVD provisioning assist:
 
@@ -194,8 +196,8 @@ Expected pass indicators:
 Fail indicators:
 - `Failed to resolve the Android SDK path`
 - `adb` not found / no connected device
-- Default-path AVD missing failure: requested AVD `tradeflow_api34` not found
-- Controlled recovery follow-on blocker (`-AutoProvisionAvd`): Expo reachability classification `TCP_443_FAILURE`
+- Non-escalated/sandbox blocker: Expo reachability classification `TCP_443_FAILURE`
+- Elevated host blocker after Stage 4/5 pass: Expo Go APK fetch `ECONNRESET` from CloudFront
 - Expo reachability gate classification (`DNS_RESOLVE_FAILURE`, `TCP_443_FAILURE`, `HTTP_NON_2XX`, `HTTP_TIMEOUT`, `TLS_FETCH_FAILURE`, `HTTP_FETCH_FAILURE`)
 - Metro launch exits with non-zero code
 
@@ -255,6 +257,11 @@ After Android and iOS checks complete, capture pass/fail evidence for:
 3. End-to-end flow: capture -> transcribe -> extract -> review -> approve/send
 4. Delivery metadata visible after `POST /api/jobs/:id/send`
 5. Command used, date/time, platform, and result
+
+Task 3 closure constraint:
+
+1. Automated evidence can confirm backend/mobile contract behavior, but final runtime closeout still requires manual interactive evidence for permission prompts and in-app E2E flow.
+2. iOS interactive evidence still requires macOS + Xcode environment.
 
 Before sharing evidence outside local secure channels, redact:
 

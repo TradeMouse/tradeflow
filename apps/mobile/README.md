@@ -115,9 +115,10 @@ Runtime closeout evidence from T-092 (2026-05-16):
     - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local -- -OfflineFallback`
     - this continues with `expo ... --offline` when the reachability gate fails.
     - use only for local troubleshooting, never as final Phase 4 closeout evidence.
-  - newest tester evidence (`T-129`): default `android:local` fails first at missing AVD (`tradeflow_api34` not found).
-  - `T-129` controlled recovery evidence: `android:local -- -AutoProvisionAvd` clears Stage 3 and reaches Stage 4, then fails with reachability classification `TCP_443_FAILURE` against `https://api.expo.dev/v2/sdks/51.0.0/native-modules`.
-  - optional debug run (`android:local -- -AutoProvisionAvd -OfflineFallback`) advanced past Stage 4 but failed later at Stage 5 (`adb shell pm list packages` non-zero, `Can't find service: package`); this remains non-closeout evidence.
+  - `T-131`/`T-134` non-escalated evidence: default `android:local` and controlled `android:local -- -AutoProvisionAvd` both fail first at Stage 4 with `Classification: TCP_443_FAILURE` to `https://api.expo.dev/v2/sdks/51.0.0/native-modules`.
+  - `T-133` hardening outcome: Stage 5 package-manager readiness gate is active and `PACKAGE_SERVICE_NOT_READY` did not recur in `T-134`.
+  - ENGINEER elevated verification result (post `T-135`): `android:local -- -AutoProvisionAvd` reached Stage 4 PASS (`HTTP 200`) and Stage 5 PASS (package service ready), then Stage 6 failed fetching Expo Go APK with `FetchError ... ECONNRESET` from `https://d1ahtucjixef4r.cloudfront.net/Exponent-2.31.2.apk`.
+  - `T-135` evidence split: automated flow/metadata checks passed (`47/47`), while interactive permission + in-app E2E evidence remains manual-only.
   - latest security posture (`T-126`): conditionally approved with `-AutoProvisionAvd` opt-in only and local toolchain provenance controls still required.
   - local emulator provisioning is complete (`tradeflow_api34`), but persistent emulator/device availability during Expo detection is still inconsistent in this automated environment.
   - fallback sequence for emulator-first/USB/two-terminal modes is documented in `docs/PHASE4_ANDROID_LAUNCH_RESEARCH.md`.
@@ -132,7 +133,9 @@ Remaining manual-closeout actions (T-093):
 4. If `tradeflow_api34` is missing in current host context, rerun with auto-provision:
    - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local -- -AutoProvisionAvd`
    - treat this as controlled recovery only, not standard launch.
-5. Treat blocker chain explicitly: default `android:local` first fails at missing AVD (`tradeflow_api34`), and controlled `-AutoProvisionAvd` runs next fail at Stage 4 reachability (`TCP_443_FAILURE`).
+5. Treat blocker chain by context:
+   - non-escalated/sandbox runs: first blocker is Stage 4 reachability (`TCP_443_FAILURE`).
+   - elevated host run with controlled `-AutoProvisionAvd`: Stage 4/5 pass, then Stage 6 fails on Expo Go APK download (`ECONNRESET`).
 6. Keep reachability gate behavior fail-closed by default; use `-OfflineFallback` only for local debugging.
 7. If Android launch still fails, run fallback sequence from:
    - `docs/PHASE4_ANDROID_LAUNCH_RESEARCH.md`
@@ -153,10 +156,11 @@ Current environment blockers for completing those manual checks:
 
 - stable Android emulator/device attachment is not yet reliable in this automated environment; run emulator interactively (or use a physical device) before `android:local`.
 - default PATH-based npm wrapper can still hit `EPERM`; use workspace-local runtime path.
-- Android launch currently fails first at missing AVD (`tradeflow_api34` not found) on default path; controlled `-AutoProvisionAvd` runs then fail at Stage 4 reachability (`TCP_443_FAILURE`).
+- Android launch blockers are context-split: non-escalated/sandbox runs fail first at Stage 4 reachability (`TCP_443_FAILURE`), while elevated host run with controlled `-AutoProvisionAvd` passes Stage 4/5 and then fails at Stage 6 Expo Go APK fetch (`ECONNRESET`).
 - `-OfflineFallback` also needs Expo Go preinstalled on target and remains debug-only (not final closeout evidence).
 - security posture is conditionally approved (`T-126`): keep TLS/redaction controls, keep `-AutoProvisionAvd` opt-in, and treat local `tools/` binaries as a managed trust boundary until provenance checks are implemented.
 - iOS runtime launch requires macOS + Xcode (non-interactive Windows environment cannot complete this step).
+- Task 3 closeout still depends on manual interactive evidence: permission prompts and full in-app capture->send flow confirmation.
 
 ## Backend contract assumptions
 
