@@ -205,6 +205,7 @@ Practical implication:
 
 - Physical-device LAN URLs like `http://192.168.1.50:4180` are intentionally blocked.
 - Use an HTTPS endpoint (or tunnel) for non-local device testing.
+- For Android emulator local backend testing, configure backend base URL as `http://10.0.2.2:4180` (not `http://localhost:4180`).
 
 ## File map
 

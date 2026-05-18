@@ -248,6 +248,20 @@ Fail indicators:
 - No simulator target available
 - Runtime exits before simulator launch
 
+### 2.3 Confirm mobile backend base URL matches runtime target
+
+In the in-app **Backend Config** screen before manual E2E validation:
+
+1. Android emulator target: set base URL to `http://10.0.2.2:4180`
+2. Physical-device target: set base URL to a non-local `https://` backend endpoint
+3. Keep token/org values aligned with backend defaults (or environment-specific auth values)
+
+Expected pass indicator:
+- Jobs list loads without immediate `Network request failed` warning.
+
+Fail indicator:
+- Runtime logs still show `[tradeflow-mobile][jobs_list] ... "Network request failed"` after save/reload.
+
 ## 3) Final runtime closeout evidence to record
 
 After Android and iOS checks complete, capture pass/fail evidence for:

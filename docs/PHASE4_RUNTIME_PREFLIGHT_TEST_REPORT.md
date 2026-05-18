@@ -601,3 +601,81 @@ Notes:
 - Stage 4 non-elevated fail-closed behavior is unchanged.
 - Elevated Stage 6 now includes deterministic security gating for APK source/integrity before install.
 - Runtime launch can still proceed after successful hash verification and install.
+
+## T-148/T-149 ENGINEER Elevated Runtime + Backend Connectivity Pass (2026-05-17)
+
+### Commands Run
+
+1. Start backend in elevated context:
+   `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/backend run start`
+2. Elevated Android launcher run (with backend process active):
+   `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local -- -AutoProvisionAvd -Port 8104`
+
+### Outcomes
+
+- Backend process started successfully:
+  - `tradeflow backend running at http://localhost:4180`
+  - `persistence file: ...\apps\backend\data\jobs.json`
+- Android launcher stage progression:
+  - Stage 1/6: PASS
+  - Stage 2/6: PASS
+  - Stage 3/6: PASS
+  - Stage 4/6: PASS (`HTTP 200`)
+  - Stage 5/6: PASS
+  - Stage 6/6: PASS path reached (`Expo Go already installed`; Metro started; `Opening exp://... on tradeflow_api34`; `Waiting on http://localhost:8104`)
+- In-app runtime warning still observed:
+  - `WARN  [tradeflow-mobile][jobs_list] {"message":"Network request failed", ...}`
+
+### Interpretation
+
+- Launcher/network/security gates are currently passing in elevated host context.
+- Remaining runtime closeout gap is now app-level backend connectivity/session context during emulator interaction, not Stage 4/Stage 6 launcher failure.
+- Most likely cause in this non-interactive pass: mobile backend config still points to device-local `http://localhost:4180` (emulator-local), which does not route to host backend without explicit emulator-safe URL configuration.
+
+### Required manual follow-up for closeout
+
+1. In mobile **Backend Config** screen (interactive run), set backend base URL to:
+   - emulator: `http://10.0.2.2:4180`
+   - physical device: host LAN HTTPS endpoint per transport policy.
+2. Re-run interactive flow and capture:
+   - permission prompts,
+   - capture -> transcribe -> extract -> review -> approve/send,
+   - delivery metadata visibility after send.
+
+## T-152 ENGINEER Manual Closeout Evidence Pass (2026-05-17)
+
+### Commands Run
+
+1. Backend health/context:
+   - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/backend run start` (already running; confirmed by `GET /health`)
+2. Android runtime launch:
+   - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local -- -AutoProvisionAvd -Port 8112`
+3. Emulator config + evidence collection:
+   - ADB UI automation (`uiautomator dump`) plus backend API verification (`GET/PUT /api/jobs/:id`)
+
+### Outcomes
+
+- Runtime launch state:
+  - Android emulator attached (`emulator-5554`) and Metro reachable on `http://127.0.0.1:8112`.
+  - Launcher process stayed active (long-running dev session); bounded command timed out while runtime remained available.
+- Backend config set in app:
+  - Backend Base URL changed from `http://localhost:4180` to `http://10.0.2.2:4180` and saved.
+- Manual evidence items:
+  - Mic permission prompt: **PASS**
+    - Prompt observed: `Allow Expo Go to record audio?` with allow/deny options.
+  - Camera/photo permission prompt: **PASS**
+    - Prompt observed: `Allow Expo Go to take pictures and record video?` with allow/deny options.
+  - Capture -> transcribe -> extract -> review -> approve/send: **PASS**
+    - Voice capture flow progressed to processed state with:
+      - result text: `Voice note processed (15s). Transcription: transcript_input. Extraction: heuristic_fallback.`
+      - status transition to `ready_for_review` and `Approve + Send` enabled
+      - after approve/send, confirmation alert: `Approved` / `Job approved and send action recorded.`
+      - final status visible in UI: `Status: approved`
+  - Delivery metadata visible after send: **PARTIAL**
+    - Backend persistence: **PASS** (`delivery.status=sent`, `idempotencyKey`, `attempts[0].provider=simulated` present on `GET /api/jobs/manual-evidence-20260517`)
+    - In-app job detail UI visibility: **FAIL** (delivery metadata fields are not rendered in current mobile detail screen)
+
+### Updated Closeout Read
+
+- Android interactive closeout evidence is now captured for permission prompts and end-to-end approve/send flow.
+- Remaining UX gap: mobile job detail does not currently surface delivery metadata after send, even though backend persistence is correct.

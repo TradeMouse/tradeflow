@@ -172,17 +172,20 @@ Concrete remaining actions (manual closeout):
 9. Use `CI=1` environment mode for non-interactive command flow.
 10. Run web check on alternate port:
    - `set CI=1&& npm.cmd --prefix apps/mobile run web -- --port 8082`
-11. After runtime boots, record pass/fail results for:
+11. In interactive mobile runtime, set Backend Config base URL for emulator/device context before end-to-end validation:
+  - Android emulator: `http://10.0.2.2:4180`
+  - Physical device: non-local `https://` backend endpoint
+12. After runtime boots, record pass/fail results for:
   - microphone permission behavior (iOS, Android)
   - photo/camera permission behavior (iOS, Android)
   - capture -> transcribe -> extract -> review -> approve/send
   - delivery metadata visibility after `POST /api/jobs/:id/send`
-12. Run iOS runtime checks on macOS/Xcode and capture equivalent permission + E2E evidence.
-13. Keep Task 3 manual-only evidence explicit and pending until interactive runtime is available:
+13. Run iOS runtime checks on macOS/Xcode and capture equivalent permission + E2E evidence.
+14. Keep Task 3 manual-only evidence explicit and pending until interactive runtime is available:
   - permission prompts (microphone + camera/photo)
   - full in-app capture -> transcribe -> extract -> review -> approve/send flow
   - in-app delivery metadata visibility confirmation after send
-14. Before sharing logs/evidence outside local secure channels, redact usernames, device serials, and machine-specific paths.
+15. Before sharing logs/evidence outside local secure channels, redact usernames, device serials, and machine-specific paths.
 
 Environment prerequisites to clear before final manual closeout:
 
