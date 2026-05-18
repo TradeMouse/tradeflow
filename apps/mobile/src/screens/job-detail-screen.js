@@ -11,6 +11,7 @@ import {
 } from "react-native";
 import { Audio } from "expo-av";
 import * as ImagePicker from "expo-image-picker";
+import { buildDeliveryMetadataView } from "../ui/delivery-metadata.js";
 
 export function JobDetailScreen({
   job,
@@ -70,6 +71,7 @@ export function JobDetailScreen({
 
   const canApprove = job.status === "ready_for_review";
   const captureDisabled = approving || processingCapture || recordingBusy || captureBusy;
+  const deliveryMetadata = useMemo(() => buildDeliveryMetadataView(job.delivery), [job.delivery]);
 
   async function handleToggleRecording() {
     if (!onProcessVoiceCapture) {
@@ -303,6 +305,24 @@ export function JobDetailScreen({
           value={customerMessage}
         />
       </Section>
+
+      {deliveryMetadata ? (
+        <Section title="Delivery">
+          <Text style={styles.bodyText}>Status: {deliveryMetadata.status}</Text>
+          <Text style={styles.bodyTextMuted}>Channel: {deliveryMetadata.channel}</Text>
+          <Text style={styles.bodyTextMuted}>Recipient: {deliveryMetadata.recipient}</Text>
+          <Text style={styles.bodyTextMuted}>Attempts: {deliveryMetadata.attemptCount}</Text>
+          {deliveryMetadata.lastAttemptAt ? (
+            <Text style={styles.bodyTextMuted}>Last attempt: {deliveryMetadata.lastAttemptAt}</Text>
+          ) : null}
+          {deliveryMetadata.provider ? (
+            <Text style={styles.bodyTextMuted}>Provider: {deliveryMetadata.provider}</Text>
+          ) : null}
+          {deliveryMetadata.idempotencyKey ? (
+            <Text style={styles.bodyTextMuted}>Idempotency key: {deliveryMetadata.idempotencyKey}</Text>
+          ) : null}
+        </Section>
+      ) : null}
 
       <Section title="Voice + Photo Capture">
         <Text style={styles.bodyTextMuted}>
