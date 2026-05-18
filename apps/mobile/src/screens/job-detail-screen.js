@@ -13,6 +13,23 @@ import { Audio } from "expo-av";
 import * as ImagePicker from "expo-image-picker";
 import { buildDeliveryMetadataView } from "../ui/delivery-metadata.js";
 
+const COLORS = Object.freeze({
+  wash: "#eef3ef",
+  ink: "#16211d",
+  muted: "#66736d",
+  line: "#dce4df",
+  panel: "#ffffff",
+  sidebar: "#17231f",
+  sidebarText: "#f7fbf8",
+  accent: "#0f766e",
+  accentDark: "#0b504b",
+  accentWash: "#dbece8",
+  goodText: "#136f63",
+  goodBg: "rgba(15, 118, 110, 0.11)",
+  warnText: "#7a3d06",
+  warnBg: "rgba(200, 117, 42, 0.16)"
+});
+
 export function JobDetailScreen({
   job,
   approving,
@@ -57,6 +74,7 @@ export function JobDetailScreen({
     const photos = Array.isArray(job.photos) ? job.photos : [];
     return photos.length > 0 ? photos[photos.length - 1] : null;
   }, [job.photos]);
+
   const photoSource = useMemo(() => {
     if (!latestPhoto?.url) {
       return null;
@@ -237,49 +255,62 @@ export function JobDetailScreen({
 
   return (
     <ScrollView contentContainerStyle={styles.screen}>
-      <View style={styles.topRow}>
-        <Pressable onPress={onBack} style={({ pressed }) => [styles.secondaryButton, pressed && styles.buttonPressed]}>
-          <Text style={styles.secondaryButtonText}>Back</Text>
-        </Pressable>
-        <View style={styles.topActions}>
-          <Pressable
-            onPress={onRefresh}
-            style={({ pressed }) => [styles.secondaryButton, pressed && styles.buttonPressed]}
-          >
-            <Text style={styles.secondaryButtonText}>Refresh</Text>
+      <View style={styles.heroPanel}>
+        <View style={styles.heroTopRow}>
+          <View>
+            <Text style={styles.eyebrow}>Work Order</Text>
+            <Text style={styles.title}>{job.customer?.name || "Customer"}</Text>
+            <Text style={styles.heroMeta}>{job.tradeType || "General service"}</Text>
+          </View>
+          <View style={styles.stagePill}>
+            <Text style={styles.stagePillText}>{toReadableStatus(job.status)}</Text>
+          </View>
+        </View>
+
+        <View style={styles.actionRow}>
+          <Pressable onPress={onBack} style={({ pressed }) => [styles.heroActionButton, pressed && styles.buttonPressed]}>
+            <Text style={styles.heroActionText}>Back</Text>
           </Pressable>
-          <View style={styles.spacer8} />
-          <Pressable
-            onPress={onOpenConfig}
-            style={({ pressed }) => [styles.secondaryButton, pressed && styles.buttonPressed]}
-          >
-            <Text style={styles.secondaryButtonText}>Config</Text>
+          <Pressable onPress={onRefresh} style={({ pressed }) => [styles.heroActionButton, pressed && styles.buttonPressed]}>
+            <Text style={styles.heroActionText}>Refresh</Text>
+          </Pressable>
+          <Pressable onPress={onOpenConfig} style={({ pressed }) => [styles.heroActionButton, pressed && styles.buttonPressed]}>
+            <Text style={styles.heroActionText}>Settings</Text>
           </Pressable>
         </View>
+
+        <Text style={styles.rateMeta}>Labor rate ${Number(job.laborRate || 0).toFixed(2)}/hr</Text>
       </View>
 
-      <Text style={styles.title}>{job.customer?.name || "Customer"}</Text>
-      <Text style={styles.meta}>{job.tradeType || "Trade"}</Text>
-      <Text style={styles.meta}>Status: {job.status}</Text>
-      <Text style={styles.meta}>Labor rate: ${Number(job.laborRate || 0).toFixed(2)}</Text>
-
-      {errorText ? <Text style={styles.errorText}>{errorText}</Text> : null}
-      {captureErrorText ? <Text style={styles.errorText}>{captureErrorText}</Text> : null}
-      {captureStatusText ? (
-        <View style={styles.processingBanner}>
-          <ActivityIndicator color="#93c5fd" size="small" />
-          <Text style={styles.processingText}>{captureStatusText}</Text>
+      {errorText ? (
+        <View style={styles.warningBanner}>
+          <Text style={styles.warningText}>{errorText}</Text>
         </View>
       ) : null}
-      {captureResultText ? <Text style={styles.successText}>{captureResultText}</Text> : null}
+      {captureErrorText ? (
+        <View style={styles.warningBanner}>
+          <Text style={styles.warningText}>{captureErrorText}</Text>
+        </View>
+      ) : null}
+      {captureStatusText ? (
+        <View style={styles.progressBanner}>
+          <ActivityIndicator color={COLORS.accent} size="small" />
+          <Text style={styles.progressText}>{captureStatusText}</Text>
+        </View>
+      ) : null}
+      {captureResultText ? (
+        <View style={styles.successBanner}>
+          <Text style={styles.successText}>{captureResultText}</Text>
+        </View>
+      ) : null}
 
-      <Section title="Summary">
+      <Section title="Job Summary">
         <Text style={styles.bodyText}>{job.summary || "No summary yet."}</Text>
       </Section>
 
-      <Section title="Line Items">
+      <Section title="Estimate Items">
         {(job.lineItems || []).length === 0 ? (
-          <Text style={styles.bodyText}>No extracted line items yet.</Text>
+          <Text style={styles.bodyText}>No estimate items yet.</Text>
         ) : (
           <View>
             {job.lineItems.map((item, index) => (
@@ -290,7 +321,7 @@ export function JobDetailScreen({
                 </Text>
               </View>
             ))}
-            <Text style={styles.totalText}>Estimated total: ${total.toFixed(2)}</Text>
+            <Text style={styles.totalText}>Estimated total ${total.toFixed(2)}</Text>
           </View>
         )}
       </Section>
@@ -299,8 +330,8 @@ export function JobDetailScreen({
         <TextInput
           multiline
           onChangeText={setCustomerMessage}
-          placeholder="Customer-facing message to send"
-          placeholderTextColor="#7c8ca3"
+          placeholder="Message shown to the customer"
+          placeholderTextColor="#8a9892"
           style={styles.textArea}
           value={customerMessage}
         />
@@ -308,25 +339,19 @@ export function JobDetailScreen({
 
       {deliveryMetadata ? (
         <Section title="Delivery">
-          <Text style={styles.bodyText}>Status: {deliveryMetadata.status}</Text>
-          <Text style={styles.bodyTextMuted}>Channel: {deliveryMetadata.channel}</Text>
-          <Text style={styles.bodyTextMuted}>Recipient: {deliveryMetadata.recipient}</Text>
-          <Text style={styles.bodyTextMuted}>Attempts: {deliveryMetadata.attemptCount}</Text>
+          <Text style={styles.bodyText}>Status {toReadableDeliveryStatus(deliveryMetadata.status)}</Text>
+          <Text style={styles.bodyTextMuted}>Method {toReadableChannel(deliveryMetadata.channel)}</Text>
+          <Text style={styles.bodyTextMuted}>To {deliveryMetadata.recipient}</Text>
+          <Text style={styles.bodyTextMuted}>Attempts {deliveryMetadata.attemptCount}</Text>
           {deliveryMetadata.lastAttemptAt ? (
-            <Text style={styles.bodyTextMuted}>Last attempt: {deliveryMetadata.lastAttemptAt}</Text>
-          ) : null}
-          {deliveryMetadata.provider ? (
-            <Text style={styles.bodyTextMuted}>Provider: {deliveryMetadata.provider}</Text>
-          ) : null}
-          {deliveryMetadata.idempotencyKey ? (
-            <Text style={styles.bodyTextMuted}>Idempotency key: {deliveryMetadata.idempotencyKey}</Text>
+            <Text style={styles.bodyTextMuted}>Last attempt {deliveryMetadata.lastAttemptAt}</Text>
           ) : null}
         </Section>
       ) : null}
 
-      <Section title="Voice + Photo Capture">
+      <Section title="Voice & Photo Capture">
         <Text style={styles.bodyTextMuted}>
-          Record a voice note and attach photos. Processing runs through backend transcription and extraction.
+          Record a voice note and attach a photo before sending the estimate.
         </Text>
 
         <Pressable
@@ -334,7 +359,7 @@ export function JobDetailScreen({
           onPress={handleToggleRecording}
           style={({ pressed }) => [
             styles.captureButton,
-            isRecording ? styles.captureButtonDanger : styles.captureButtonPrimary,
+            isRecording ? styles.captureStopButton : styles.captureStartButton,
             captureDisabled && styles.buttonDisabled,
             pressed && styles.buttonPressed
           ]}
@@ -343,7 +368,7 @@ export function JobDetailScreen({
             {recordingBusy
               ? "Working..."
               : isRecording
-                ? "Stop Recording + Process"
+                ? "Stop Recording & Process"
                 : "Start Voice Recording"}
           </Text>
         </Pressable>
@@ -392,13 +417,13 @@ export function JobDetailScreen({
         ]}
       >
         <Text style={styles.primaryButtonText}>
-          {approving ? "Approving..." : canApprove ? "Approve + Send" : "Requires ready_for_review status"}
+          {approving ? "Sending..." : canApprove ? "Send Estimate" : "Complete Details Before Sending"}
         </Text>
       </Pressable>
 
       {!canApprove ? (
-        <Text style={styles.warningText}>
-          Backend status transitions are enforced. Move this job to `ready_for_review` before approving.
+        <Text style={styles.pendingNote}>
+          Finish voice note processing before sending this estimate.
         </Text>
       ) : null}
     </ScrollView>
@@ -431,101 +456,205 @@ function Section({ title, children }) {
   );
 }
 
+function toReadableStatus(status) {
+  switch (status) {
+    case "draft":
+      return "Draft";
+    case "recording_added":
+      return "Voice Added";
+    case "transcribing":
+      return "Transcribing";
+    case "extracting":
+      return "Building Draft";
+    case "ready_for_review":
+      return "Ready to Send";
+    case "approved":
+      return "Sent";
+    default:
+      return "In Progress";
+  }
+}
+
+function toReadableDeliveryStatus(status) {
+  switch (status) {
+    case "sent":
+      return "Sent";
+    case "failed":
+      return "Not Sent";
+    default:
+      return "In Progress";
+  }
+}
+
+function toReadableChannel(channel) {
+  switch (channel) {
+    case "sms":
+      return "Text Message";
+    case "email":
+      return "Email";
+    default:
+      return "Direct Message";
+  }
+}
+
 const styles = StyleSheet.create({
   screen: {
-    backgroundColor: "#0b1020",
+    backgroundColor: COLORS.wash,
     paddingHorizontal: 16,
-    paddingTop: 56,
-    paddingBottom: 32
+    paddingTop: 52,
+    paddingBottom: 28
   },
-  topRow: {
+  heroPanel: {
+    backgroundColor: COLORS.sidebar,
+    borderRadius: 14,
+    padding: 16
+  },
+  heroTopRow: {
     flexDirection: "row",
     justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 16
+    alignItems: "flex-start"
   },
-  topActions: {
-    flexDirection: "row"
-  },
-  spacer8: {
-    width: 8
+  eyebrow: {
+    color: "#8ad8d2",
+    fontSize: 12,
+    fontWeight: "800",
+    textTransform: "uppercase",
+    marginBottom: 2
   },
   title: {
-    color: "#f8fafc",
-    fontSize: 28,
+    color: COLORS.sidebarText,
+    fontSize: 24,
     fontWeight: "700"
   },
-  meta: {
-    color: "#cbd5e1",
+  heroMeta: {
+    color: "#b8c5bf",
     marginTop: 2
   },
-  section: {
-    backgroundColor: "#111827",
-    borderColor: "#26344a",
+  stagePill: {
+    borderRadius: 8,
+    backgroundColor: COLORS.accentDark,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    marginLeft: 12
+  },
+  stagePillText: {
+    color: "#ffffff",
+    fontWeight: "700",
+    fontSize: 12
+  },
+  actionRow: {
+    flexDirection: "row",
+    marginTop: 12
+  },
+  heroActionButton: {
+    backgroundColor: COLORS.accentWash,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    marginRight: 8
+  },
+  heroActionText: {
+    color: COLORS.accentDark,
+    fontWeight: "700"
+  },
+  rateMeta: {
+    color: "#b8c5bf",
+    marginTop: 10
+  },
+  warningBanner: {
+    marginTop: 10,
+    borderRadius: 8,
     borderWidth: 1,
-    borderRadius: 12,
-    marginTop: 14,
+    borderColor: "#d59b5f",
+    backgroundColor: COLORS.warnBg,
+    paddingHorizontal: 10,
+    paddingVertical: 8
+  },
+  warningText: {
+    color: COLORS.warnText
+  },
+  progressBanner: {
+    marginTop: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "#8bb8b1",
+    backgroundColor: "rgba(15, 118, 110, 0.11)",
+    paddingHorizontal: 10,
+    paddingVertical: 8
+  },
+  progressText: {
+    color: COLORS.accentDark,
+    marginLeft: 8
+  },
+  successBanner: {
+    marginTop: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "#8bb8b1",
+    backgroundColor: COLORS.goodBg,
+    paddingHorizontal: 10,
+    paddingVertical: 8
+  },
+  successText: {
+    color: COLORS.goodText
+  },
+  section: {
+    backgroundColor: COLORS.panel,
+    borderColor: COLORS.line,
+    borderWidth: 1,
+    borderRadius: 10,
+    marginTop: 12,
     padding: 14
   },
   sectionTitle: {
-    color: "#f8fafc",
+    color: COLORS.ink,
     fontSize: 16,
     fontWeight: "700",
     marginBottom: 10
   },
   bodyText: {
-    color: "#e2e8f0",
+    color: COLORS.ink,
     lineHeight: 20
   },
   bodyTextMuted: {
-    color: "#93a4bc",
+    color: COLORS.muted,
     marginTop: 2
   },
   lineItemRow: {
-    marginBottom: 10
+    marginBottom: 9
   },
   totalText: {
-    color: "#bbf7d0",
+    color: COLORS.accentDark,
     fontWeight: "700",
     marginTop: 4
   },
   textArea: {
     minHeight: 120,
-    borderColor: "#334155",
+    borderColor: COLORS.line,
     borderWidth: 1,
-    borderRadius: 10,
-    color: "#f8fafc",
-    backgroundColor: "#0f172a",
+    borderRadius: 8,
+    color: COLORS.ink,
+    backgroundColor: "#fbfdfc",
     paddingHorizontal: 10,
     paddingVertical: 10,
     textAlignVertical: "top"
   },
-  primaryButton: {
-    backgroundColor: "#22c55e",
-    borderRadius: 12,
-    marginTop: 18,
-    paddingVertical: 13,
-    alignItems: "center"
-  },
-  primaryButtonText: {
-    color: "#052e16",
-    fontWeight: "800",
-    fontSize: 16
-  },
   captureButton: {
-    borderRadius: 10,
+    borderRadius: 8,
     marginTop: 12,
     paddingVertical: 11,
     alignItems: "center"
   },
-  captureButtonPrimary: {
-    backgroundColor: "#0ea5e9"
+  captureStartButton: {
+    backgroundColor: COLORS.accent
   },
-  captureButtonDanger: {
-    backgroundColor: "#ef4444"
+  captureStopButton: {
+    backgroundColor: "#a9442b"
   },
   captureButtonText: {
-    color: "#f8fafc",
+    color: "#ffffff",
     fontWeight: "700"
   },
   photoRow: {
@@ -535,13 +664,13 @@ const styles = StyleSheet.create({
   photoButton: {
     flex: 1,
     marginRight: 8,
-    backgroundColor: "#1d4ed8",
-    borderRadius: 10,
+    backgroundColor: COLORS.accentWash,
+    borderRadius: 8,
     paddingVertical: 10,
     alignItems: "center"
   },
   photoButtonText: {
-    color: "#f8fafc",
+    color: COLORS.accentDark,
     fontWeight: "700"
   },
   photoPreviewWrap: {
@@ -551,49 +680,26 @@ const styles = StyleSheet.create({
   photoPreview: {
     width: 140,
     height: 140,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: COLORS.line,
+    backgroundColor: "#fbfdfc"
+  },
+  primaryButton: {
+    backgroundColor: COLORS.accent,
     borderRadius: 10,
-    borderWidth: 1,
-    borderColor: "#334155",
-    backgroundColor: "#0f172a"
+    marginTop: 14,
+    paddingVertical: 13,
+    alignItems: "center"
   },
-  secondaryButton: {
-    backgroundColor: "#1e293b",
-    borderColor: "#334155",
-    borderWidth: 1,
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 8
+  primaryButtonText: {
+    color: "#ffffff",
+    fontWeight: "800",
+    fontSize: 15
   },
-  secondaryButtonText: {
-    color: "#e2e8f0",
-    fontWeight: "600"
-  },
-  errorText: {
-    color: "#fecaca",
+  pendingNote: {
+    color: COLORS.warnText,
     marginTop: 10
-  },
-  successText: {
-    color: "#bbf7d0",
-    marginTop: 10
-  },
-  warningText: {
-    color: "#fbbf24",
-    marginTop: 10
-  },
-  processingBanner: {
-    marginTop: 10,
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "#10253d",
-    borderColor: "#1d4f7a",
-    borderWidth: 1,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 8
-  },
-  processingText: {
-    color: "#bfdbfe",
-    marginLeft: 8
   },
   buttonDisabled: {
     opacity: 0.5

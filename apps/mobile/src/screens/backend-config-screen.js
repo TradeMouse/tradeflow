@@ -10,6 +10,22 @@ import {
 } from "react-native";
 import { DEFAULT_BACKEND_CONFIG } from "../storage/backend-config-store";
 
+const COLORS = Object.freeze({
+  wash: "#eef3ef",
+  ink: "#16211d",
+  muted: "#66736d",
+  line: "#dce4df",
+  panel: "#ffffff",
+  sidebar: "#17231f",
+  sidebarText: "#f7fbf8",
+  brandMark: "#e8c067",
+  accent: "#0f766e",
+  accentDark: "#0b504b",
+  accentWash: "#dbece8",
+  warnText: "#7a3d06",
+  warnBg: "rgba(200, 117, 42, 0.16)"
+});
+
 export function BackendConfigScreen({ initialConfig, saving, onSave }) {
   const [baseUrl, setBaseUrl] = useState(initialConfig?.baseUrl || DEFAULT_BACKEND_CONFIG.baseUrl);
   const [authToken, setAuthToken] = useState(initialConfig?.authToken || DEFAULT_BACKEND_CONFIG.authToken);
@@ -20,10 +36,10 @@ export function BackendConfigScreen({ initialConfig, saving, onSave }) {
       return "Backend URL is required.";
     }
     if (!authToken.trim()) {
-      return "Bearer token is required.";
+      return "Access token is required.";
     }
     if (!orgId.trim()) {
-      return "Org ID is required.";
+      return "Organization ID is required.";
     }
     return "";
   }, [authToken, baseUrl, orgId]);
@@ -33,59 +49,80 @@ export function BackendConfigScreen({ initialConfig, saving, onSave }) {
       style={styles.screen}
       behavior={Platform.select({ ios: "padding", android: undefined })}
     >
-      <Text style={styles.title}>Tradeflow Mobile</Text>
-      <Text style={styles.subtitle}>Backend connectivity setup</Text>
+      <View style={styles.heroCard}>
+        <View style={styles.brandRow}>
+          <View style={styles.brandMark}>
+            <Text style={styles.brandMarkText}>TF</Text>
+          </View>
+          <View>
+            <Text style={styles.brandTitle}>tradeflow</Text>
+            <Text style={styles.brandCopy}>Mobile setup</Text>
+          </View>
+        </View>
+        <Text style={styles.eyebrow}>Connection</Text>
+        <Text style={styles.title}>Backend Settings</Text>
+        <Text style={styles.subtitle}>Set your backend details for mobile sync.</Text>
+      </View>
 
-      <Text style={styles.label}>Backend Base URL</Text>
-      <TextInput
-        autoCapitalize="none"
-        autoCorrect={false}
-        editable={!saving}
-        onChangeText={setBaseUrl}
-        placeholder="http://localhost:4180"
-        style={styles.input}
-        value={baseUrl}
-      />
+      <View style={styles.formPanel}>
+        <Text style={styles.label}>Backend URL</Text>
+        <TextInput
+          autoCapitalize="none"
+          autoCorrect={false}
+          editable={!saving}
+          onChangeText={setBaseUrl}
+          placeholder="http://10.0.2.2:4180"
+          placeholderTextColor="#8a9892"
+          style={styles.input}
+          value={baseUrl}
+        />
 
-      <Text style={styles.label}>Bearer Token</Text>
-      <TextInput
-        autoCapitalize="none"
-        autoCorrect={false}
-        editable={!saving}
-        onChangeText={setAuthToken}
-        placeholder="dev-local-token"
-        style={styles.input}
-        value={authToken}
-      />
+        <Text style={styles.label}>Access Token</Text>
+        <TextInput
+          autoCapitalize="none"
+          autoCorrect={false}
+          editable={!saving}
+          onChangeText={setAuthToken}
+          placeholder="dev-local-token"
+          placeholderTextColor="#8a9892"
+          style={styles.input}
+          value={authToken}
+        />
 
-      <Text style={styles.label}>Org ID</Text>
-      <TextInput
-        autoCapitalize="none"
-        autoCorrect={false}
-        editable={!saving}
-        onChangeText={setOrgId}
-        placeholder="org-demo"
-        style={styles.input}
-        value={orgId}
-      />
+        <Text style={styles.label}>Organization ID</Text>
+        <TextInput
+          autoCapitalize="none"
+          autoCorrect={false}
+          editable={!saving}
+          onChangeText={setOrgId}
+          placeholder="org-demo"
+          placeholderTextColor="#8a9892"
+          style={styles.input}
+          value={orgId}
+        />
 
-      <Text style={styles.note}>
-        Use a LAN IP when testing on a real device. Device localhost is not your backend machine.
-      </Text>
+        <Text style={styles.note}>
+          On emulator use `10.0.2.2`. On device use your computer LAN IP.
+        </Text>
 
-      {validationError ? <Text style={styles.errorText}>{validationError}</Text> : null}
+        {validationError ? (
+          <View style={styles.warningBanner}>
+            <Text style={styles.warningText}>{validationError}</Text>
+          </View>
+        ) : null}
 
-      <Pressable
-        disabled={saving || Boolean(validationError)}
-        onPress={() => onSave({ baseUrl, authToken, orgId })}
-        style={({ pressed }) => [
-          styles.primaryButton,
-          (saving || Boolean(validationError)) && styles.buttonDisabled,
-          pressed && styles.buttonPressed
-        ]}
-      >
-        <Text style={styles.primaryButtonText}>{saving ? "Saving..." : "Save and Continue"}</Text>
-      </Pressable>
+        <Pressable
+          disabled={saving || Boolean(validationError)}
+          onPress={() => onSave({ baseUrl, authToken, orgId })}
+          style={({ pressed }) => [
+            styles.primaryButton,
+            (saving || Boolean(validationError)) && styles.buttonDisabled,
+            pressed && styles.buttonPressed
+          ]}
+        >
+          <Text style={styles.primaryButtonText}>{saving ? "Saving..." : "Save and Continue"}</Text>
+        </Pressable>
+      </View>
     </KeyboardAvoidingView>
   );
 }
@@ -93,57 +130,110 @@ export function BackendConfigScreen({ initialConfig, saving, onSave }) {
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: "#0b1020",
-    padding: 20,
+    backgroundColor: COLORS.wash,
+    padding: 16,
     justifyContent: "center"
   },
+  heroCard: {
+    backgroundColor: COLORS.sidebar,
+    borderRadius: 14,
+    padding: 16,
+    marginBottom: 12
+  },
+  brandRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginBottom: 10
+  },
+  brandMark: {
+    width: 40,
+    height: 40,
+    borderRadius: 8,
+    backgroundColor: COLORS.brandMark,
+    justifyContent: "center",
+    alignItems: "center",
+    marginRight: 10
+  },
+  brandMarkText: {
+    color: COLORS.sidebar,
+    fontWeight: "800",
+    fontSize: 16
+  },
+  brandTitle: {
+    color: COLORS.sidebarText,
+    fontSize: 18,
+    fontWeight: "700"
+  },
+  brandCopy: {
+    color: "#b8c5bf"
+  },
+  eyebrow: {
+    color: "#8ad8d2",
+    fontSize: 12,
+    fontWeight: "800",
+    textTransform: "uppercase"
+  },
   title: {
-    color: "#f8fafc",
-    fontSize: 32,
+    color: COLORS.sidebarText,
+    fontSize: 24,
     fontWeight: "700",
-    marginBottom: 4
+    marginTop: 2
   },
   subtitle: {
-    color: "#bfdbfe",
-    fontSize: 16,
-    marginBottom: 20
+    color: "#b8c5bf",
+    marginTop: 2
+  },
+  formPanel: {
+    backgroundColor: COLORS.panel,
+    borderColor: COLORS.line,
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 14
   },
   label: {
-    color: "#e2e8f0",
-    fontSize: 14,
-    fontWeight: "600",
+    color: COLORS.ink,
+    fontSize: 13,
+    fontWeight: "700",
     marginBottom: 6,
-    marginTop: 10
+    marginTop: 8
   },
   input: {
-    backgroundColor: "#111827",
-    borderColor: "#334155",
-    borderRadius: 10,
+    backgroundColor: "#fbfdfc",
+    borderColor: COLORS.line,
+    borderRadius: 8,
     borderWidth: 1,
-    color: "#f8fafc",
+    color: COLORS.ink,
     paddingHorizontal: 12,
     paddingVertical: 10
   },
   note: {
-    color: "#94a3b8",
-    marginTop: 14,
+    color: COLORS.muted,
+    marginTop: 12,
     lineHeight: 18
   },
-  errorText: {
-    color: "#fecaca",
-    marginTop: 10
+  warningBanner: {
+    marginTop: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "#d59b5f",
+    backgroundColor: COLORS.warnBg,
+    paddingHorizontal: 10,
+    paddingVertical: 8
+  },
+  warningText: {
+    color: COLORS.warnText
   },
   primaryButton: {
-    backgroundColor: "#22c55e",
-    borderRadius: 10,
-    marginTop: 20,
+    backgroundColor: COLORS.accent,
+    borderRadius: 8,
+    marginTop: 14,
     paddingVertical: 12,
     alignItems: "center"
   },
   primaryButtonText: {
-    color: "#052e16",
+    color: "#ffffff",
     fontWeight: "700",
-    fontSize: 16
+    fontSize: 15
   },
   buttonDisabled: {
     opacity: 0.55

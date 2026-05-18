@@ -1,5 +1,6 @@
 const CONTEXT_DEFAULT_MESSAGES = Object.freeze({
   jobs_list: "Could not load jobs. Check your connection and try again.",
+  create_job: "Could not create a new draft job. Please retry.",
   job_detail: "Could not load job details. Please try again.",
   job_refresh: "Could not refresh this job. Please try again.",
   voice_capture: "Voice processing is temporarily unavailable. Please retry.",
@@ -27,7 +28,7 @@ export function toUserFacingErrorMessage(error, { context = "default" } = {}) {
   }
 
   if (status === 401 || status === 403) {
-    return "Access denied. Verify your backend token and org settings.";
+    return "Access denied. Check your app access settings and try again.";
   }
 
   if (status === 404) {
@@ -50,11 +51,11 @@ export function toUserFacingErrorMessage(error, { context = "default" } = {}) {
   }
 
   if (status === 502 || status === 503) {
-    return "Backend processing is temporarily unavailable. Please retry.";
+    return "Service is temporarily unavailable. Please retry.";
   }
 
   if (isNetworkLikeError(error, rawMessage)) {
-    return "Cannot reach backend right now. Check network and backend availability.";
+    return "Can't connect right now. Check your network and try again.";
   }
 
   return defaultMessage;

@@ -5,7 +5,7 @@ Project root: `C:\Users\Nick\Documents\tradeflow`
 
 ## Goal
 
-Ship iOS + Android clients without rewriting core business logic by preserving the current domain/use-case/adapter architecture and moving authority to backend services.
+Ship the Android client to rollout/release without rewriting core business logic by preserving the current domain/use-case/adapter architecture and moving authority to backend services. iOS development is paused and deferred until after Android rollout/release.
 
 ## Progress update (2026-05-16)
 
@@ -39,7 +39,7 @@ Ship iOS + Android clients without rewriting core business logic by preserving t
 - Completed (Phase 4 runtime environment slice): patched preflight npm detection for workspace-local runtime, installed local Android platform-tools at `tools/android-sdk/platform-tools`, and verified Android prerequisite preflight pass via local Node/npm path.
 - Completed (Phase 4 emulator provisioning slice): installed local JDK + Android command-line tools, installed emulator/system-image packages via sdkmanager, and created AVD `tradeflow_api34`.
 - Completed (Phase 4 Android launch path slice): added `apps/mobile/scripts/android-launch-local.ps1`, wired `android:local` npm script, and documented fallback launch sequence in `docs/PHASE4_ANDROID_LAUNCH_RESEARCH.md`.
-- In Progress (Phase 4 slice 2 manual closeout): runtime checks now pass preflight with workspace-local tooling; blocker chain is now context-dependent: non-escalated/sandbox runs fail first at Stage 4 with `TCP_443_FAILURE` to `api.expo.dev`, while elevated host verification with controlled `-AutoProvisionAvd` passed Stage 4/5 and then failed at Stage 6 while fetching Expo Go APK (`ECONNRESET` to CloudFront).
+- Completed (Phase 4 slice 2 manual closeout): Android interactive evidence is now complete for permission prompts + full capture/review/approve/send (`T-152`) and delivery metadata visibility after send (`T-159`, `tmp/t159-live-ui13.xml`, `tmp/t159-live-ui14.xml`).
 
 ## P0 (delivery-critical)
 
@@ -92,15 +92,15 @@ Status: `Completed` (2026-05-16)
 
 ### 5) Phase 4: Mobile capture + approve/send flow
 
-Status: `In Progress` (Slice 1 + Slice 2 implementation complete; manual runtime validation pending)
+Status: `Completed (Android release slice)` (Slice 1 + Slice 2 implementation complete; Android manual runtime validation + closeout evidence complete. iOS paused until post-Android rollout/release.)
 
 - Implement native mic/photo capture and permission handling in `apps/mobile/`.
 - Wire mobile pipeline statuses and review/approve UX to backend APIs.
 - Replace status-only approve with real outbound send channel (SMS/email).
 - Automated verification is complete; simulator/device runtime verification remains.
 - Done when:
-  - End-to-end mobile flow works: capture -> process -> review -> approve/send.
-  - Delivery status is stored and visible.
+  - End-to-end Android mobile flow works: capture -> process -> review -> approve/send.
+  - Delivery status metadata is stored and visible in Android UI after send.
   - Retry/idempotency exists for send failures.
 
 #### Phase 4 Slice 2 verification status
@@ -150,7 +150,7 @@ Runtime command evidence from T-092:
   - `T-135` evidence split: automated flow/metadata checks passed (`47/47`), while Task 3 interactive evidence (permission prompts + in-app capture/send validation) remains manual-only.
   - `T-126` security posture remains conditionally approved for local usage with `-AutoProvisionAvd` opt-in retained and local toolchain provenance controls still required.
 
-Concrete remaining actions (manual closeout):
+Historical manual closeout actions (completed for Android on 2026-05-17):
 
 1. Run preflight first and require pass before platform runtime checks:
    - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run runtime:preflight`
@@ -175,19 +175,19 @@ Concrete remaining actions (manual closeout):
 11. In interactive mobile runtime, set Backend Config base URL for emulator/device context before end-to-end validation:
   - Android emulator: `http://10.0.2.2:4180`
   - Physical device: non-local `https://` backend endpoint
-12. After runtime boots, record pass/fail results for:
-  - microphone permission behavior (iOS, Android)
-  - photo/camera permission behavior (iOS, Android)
+12. Android runtime closeout result set (recorded in `docs/PHASE4_RUNTIME_PREFLIGHT_TEST_REPORT.md`):
+  - microphone permission behavior (Android)
+  - photo/camera permission behavior (Android)
   - capture -> transcribe -> extract -> review -> approve/send
   - delivery metadata visibility after `POST /api/jobs/:id/send`
-13. Run iOS runtime checks on macOS/Xcode and capture equivalent permission + E2E evidence.
-14. Keep Task 3 manual-only evidence explicit and pending until interactive runtime is available:
-  - permission prompts (microphone + camera/photo)
-  - full in-app capture -> transcribe -> extract -> review -> approve/send flow
-  - in-app delivery metadata visibility confirmation after send
+13. iOS development/runtime validation is paused and deferred until after Android rollout/release; track as post-release follow-up.
+14. Task 3 manual-only evidence is now archived in report artifacts:
+  - permission prompts (microphone + camera/photo): PASS (`T-152`)
+  - full in-app capture -> transcribe -> extract -> review -> approve/send flow: PASS (`T-152`)
+  - delivery metadata visibility after send: PASS (`T-159`, `tmp/t159-live-ui13.xml`, `tmp/t159-live-ui14.xml` with `Delivery`, `Status Sent`, `Method Text Message`, `To 555-0100`, `Attempts 1`, `Last attempt 2026-05-18T01:57:37.540Z`)
 15. Before sharing logs/evidence outside local secure channels, redact usernames, device serials, and machine-specific paths.
 
-Environment prerequisites to clear before final manual closeout:
+Environment notes for future Android reruns (not blockers for current closeout):
 
 - Launch Android from an interactive local session (or connect a physical Android device) so Expo can detect a persistent attached target during `android:local`.
 - Keep using workspace-local Node/npm path when default PATH-based `npm.cmd` is blocked by local permission boundaries (`EPERM` on `nodejs-portable`).
@@ -195,9 +195,9 @@ Environment prerequisites to clear before final manual closeout:
 - Use `-AutoProvisionAvd` only as a controlled recovery when AVD is missing; do not treat it as the default launch flow.
 - If using `-OfflineFallback`, ensure Expo Go is installed on the Android target first; fallback remains debug-only and not final closeout evidence.
 - Security posture for launcher guardrails is conditionally approved (`T-147` follow-up): keep TLS/redaction controls, keep `-AutoProvisionAvd` opt-in only, and treat `tools/` as a controlled local trust boundary (Expo Go APK hash/allowlist controls are now in place).
-- Task 3 manual-only dependencies remain required for closure: interactive Android/iOS permission prompts and full in-app E2E validation (iOS still requires macOS/Xcode).
-- Run iOS runtime checks from a macOS/Xcode environment (required by Expo iOS launch path).
-- Planning note (2026-05-17): continue current execution on Android-only closeout path; defer iOS/macOS/Xcode integration to a later follow-up slice.
+- Task 3 manual-only dependencies for current closure are satisfied (see `docs/PHASE4_RUNTIME_PREFLIGHT_TEST_REPORT.md`, sections `T-152` and `T-159`).
+- iOS development/runtime validation is intentionally paused and deferred until after Android rollout/release.
+- Planning note (2026-05-17): execute Android-only closeout for current release gate; reopen iOS/macOS/Xcode scope in a post-release slice.
 
 ## P1 (hardening and release)
 
@@ -242,8 +242,8 @@ Environment prerequisites to clear before final manual closeout:
 - Stage 6 now uses deterministic Expo Go install gating before launch: package check (host.exp.exponent), explicit local APK path (-ExpoGoApkPath), repo cache fallback under tools\\expo-go, and optional network download only when Stage 4 reachability passes.
 - Stage 6 failure classes are now explicit: EXPO_GO_NOT_INSTALLED, EXPO_GO_APK_DOWNLOAD_FAILURE, EXPO_GO_APK_INVALID_CONTENT, EXPO_GO_INSTALL_FAILURE.
 - Expo Android launch now applies IPv4-first DNS preference (--dns-result-order=ipv4first) in launcher context.
-- Elevated host evidence now reaches Expo Android launch (Metro waiting on exp://...); manual interactive evidence (permission prompts + in-app capture/review/approve/send) remains a separate closeout requirement.
-- iOS runtime validation remains deferred/open for macOS + Xcode follow-up.
+- Elevated host evidence now reaches Expo Android launch (Metro waiting on exp://...); interactive Android evidence requirements are now satisfied and recorded (`T-152` + `T-159`).
+- iOS runtime validation is paused/deferred until after Android rollout/release.
 
 ## Runtime security hardening delta (T-147, 2026-05-17)
 
@@ -251,3 +251,4 @@ Environment prerequisites to clear before final manual closeout:
 - Stage 6 now enforces SHA-256 verification before install; trusted default hash is pinned for `Exponent-2.31.2.apk`, with explicit override via `-ExpoGoApkSha256` when needed.
 - New fail-closed classifications are active: `EXPO_GO_APK_SOURCE_NOT_ALLOWED`, `EXPO_GO_APK_HASH_UNAVAILABLE`, `EXPO_GO_APK_HASH_MISMATCH`.
 - Elevated negative/positive evidence confirms gate behavior: bad hash fails closed; matching hash proceeds through install and launch path.
+

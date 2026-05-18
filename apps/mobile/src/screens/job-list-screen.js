@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   FlatList,
   Pressable,
@@ -8,42 +8,121 @@ import {
   View
 } from "react-native";
 
-export function JobListScreen({ jobs, loading, errorText, onRefresh, onSelectJob, onOpenConfig }) {
+const COLORS = Object.freeze({
+  wash: "#eef3ef",
+  ink: "#16211d",
+  muted: "#66736d",
+  line: "#dce4df",
+  panel: "#ffffff",
+  sidebar: "#17231f",
+  sidebarText: "#f7fbf8",
+  brandMark: "#e8c067",
+  accent: "#0f766e",
+  accentDark: "#0b504b",
+  accentWash: "#dbece8",
+  warningText: "#7a3d06",
+  warningBg: "rgba(200, 117, 42, 0.16)"
+});
+
+export function JobListScreen({
+  jobs,
+  loading,
+  creatingJob,
+  errorText,
+  onRefresh,
+  onSelectJob,
+  onOpenConfig,
+  onCreateJob
+}) {
+  const readyCount = useMemo(
+    () => jobs.filter((item) => item?.status === "ready_for_review").length,
+    [jobs]
+  );
+
   return (
     <View style={styles.screen}>
-      <View style={styles.headerRow}>
-        <View>
-          <Text style={styles.title}>Jobs</Text>
-          <Text style={styles.subtitle}>Review-ready and in-flight work orders</Text>
+      <View style={styles.heroCard}>
+        <View style={styles.brandRow}>
+          <View style={styles.brandMark}>
+            <Text style={styles.brandMarkText}>TF</Text>
+          </View>
+          <View>
+            <Text style={styles.brandTitle}>tradeflow</Text>
+            <Text style={styles.brandCopy}>Voice-first closeout</Text>
+          </View>
         </View>
-        <Pressable onPress={onOpenConfig} style={({ pressed }) => [styles.secondaryButton, pressed && styles.buttonPressed]}>
-          <Text style={styles.secondaryButtonText}>Config</Text>
-        </Pressable>
+
+        <View style={styles.metricRow}>
+          <View style={styles.metricCard}>
+            <Text style={styles.metricValue}>{jobs.length}</Text>
+            <Text style={styles.metricLabel}>jobs today</Text>
+          </View>
+          <View style={styles.metricCard}>
+            <Text style={styles.metricValue}>{readyCount}</Text>
+            <Text style={styles.metricLabel}>ready to send</Text>
+          </View>
+        </View>
+
+        <View style={styles.headingRow}>
+          <View>
+            <Text style={styles.eyebrow}>Daily Queue</Text>
+            <Text style={styles.title}>Current Jobs</Text>
+            <Text style={styles.subtitle}>Open a job or start a new one.</Text>
+          </View>
+          <View style={styles.headerActions}>
+            <Pressable
+              disabled={loading || creatingJob}
+              onPress={onCreateJob}
+              style={({ pressed }) => [
+                styles.primaryButton,
+                (loading || creatingJob) && styles.buttonDisabled,
+                pressed && styles.buttonPressed
+              ]}
+            >
+              <Text style={styles.primaryButtonText}>
+                {creatingJob ? "Creating..." : "Create Job"}
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={onOpenConfig}
+              style={({ pressed }) => [styles.secondaryButton, pressed && styles.buttonPressed]}
+            >
+              <Text style={styles.secondaryButtonText}>Settings</Text>
+            </Pressable>
+          </View>
+        </View>
       </View>
 
-      {errorText ? <Text style={styles.errorText}>{errorText}</Text> : null}
+      {errorText ? (
+        <View style={styles.errorBanner}>
+          <Text style={styles.errorText}>{errorText}</Text>
+        </View>
+      ) : null}
 
       <FlatList
         contentContainerStyle={jobs.length === 0 ? styles.emptyContent : styles.listContent}
         data={jobs}
         keyExtractor={(item) => item.id}
-        refreshControl={<RefreshControl refreshing={loading} onRefresh={onRefresh} tintColor="#e2e8f0" />}
+        refreshControl={<RefreshControl refreshing={loading} onRefresh={onRefresh} tintColor={COLORS.accent} />}
         renderItem={({ item }) => (
           <Pressable
             onPress={() => onSelectJob(item.id)}
-            style={({ pressed }) => [styles.card, pressed && styles.buttonPressed]}
+            style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
           >
-            <Text style={styles.cardTitle}>{item.customer?.name || "Unnamed customer"}</Text>
-            <Text style={styles.cardMeta}>{item.tradeType || "Unknown trade"}</Text>
-            <Text style={styles.cardMeta}>Status: {item.status}</Text>
-            <Text style={styles.cardMeta}>Job ID: {item.id}</Text>
+            <View style={styles.cardTop}>
+              <Text style={styles.cardTitle}>{item.customer?.name || "Unnamed customer"}</Text>
+              <View style={styles.stagePill}>
+                <Text style={styles.stagePillText}>{toReadableStatus(item.status)}</Text>
+              </View>
+            </View>
+            <Text style={styles.cardMeta}>{item.tradeType || "General service"}</Text>
           </Pressable>
         )}
         ListEmptyComponent={
           <View style={styles.emptyState}>
-            <Text style={styles.emptyTitle}>No jobs found</Text>
+            <Text style={styles.emptyTitle}>No jobs yet</Text>
             <Text style={styles.emptyCopy}>
-              Ensure backend is running and this token/org pair has jobs.
+              Use Create Job to start the first work order for today.
             </Text>
           </View>
         }
@@ -55,82 +134,215 @@ export function JobListScreen({ jobs, loading, errorText, onRefresh, onSelectJob
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: "#0b1020",
+    backgroundColor: COLORS.wash,
     paddingHorizontal: 16,
-    paddingTop: 56
+    paddingTop: 52
   },
-  headerRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "flex-start",
+  heroCard: {
+    backgroundColor: COLORS.sidebar,
+    borderRadius: 14,
+    padding: 16,
     marginBottom: 12
   },
+  brandRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginBottom: 14
+  },
+  brandMark: {
+    width: 40,
+    height: 40,
+    borderRadius: 8,
+    backgroundColor: COLORS.brandMark,
+    justifyContent: "center",
+    alignItems: "center",
+    marginRight: 10
+  },
+  brandMarkText: {
+    color: COLORS.sidebar,
+    fontWeight: "800",
+    fontSize: 16
+  },
+  brandTitle: {
+    color: COLORS.sidebarText,
+    fontSize: 18,
+    fontWeight: "700"
+  },
+  brandCopy: {
+    color: "#b8c5bf",
+    marginTop: 1
+  },
+  metricRow: {
+    flexDirection: "row",
+    marginBottom: 14
+  },
+  metricCard: {
+    flex: 1,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.16)",
+    backgroundColor: "rgba(255, 255, 255, 0.06)",
+    paddingVertical: 10,
+    paddingHorizontal: 10,
+    marginRight: 8
+  },
+  metricValue: {
+    color: COLORS.sidebarText,
+    fontSize: 22,
+    fontWeight: "700"
+  },
+  metricLabel: {
+    color: "#b8c5bf",
+    marginTop: 1
+  },
+  headingRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "flex-start"
+  },
+  eyebrow: {
+    color: "#8ad8d2",
+    fontSize: 12,
+    fontWeight: "800",
+    textTransform: "uppercase",
+    marginBottom: 2
+  },
   title: {
-    color: "#f8fafc",
-    fontSize: 30,
+    color: COLORS.sidebarText,
+    fontSize: 24,
     fontWeight: "700"
   },
   subtitle: {
-    color: "#93c5fd",
-    marginTop: 2
+    color: "#b8c5bf",
+    marginTop: 1
+  },
+  headerActions: {
+    marginLeft: 12,
+    alignItems: "flex-end"
+  },
+  primaryButton: {
+    backgroundColor: COLORS.accent,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    marginBottom: 8
+  },
+  primaryButtonText: {
+    color: "#ffffff",
+    fontWeight: "700"
   },
   secondaryButton: {
-    backgroundColor: "#1e293b",
-    borderColor: "#334155",
-    borderWidth: 1,
+    backgroundColor: COLORS.accentWash,
     borderRadius: 8,
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
     paddingVertical: 8
   },
   secondaryButtonText: {
-    color: "#e2e8f0",
-    fontWeight: "600"
+    color: COLORS.accentDark,
+    fontWeight: "700"
+  },
+  errorBanner: {
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "#d59b5f",
+    backgroundColor: COLORS.warningBg,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    marginBottom: 10
+  },
+  errorText: {
+    color: COLORS.warningText
   },
   listContent: {
     paddingBottom: 24
   },
   card: {
-    backgroundColor: "#111827",
-    borderColor: "#273449",
+    backgroundColor: COLORS.panel,
+    borderColor: COLORS.line,
     borderWidth: 1,
-    borderRadius: 12,
-    marginBottom: 12,
-    padding: 14
+    borderRadius: 10,
+    marginBottom: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 12
+  },
+  cardPressed: {
+    opacity: 0.86
+  },
+  cardTop: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+    marginBottom: 6
   },
   cardTitle: {
-    color: "#f8fafc",
-    fontSize: 18,
-    fontWeight: "600",
-    marginBottom: 4
+    color: COLORS.ink,
+    fontSize: 17,
+    fontWeight: "700",
+    flex: 1,
+    marginRight: 8
   },
   cardMeta: {
-    color: "#cbd5e1",
-    marginBottom: 2
+    color: COLORS.muted
+  },
+  stagePill: {
+    borderRadius: 999,
+    backgroundColor: COLORS.accentDark,
+    paddingHorizontal: 10,
+    paddingVertical: 4
+  },
+  stagePillText: {
+    color: "#ffffff",
+    fontSize: 12,
+    fontWeight: "700"
   },
   emptyContent: {
     flexGrow: 1
   },
   emptyState: {
     flex: 1,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderStyle: "dashed",
+    borderColor: COLORS.line,
+    backgroundColor: "#fbfdfc",
     justifyContent: "center",
     alignItems: "center",
-    paddingHorizontal: 24
+    paddingHorizontal: 24,
+    marginBottom: 24
   },
   emptyTitle: {
-    color: "#f8fafc",
+    color: COLORS.ink,
     fontSize: 18,
     fontWeight: "700"
   },
   emptyCopy: {
-    color: "#94a3b8",
+    color: COLORS.muted,
     marginTop: 8,
     textAlign: "center"
   },
-  errorText: {
-    color: "#fecaca",
-    marginBottom: 12
+  buttonDisabled: {
+    opacity: 0.5
   },
   buttonPressed: {
     opacity: 0.85
   }
 });
+
+function toReadableStatus(status) {
+  switch (status) {
+    case "draft":
+      return "Draft";
+    case "recording_added":
+      return "Voice Added";
+    case "transcribing":
+      return "Transcribing";
+    case "extracting":
+      return "Building Draft";
+    case "ready_for_review":
+      return "Ready to Send";
+    case "approved":
+      return "Sent";
+    default:
+      return "In Progress";
+  }
+}

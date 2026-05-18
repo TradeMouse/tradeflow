@@ -28,7 +28,7 @@ test("maps network-like errors without backend internals", () => {
     { context: "voice_capture" }
   );
 
-  assert.equal(message, "Cannot reach backend right now. Check network and backend availability.");
+  assert.equal(message, "Can't connect right now. Check your network and try again.");
   assert.equal(message.toLowerCase().includes("internal endpoint"), false);
 });
 

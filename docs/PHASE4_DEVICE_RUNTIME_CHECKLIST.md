@@ -3,9 +3,9 @@
 Updated: 2026-05-17
 Project root: `C:\Users\Nick\Documents\tradeflow`
 
-Use this checklist to close the remaining Phase 4 runtime validation blockers for mobile device/simulator testing.
+Use this checklist to close the remaining Phase 4 runtime validation blockers for Android runtime testing.
 
-## 0) Mandatory preflight gate (run before Android/iOS checks)
+## 0) Mandatory preflight gate (run before Android checks)
 
 Run from repo root:
 
@@ -32,7 +32,7 @@ Gate rule:
 
 1. If preflight returns non-zero exit code, do not continue runtime closeout.
 2. Remediate failures first, then rerun until pass for the target platform.
-3. Known current blocker evidence is captured in `docs/PHASE4_RUNTIME_PREFLIGHT_TEST_REPORT.md` (current primary blockers: Android device/emulator availability and iOS macOS/Xcode environment).
+3. Known current blocker evidence is captured in `docs/PHASE4_RUNTIME_PREFLIGHT_TEST_REPORT.md` (current primary blocker chain is Android runtime/launcher context).
 
 ## 0.1 Mandatory backend transport rule
 
@@ -201,54 +201,13 @@ Fail indicators:
 - Expo reachability gate classification (`DNS_RESOLVE_FAILURE`, `TCP_443_FAILURE`, `HTTP_NON_2XX`, `HTTP_TIMEOUT`, `TLS_FETCH_FAILURE`, `HTTP_FETCH_FAILURE`)
 - Metro launch exits with non-zero code
 
-## 2) iOS/macOS handoff prerequisites (cannot be completed on Windows)
+## 2) iOS/macOS follow-up (deferred)
 
-Explicit requirement: iOS runtime checks must run on macOS with Xcode installed.
+- iOS development/runtime validation is paused and deferred until after Android rollout/release.
+- No iOS execution steps are required for current Phase 4 Android closeout.
+- Preserve this placeholder for post-release reactivation of macOS/Xcode validation steps.
 
-### 2.1 macOS environment setup
-
-1. Install Xcode from App Store.
-2. Launch Xcode once and accept license/components.
-3. Install iOS Simulator runtime(s) in Xcode Settings.
-4. Ensure Node + npm are installed.
-5. Open repo and install dependencies.
-
-Suggested commands on macOS Terminal:
-
-```bash
-cd /path/to/tradeflow
-npm --prefix apps/mobile install
-xcodebuild -version
-xcrun simctl list devices
-npm --prefix apps/mobile run runtime:preflight
-```
-
-Expected pass indicators:
-- `xcodebuild -version` returns Xcode + Build version
-- `xcrun simctl list devices` returns available simulator devices
-
-Fail indicators:
-- Xcode command not found
-- No simulator runtimes/devices listed
-
-### 2.2 Run Tradeflow iOS runtime check on macOS
-
-```bash
-cd /path/to/tradeflow
-CI=1 npm --prefix apps/mobile run ios -- --port 8087
-```
-
-Expected pass indicators:
-- iOS simulator boots and launches Tradeflow app
-- Mic and photo/camera permission prompts appear
-- Capture -> transcribe -> extract -> review -> approve/send flow completes
-
-Fail indicators:
-- Prompt/error indicating Xcode is missing or incomplete
-- No simulator target available
-- Runtime exits before simulator launch
-
-### 2.3 Confirm mobile backend base URL matches runtime target
+### 2.1 Confirm mobile backend base URL matches runtime target
 
 In the in-app **Backend Config** screen before manual E2E validation:
 
@@ -262,20 +221,21 @@ Expected pass indicator:
 Fail indicator:
 - Runtime logs still show `[tradeflow-mobile][jobs_list] ... "Network request failed"` after save/reload.
 
-## 3) Final runtime closeout evidence to record
+## 3) Final runtime closeout evidence to record (Android release gate)
 
-After Android and iOS checks complete, capture pass/fail evidence for:
+Capture pass/fail evidence for:
 
-1. Microphone permission prompt behavior (Android + iOS)
-2. Camera/photo permission prompt behavior (Android + iOS)
-3. End-to-end flow: capture -> transcribe -> extract -> review -> approve/send
-4. Delivery metadata visible after `POST /api/jobs/:id/send`
-5. Command used, date/time, platform, and result
+1. Microphone permission prompt behavior (Android)
+2. Camera/photo permission prompt behavior (Android)
+3. End-to-end flow: capture -> transcribe -> extract -> review -> approve/send (Android)
+4. Delivery metadata visible in-app after `POST /api/jobs/:id/send` (Android)
+5. Evidence references for current delivery-metadata proof: `tmp/t159-live-ui13.xml`, `tmp/t159-live-ui14.xml` (shows `Delivery`, `Status Sent`, `Method Text Message`, `To 555-0100`, `Attempts 1`, `Last attempt 2026-05-18T01:57:37.540Z`)
+6. Command used, date/time, platform, and result
 
 Task 3 closure constraint:
 
 1. Automated evidence can confirm backend/mobile contract behavior, but final runtime closeout still requires manual interactive evidence for permission prompts and in-app E2E flow.
-2. iOS interactive evidence still requires macOS + Xcode environment.
+2. iOS evidence is explicitly out of scope for this release gate and deferred until post-Android rollout/release.
 
 Before sharing evidence outside local secure channels, redact:
 
@@ -295,7 +255,7 @@ Security posture note (`T-126`):
 2. Stage 6 now runs deterministic Expo Go install gating before Expo launch with local/cached APK preference and optional network download only when reachability succeeds.
 3. Stage 6 classification set is explicit: EXPO_GO_NOT_INSTALLED, EXPO_GO_APK_DOWNLOAD_FAILURE, EXPO_GO_APK_INVALID_CONTENT, EXPO_GO_INSTALL_FAILURE.
 4. Elevated host evidence now reaches Expo Android launch (Metro waiting on exp://...), while manual in-app runtime evidence remains separately required.
-5. iOS runtime validation remains open and deferred to macOS + Xcode.
+5. iOS runtime validation is paused/deferred until after Android rollout/release.
 
 ## Runtime security hardening delta (T-147, 2026-05-17)
 
@@ -303,3 +263,4 @@ Security posture note (`T-126`):
 2. Stage 6 now enforces SHA-256 verification before APK install (trusted default hash for `Exponent-2.31.2.apk`, optional explicit override with `-ExpoGoApkSha256`).
 3. New fail-closed classifications are available for operator guidance: `EXPO_GO_APK_SOURCE_NOT_ALLOWED`, `EXPO_GO_APK_HASH_UNAVAILABLE`, `EXPO_GO_APK_HASH_MISMATCH`.
 4. Elevated verification evidence confirms both paths: intentional bad hash fails closed; valid hash passes and launch proceeds.
+

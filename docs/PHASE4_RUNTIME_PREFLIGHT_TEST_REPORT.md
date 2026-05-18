@@ -4,6 +4,12 @@
 - Role: tester
 - Repo: `C:\Users\Nick\Documents\tradeflow`
 
+## Scope Update (2026-05-17)
+
+- Phase 4 closeout execution is Android-only for the current release gate.
+- iOS development/runtime validation is paused and deferred until after Android rollout/release.
+- Historical iOS/macOS/Xcode notes below are retained as prior evidence context, not current gating work.
+
 ## Commands Run
 
 1. `npm.cmd --prefix apps/mobile run runtime:preflight`
@@ -491,12 +497,12 @@ Validation result:
 - Permission behavior evidence (microphone/camera/photo permissions) requires interactive device/emulator app session.
 - Full UI end-to-end proof (`capture -> transcribe -> extract -> review -> approve/send`) requires Expo client installed and interactive runtime (cannot be validated from current non-interactive launcher output alone).
 - In-app delivery metadata visibility confirmation requires running app UI and job detail views.
-- iOS manual runtime validation remains macOS/Xcode dependent.
+- iOS manual runtime validation is deferred by plan and is not part of the current Android release closeout gate.
 
 ### T-135 Verdict
 
 - Captured all non-interactive evidence currently available (launcher stages + automated approve/send/delivery metadata tests).
-- Manual closeout evidence is still blocked on interactive mobile runtime prerequisites (Expo Go/device session) and macOS/Xcode for iOS.
+- Manual closeout evidence currently remains blocked only on interactive Android runtime prerequisites (Expo Go/device session). iOS is deferred to post-Android rollout/release.
 
 ## T-142 Tester Execution (2026-05-17)
 
@@ -678,4 +684,18 @@ Notes:
 ### Updated Closeout Read
 
 - Android interactive closeout evidence is now captured for permission prompts and end-to-end approve/send flow.
-- Remaining UX gap: mobile job detail does not currently surface delivery metadata after send, even though backend persistence is correct.
+- Delivery metadata visibility gap is now resolved in-app (see `tmp/t159-live-ui13.xml` and `tmp/t159-live-ui14.xml` evidence references).
+- iOS development/runtime validation remains paused/deferred until after Android rollout/release.
+
+## T-159 Delivery Metadata Visibility Recheck (2026-05-17)
+
+### Evidence References
+
+1. `C:\Users\Nick\Documents\tradeflow\tmp\t159-live-ui13.xml`
+2. `C:\Users\Nick\Documents\tradeflow\tmp\t159-live-ui14.xml`
+
+### Result
+
+- Delivery metadata visible after send: **PASS**
+  - Both UI dumps include: `Delivery`, `Status Sent`, `Method Text Message`, `To 555-0100`, `Attempts 1`, `Last attempt 2026-05-18T01:57:37.540Z`.
+- iOS development/runtime validation is paused/deferred and out of current Android rollout scope.

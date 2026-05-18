@@ -28,6 +28,7 @@ export default function App() {
   const [captureProcessing, setCaptureProcessing] = useState(false);
   const [captureStatusText, setCaptureStatusText] = useState("");
   const [captureResultText, setCaptureResultText] = useState("");
+  const [creatingJob, setCreatingJob] = useState(false);
 
   const client = useMemo(
     () => (backendConfig ? createTradeflowClient(backendConfig) : null),
@@ -293,10 +294,40 @@ export default function App() {
     }
   }, []);
 
+  const handleCreateJob = useCallback(async () => {
+    if (!client) {
+      return;
+    }
+
+    setCreatingJob(true);
+    setJobsError("");
+
+    try {
+      const payload = await client.saveJob(createDraftJobTemplate());
+      if (!payload?.job) {
+        throw new Error("Backend did not return created draft job.");
+      }
+
+      upsertJobInState(payload.job);
+      setSelectedJob(payload.job);
+      setDetailError("");
+      setCaptureStatusText("");
+      setCaptureResultText("");
+      setScreen(SCREEN.DETAIL);
+    } catch (error) {
+      logUiError("create_job", error);
+      const message = toUserFacingErrorMessage(error, { context: "create_job" });
+      setJobsError(message);
+      Alert.alert("Create Job", message);
+    } finally {
+      setCreatingJob(false);
+    }
+  }, [client, upsertJobInState]);
+
   if (bootstrapping || !backendConfig) {
     return (
       <SafeAreaView style={styles.loadingScreen}>
-        <ActivityIndicator color="#22c55e" size="large" />
+        <ActivityIndicator color="#0f766e" size="large" />
         <Text style={styles.loadingText}>Loading Tradeflow mobile configuration...</Text>
       </SafeAreaView>
     );
@@ -316,7 +347,7 @@ export default function App() {
     if (detailLoading) {
       return (
         <SafeAreaView style={styles.loadingScreen}>
-          <ActivityIndicator color="#22c55e" size="large" />
+          <ActivityIndicator color="#0f766e" size="large" />
           <Text style={styles.loadingText}>Loading job details...</Text>
         </SafeAreaView>
       );
@@ -345,14 +376,16 @@ export default function App() {
     <View style={styles.screen}>
       {detailLoading ? (
         <View style={styles.inlineLoader}>
-          <ActivityIndicator color="#22c55e" size="small" />
+          <ActivityIndicator color="#0f766e" size="small" />
           <Text style={styles.inlineLoaderText}>Loading...</Text>
         </View>
       ) : null}
       <JobListScreen
+        creatingJob={creatingJob}
         errorText={jobsError}
         jobs={jobs}
         loading={jobsLoading}
+        onCreateJob={handleCreateJob}
         onOpenConfig={() => setScreen(SCREEN.CONFIG)}
         onRefresh={refreshJobs}
         onSelectJob={openJobDetail}
@@ -441,20 +474,43 @@ function buildMediaRequestHeaders(config) {
   };
 }
 
+function createDraftJobTemplate() {
+  const nowIso = new Date().toISOString();
+  const suffix = Math.random().toString(16).slice(2, 10);
+  return {
+    id: `mobile-draft-${nowIso.replace(/[^0-9]/g, "").slice(0, 14)}-${suffix}`,
+    customer: {
+      name: "New Customer",
+      phone: "",
+      address: ""
+    },
+    tradeType: "general",
+    laborRate: 0,
+    rawTranscript: "",
+    photos: [],
+    status: "draft",
+    summary: "",
+    lineItems: [],
+    recommendedFollowUp: "",
+    customerMessage: "",
+    createdAt: nowIso
+  };
+}
+
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: "#0b1020"
+    backgroundColor: "#eef3ef"
   },
   loadingScreen: {
     flex: 1,
-    backgroundColor: "#0b1020",
+    backgroundColor: "#eef3ef",
     justifyContent: "center",
     alignItems: "center",
     paddingHorizontal: 24
   },
   loadingText: {
-    color: "#e2e8f0",
+    color: "#16211d",
     marginTop: 12,
     textAlign: "center"
   },
@@ -465,15 +521,15 @@ const styles = StyleSheet.create({
     zIndex: 20,
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#0f172a",
-    borderColor: "#334155",
+    backgroundColor: "#ffffff",
+    borderColor: "#dce4df",
     borderWidth: 1,
     borderRadius: 999,
     paddingHorizontal: 10,
     paddingVertical: 6
   },
   inlineLoaderText: {
-    color: "#e2e8f0",
+    color: "#16211d",
     marginLeft: 8
   }
 });
