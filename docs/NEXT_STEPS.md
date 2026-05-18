@@ -207,6 +207,7 @@ Environment notes for future Android reruns (not blockers for current closeout):
 - Add lint/type checks and coverage gates.
 - Add backend test job and mobile validation job.
 - Add provider contract test job and optional Node version matrix.
+- Progress (2026-05-17): baseline workflow expanded to `Node CI` with quality gates (`lint`, `typecheck`, coverage thresholds) plus split backend/mobile/provider jobs and Node `20`/`22` smoke matrix.
 - Done when:
   - Every PR is blocked on quality gates.
   - CI output is segmented (core/web/backend/provider/mobile).

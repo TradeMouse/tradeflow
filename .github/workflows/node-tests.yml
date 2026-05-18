@@ -1,11 +1,11 @@
-name: Node Tests
+name: Node CI
 
 on:
   push:
   pull_request:
 
 jobs:
-  test:
+  quality-gates:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -16,5 +16,75 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Run tests
-        run: node --test tests/*.test.js
+      - name: Lint
+        run: npm run lint
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Coverage gate
+        run: npm run test:coverage
+
+  backend-tests:
+    runs-on: ubuntu-latest
+    needs: quality-gates
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Run backend-focused suite
+        run: npm run test:backend
+
+  mobile-tests:
+    runs-on: ubuntu-latest
+    needs: quality-gates
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Run mobile contract suite
+        run: npm run test:mobile
+
+  provider-contract-tests:
+    runs-on: ubuntu-latest
+    needs: quality-gates
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Run provider contract suite
+        run: npm run test:provider-contract
+
+  node-matrix-smoke:
+    runs-on: ubuntu-latest
+    needs: quality-gates
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ['20', '22']
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+
+      - name: Run cross-version smoke tests
+        run: node --test tests/use-cases.test.js tests/repository-config.test.js tests/adapters.test.js
