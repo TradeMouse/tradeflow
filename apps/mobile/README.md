@@ -214,3 +214,16 @@ Practical implication:
 - `src/screens/backend-config-screen.js` - connectivity setup UI
 - `src/screens/job-list-screen.js` - jobs list UI
 - `src/screens/job-detail-screen.js` - job detail/review + approve/send + native voice/photo capture controls
+## Phase 4 dual-blocker runtime update (T-144, 2026-05-17)
+
+- Stage 4 remains the first blocker for non-elevated/sandbox runs (TCP_443_FAILURE) and now emits explicit host-context diagnostics/rerun guidance.
+- Stage 6 now enforces deterministic Expo Go install gating: host.exp.exponent check, local/cached APK preference (-ExpoGoApkPath or tools\\expo-go), and optional network fetch only when Stage 4 passes.
+- Stage 6 failure classifications are explicit: EXPO_GO_NOT_INSTALLED, EXPO_GO_APK_DOWNLOAD_FAILURE, EXPO_GO_APK_INVALID_CONTENT, EXPO_GO_INSTALL_FAILURE.
+- Launcher applies IPv4-first DNS ordering (--dns-result-order=ipv4first) and elevated host evidence now reaches Expo Android launch (Metro waiting on exp://...).
+- Manual interactive evidence is still required for closeout; iOS runtime validation remains deferred/open for macOS + Xcode.
+
+## Phase 4 runtime security hardening update (T-147, 2026-05-17)
+
+- Stage 6 now enforces Expo Go APK source restrictions (HTTPS + host allowlist) and SHA-256 verification before APK install.
+- New Stage 6 security classifications: EXPO_GO_APK_SOURCE_NOT_ALLOWED, EXPO_GO_APK_HASH_UNAVAILABLE, EXPO_GO_APK_HASH_MISMATCH.
+- Elevated verification confirms fail-closed on bad hash and successful install/launch on trusted hash.

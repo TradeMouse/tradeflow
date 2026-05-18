@@ -188,10 +188,10 @@ Environment prerequisites to clear before final manual closeout:
 
 - Launch Android from an interactive local session (or connect a physical Android device) so Expo can detect a persistent attached target during `android:local`.
 - Keep using workspace-local Node/npm path when default PATH-based `npm.cmd` is blocked by local permission boundaries (`EPERM` on `nodejs-portable`).
-- Current blocker chain is context-split: non-escalated/sandbox runs fail first at Stage 4 reachability (`TCP_443_FAILURE`), while elevated host run with controlled `-AutoProvisionAvd` passes Stage 4/5 and then fails at Stage 6 Expo Go APK fetch (`ECONNRESET`).
+- Current blocker chain is context-split: non-escalated/sandbox runs fail first at Stage 4 reachability (`TCP_443_FAILURE`), while elevated host runs can pass Stage 4/5 and proceed through Stage 6 with deterministic Expo Go source/integrity gating.
 - Use `-AutoProvisionAvd` only as a controlled recovery when AVD is missing; do not treat it as the default launch flow.
 - If using `-OfflineFallback`, ensure Expo Go is installed on the Android target first; fallback remains debug-only and not final closeout evidence.
-- Security posture for launcher guardrails is conditionally approved (`T-126`): keep TLS/redaction controls, keep `-AutoProvisionAvd` opt-in only, and treat `tools/` as a controlled local trust boundary until binary provenance checks are added.
+- Security posture for launcher guardrails is conditionally approved (`T-147` follow-up): keep TLS/redaction controls, keep `-AutoProvisionAvd` opt-in only, and treat `tools/` as a controlled local trust boundary (Expo Go APK hash/allowlist controls are now in place).
 - Task 3 manual-only dependencies remain required for closure: interactive Android/iOS permission prompts and full in-app E2E validation (iOS still requires macOS/Xcode).
 - Run iOS runtime checks from a macOS/Xcode environment (required by Expo iOS launch path).
 - Planning note (2026-05-17): continue current execution on Android-only closeout path; defer iOS/macOS/Xcode integration to a later follow-up slice.
@@ -233,4 +233,18 @@ Environment prerequisites to clear before final manual closeout:
 3. Stand up server-backed job repository + auth/org model. `Completed (initial)`
 4. Connect real transcription and structured extraction providers behind backend endpoints. `Completed` (Deepgram + OpenAI Structured Outputs wiring, strict-mode hardening, URL safety policy, dry-run preflight script, rollout checklist, strict live canary, SLO plan + probe script, expanded contract coverage, and larger-sample SLO sign-off evidence are complete.)
 5. Move persistence authority from HTTP fallback cache behavior to durable backend job storage implementation. `Completed` (queue/sync, durability, transcript policy, encryption-at-rest, key-ring rotation migration, strict persistence write gating, `/health/ready` controls, journal storage upgrade, startup rewrite remediation, and reviewer sign-off are complete).
+## Runtime hardening delta (T-144, 2026-05-17)
 
+- Stage 4 remains the first non-elevated/sandbox blocker (TCP_443_FAILURE), and launcher diagnostics now emit explicit host-context guidance (Resolve-DnsName api.expo.dev, Test-NetConnection api.expo.dev -Port 443, and elevated rerun path).
+- Stage 6 now uses deterministic Expo Go install gating before launch: package check (host.exp.exponent), explicit local APK path (-ExpoGoApkPath), repo cache fallback under tools\\expo-go, and optional network download only when Stage 4 reachability passes.
+- Stage 6 failure classes are now explicit: EXPO_GO_NOT_INSTALLED, EXPO_GO_APK_DOWNLOAD_FAILURE, EXPO_GO_APK_INVALID_CONTENT, EXPO_GO_INSTALL_FAILURE.
+- Expo Android launch now applies IPv4-first DNS preference (--dns-result-order=ipv4first) in launcher context.
+- Elevated host evidence now reaches Expo Android launch (Metro waiting on exp://...); manual interactive evidence (permission prompts + in-app capture/review/approve/send) remains a separate closeout requirement.
+- iOS runtime validation remains deferred/open for macOS + Xcode follow-up.
+
+## Runtime security hardening delta (T-147, 2026-05-17)
+
+- Stage 6 now enforces APK source restrictions (HTTPS + host allowlist; default `d1ahtucjixef4r.cloudfront.net`) before download/install.
+- Stage 6 now enforces SHA-256 verification before install; trusted default hash is pinned for `Exponent-2.31.2.apk`, with explicit override via `-ExpoGoApkSha256` when needed.
+- New fail-closed classifications are active: `EXPO_GO_APK_SOURCE_NOT_ALLOWED`, `EXPO_GO_APK_HASH_UNAVAILABLE`, `EXPO_GO_APK_HASH_MISMATCH`.
+- Elevated negative/positive evidence confirms gate behavior: bad hash fails closed; matching hash proceeds through install and launch path.

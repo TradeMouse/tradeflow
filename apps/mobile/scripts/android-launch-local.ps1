@@ -3,7 +3,13 @@ param(
   [string]$AvdName = 'tradeflow_api34',
   [int]$EmulatorTimeoutSeconds = 240,
   [switch]$OfflineFallback,
-  [switch]$AutoProvisionAvd
+  [switch]$AutoProvisionAvd,
+  [bool]$PreferIpv4ForExpo = $true,
+  [bool]$AutoInstallExpoGo = $true,
+  [string]$ExpoGoApkPath = '',
+  [string]$ExpoGoApkUrl = '',
+  [string]$ExpoGoApkSha256 = '',
+  [string]$AllowedExpoGoHosts = 'd1ahtucjixef4r.cloudfront.net'
 )
 
 Set-StrictMode -Version Latest
@@ -219,6 +225,11 @@ function Write-ReachabilityDiagnostics {
   Write-Host "[INFO] Proxy/cert diagnostics (non-secret-safe):" -ForegroundColor Yellow
   Write-Host "       netsh winhttp show proxy"
   Write-Host "       Get-ChildItem Env:HTTP_PROXY,Env:HTTPS_PROXY,Env:NO_PROXY,Env:NODE_EXTRA_CA_CERTS"
+  Write-Host "       Test-NetConnection api.expo.dev -Port 443"
+  Write-Host "       curl.exe -4 -I -L --max-time 20 https://api.expo.dev/v2/sdks/51.0.0/native-modules"
+  Write-Host "[INFO] Host-context remediation:" -ForegroundColor Yellow
+  Write-Host "       If this was run in a restricted/sandbox context, rerun from elevated local host PowerShell."
+  Write-Host "       c:\\Users\\Nick\\Documents\\tradeflow\\tools\\node-v24.15.0\\npm.cmd --prefix apps/mobile run android:local -- -AutoProvisionAvd"
 }
 
 function Invoke-AdbCapture {
@@ -390,6 +401,65 @@ function Test-TcpPort {
   }
 }
 
+function Test-LocalPortAvailable {
+  param([int]$PortNumber)
+
+  try {
+    $activeListeners = @(Get-NetTCPConnection -State Listen -LocalPort $PortNumber -ErrorAction SilentlyContinue)
+    if ($activeListeners.Count -gt 0) {
+      return $false
+    }
+  }
+  catch {
+  }
+
+  $listenerV4 = $null
+  $listenerV6 = $null
+  try {
+    $listenerV4 = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $PortNumber)
+    $listenerV4.Start()
+
+    $listenerV6 = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::IPv6Loopback, $PortNumber)
+    $listenerV6.Server.DualMode = $false
+    $listenerV6.Start()
+    return $true
+  }
+  catch {
+    return $false
+  }
+  finally {
+    if ($null -ne $listenerV4) {
+      try {
+        $listenerV4.Stop()
+      }
+      catch {
+      }
+    }
+    if ($null -ne $listenerV6) {
+      try {
+        $listenerV6.Stop()
+      }
+      catch {
+      }
+    }
+  }
+}
+
+function Get-AvailableLocalPort {
+  param(
+    [int]$PreferredPort,
+    [int]$MaxOffset = 20
+  )
+
+  for ($candidate = $PreferredPort; $candidate -le ($PreferredPort + $MaxOffset); $candidate++) {
+    if (Test-LocalPortAvailable -PortNumber $candidate) {
+      return $candidate
+    }
+  }
+
+  return $null
+}
+
 function Test-ExpoApiReachability {
   param(
     [string]$Endpoint,
@@ -517,6 +587,326 @@ function Test-ExpoApiReachability {
       Detail = $summary
     }
   }
+}
+
+function Merge-NodeOptions {
+  param(
+    [string]$BaseOptions,
+    [string]$OptionToAdd
+  )
+
+  $baseValue = ''
+  if (-not [string]::IsNullOrWhiteSpace($BaseOptions)) {
+    $baseValue = $BaseOptions
+  }
+
+  if ([string]::IsNullOrWhiteSpace($OptionToAdd)) {
+    return $baseValue.Trim()
+  }
+
+  $trimmedBase = $baseValue.Trim()
+  if ([string]::IsNullOrWhiteSpace($trimmedBase)) {
+    return $OptionToAdd
+  }
+
+  if ($trimmedBase -match [Regex]::Escape($OptionToAdd)) {
+    return $trimmedBase
+  }
+
+  return "$trimmedBase $OptionToAdd"
+}
+
+function Get-AllowedExpoGoHostEntries {
+  param([string]$HostList)
+
+  $entries = @()
+  if (-not [string]::IsNullOrWhiteSpace($HostList)) {
+    $entries += ($HostList -split ',') | ForEach-Object { $_.Trim().ToLowerInvariant() } | Where-Object { $_.Length -gt 0 }
+  }
+
+  if ($entries.Count -eq 0) {
+    $entries += 'd1ahtucjixef4r.cloudfront.net'
+  }
+
+  return ($entries | Select-Object -Unique)
+}
+
+function Test-HostAllowed {
+  param(
+    [string]$HostName,
+    [string[]]$AllowedHosts
+  )
+
+  $candidate = ''
+  if (-not [string]::IsNullOrWhiteSpace($HostName)) {
+    $candidate = $HostName.Trim().ToLowerInvariant()
+  }
+  if ([string]::IsNullOrWhiteSpace($candidate)) {
+    return $false
+  }
+
+  foreach ($entry in $AllowedHosts) {
+    $allowed = ''
+    if (-not [string]::IsNullOrWhiteSpace($entry)) {
+      $allowed = $entry.Trim().ToLowerInvariant()
+    }
+    if ([string]::IsNullOrWhiteSpace($allowed)) {
+      continue
+    }
+
+    if ($allowed.StartsWith('*.')) {
+      $suffix = $allowed.Substring(1)
+      if ($candidate.EndsWith($suffix)) {
+        return $true
+      }
+      continue
+    }
+
+    if ($candidate -eq $allowed) {
+      return $true
+    }
+  }
+
+  return $false
+}
+
+function Assert-ExpoGoApkUrlIsAllowed {
+  param(
+    [string]$Url,
+    [string[]]$AllowedHosts
+  )
+
+  $uri = $null
+  try {
+    $uri = [System.Uri]$Url
+  }
+  catch {
+    Fail-AndExit "EXPO_GO_APK_SOURCE_NOT_ALLOWED: Invalid Expo Go APK URL '$Url'."
+  }
+
+  if ($uri.Scheme -ne 'https') {
+    Fail-AndExit "EXPO_GO_APK_SOURCE_NOT_ALLOWED: Expo Go APK URL must use HTTPS. Received '$Url'."
+  }
+
+  $hostName = $uri.DnsSafeHost
+  if (-not (Test-HostAllowed -HostName $hostName -AllowedHosts $AllowedHosts)) {
+    $allowlistText = ($AllowedHosts -join ', ')
+    Fail-AndExit "EXPO_GO_APK_SOURCE_NOT_ALLOWED: Host '$hostName' is not in allowlist [$allowlistText]."
+  }
+}
+
+function Get-DefaultExpoGoApkHashByFileName {
+  param([string]$FileName)
+
+  $hashByFileName = @{
+    'exponent-2.31.2.apk' = 'B0D98F2796E20129CAA5C6BA056A7E6A5B7590B0DC455DDCAE78B8EEC48EE18B'
+  }
+
+  if ([string]::IsNullOrWhiteSpace($FileName)) {
+    return $null
+  }
+
+  $key = $FileName.Trim().ToLowerInvariant()
+  if ($hashByFileName.ContainsKey($key)) {
+    return $hashByFileName[$key]
+  }
+
+  return $null
+}
+
+function Get-ExpectedExpoGoApkHash {
+  param(
+    [string]$Path,
+    [string]$SourceUrl
+  )
+
+  if (-not [string]::IsNullOrWhiteSpace($ExpoGoApkSha256)) {
+    return $ExpoGoApkSha256.Trim().ToUpperInvariant()
+  }
+
+  $fileName = ''
+  if (-not [string]::IsNullOrWhiteSpace($Path)) {
+    $fileName = [System.IO.Path]::GetFileName($Path)
+  }
+  if ([string]::IsNullOrWhiteSpace($fileName) -and -not [string]::IsNullOrWhiteSpace($SourceUrl)) {
+    try {
+      $uri = [System.Uri]$SourceUrl
+      $fileName = [System.IO.Path]::GetFileName($uri.LocalPath)
+    }
+    catch {
+    }
+  }
+
+  return Get-DefaultExpoGoApkHashByFileName -FileName $fileName
+}
+
+function Assert-ExpoGoApkHash {
+  param(
+    [string]$Path,
+    [string]$SourceUrl
+  )
+
+  if (-not (Test-Path -LiteralPath $Path)) {
+    Fail-AndExit "EXPO_GO_APK_INVALID_CONTENT: File missing before hash validation: $Path"
+  }
+
+  $expectedHash = Get-ExpectedExpoGoApkHash -Path $Path -SourceUrl $SourceUrl
+  if ([string]::IsNullOrWhiteSpace($expectedHash)) {
+    Fail-AndExit "EXPO_GO_APK_HASH_UNAVAILABLE: No trusted SHA-256 available for '$Path'. Provide -ExpoGoApkSha256 to proceed."
+  }
+
+  $actualHash = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToUpperInvariant()
+  if ($actualHash -ne $expectedHash) {
+    Fail-AndExit "EXPO_GO_APK_HASH_MISMATCH: SHA-256 mismatch for '$Path'. expected=$expectedHash actual=$actualHash"
+  }
+
+  Write-Host "[PASS] Expo Go APK SHA-256 verified: $actualHash" -ForegroundColor Green
+}
+
+function Get-SdkCompatibleExpoGoApkUrl {
+  param(
+    [string]$SdkVersion = '51.0.0'
+  )
+
+  if (-not [string]::IsNullOrWhiteSpace($ExpoGoApkUrl)) {
+    return $ExpoGoApkUrl.Trim()
+  }
+
+  try {
+    $versions = Invoke-RestMethod -Uri 'https://api.expo.dev/v2/versions/latest' -Method Get -TimeoutSec 15 -ErrorAction Stop
+    if ($null -ne $versions -and $null -ne $versions.data -and $null -ne $versions.data.sdkVersions) {
+      $sdkEntry = $versions.data.sdkVersions.$SdkVersion
+      if ($null -ne $sdkEntry -and -not [string]::IsNullOrWhiteSpace($sdkEntry.androidClientUrl)) {
+        return $sdkEntry.androidClientUrl.Trim()
+      }
+    }
+  }
+  catch {
+    Write-Host "[WARN] Failed to resolve Expo Go APK URL from versions API: $(Get-ExceptionSummary -Exception $_.Exception)" -ForegroundColor Yellow
+  }
+
+  return 'https://d1ahtucjixef4r.cloudfront.net/Exponent-2.31.2.apk'
+}
+
+function Resolve-ExpoGoApkCachePath {
+  param(
+    [string]$RepoRoot,
+    [string]$SourceUrl
+  )
+
+  if (-not [string]::IsNullOrWhiteSpace($ExpoGoApkPath)) {
+    return $ExpoGoApkPath.Trim()
+  }
+
+  $cacheDir = Join-Path $RepoRoot 'tools\expo-go'
+  Ensure-DirectoryExists -PathValue $cacheDir -Label 'Expo Go cache'
+
+  $fileName = 'Exponent-sdk51.apk'
+  try {
+    $uri = [System.Uri]$SourceUrl
+    $candidate = [System.IO.Path]::GetFileName($uri.LocalPath)
+    if (-not [string]::IsNullOrWhiteSpace($candidate)) {
+      $fileName = $candidate
+    }
+  }
+  catch {
+  }
+
+  return (Join-Path $cacheDir $fileName)
+}
+
+function Test-AndroidPackageInstalled {
+  param(
+    [string]$AdbPath,
+    [string]$Serial,
+    [string]$PackageName
+  )
+
+  $probe = Invoke-AdbCapture -AdbPath $AdbPath -Serial $Serial -Arguments @('shell', 'cmd', 'package', 'list', 'packages', $PackageName)
+  if ($probe.ExitCode -ne 0) {
+    return $false
+  }
+
+  return ($probe.OutputText -match ("(?m)^package:{0}$" -f [Regex]::Escape($PackageName)))
+}
+
+function Download-ExpoGoApk {
+  param(
+    [string]$Url,
+    [string]$DestinationPath,
+    [string[]]$AllowedHosts
+  )
+
+  $destinationDir = Split-Path -Parent $DestinationPath
+  Ensure-DirectoryExists -PathValue $destinationDir -Label 'Expo Go APK destination'
+  Assert-ExpoGoApkUrlIsAllowed -Url $Url -AllowedHosts $AllowedHosts
+
+  $downloadArguments = @('-4', '-fL', '--retry', '3', '--retry-all-errors', '--connect-timeout', '15', '--max-time', '240', '-o', $DestinationPath, $Url)
+  Write-Host "[RUN] Download Expo Go APK with curl (IPv4 preferred)" -ForegroundColor Yellow
+  & curl.exe @downloadArguments
+  if ($LASTEXITCODE -ne 0) {
+    Fail-AndExit "EXPO_GO_APK_DOWNLOAD_FAILURE: Failed to download Expo Go APK from $Url (curl exit code: $LASTEXITCODE)"
+  }
+
+  if (-not (Test-Path -LiteralPath $DestinationPath)) {
+    Fail-AndExit "EXPO_GO_APK_DOWNLOAD_FAILURE: Expo Go APK download did not produce a file at $DestinationPath"
+  }
+
+  $fileInfo = Get-Item -LiteralPath $DestinationPath -ErrorAction Stop
+  if ($fileInfo.Length -lt 50000000) {
+    Fail-AndExit "EXPO_GO_APK_INVALID_CONTENT: Expo Go APK download appears incomplete ($($fileInfo.Length) bytes): $DestinationPath"
+  }
+
+  Write-Host "[PASS] Expo Go APK downloaded: $DestinationPath ($([Math]::Round($fileInfo.Length / 1MB, 2)) MB)" -ForegroundColor Green
+}
+
+function Ensure-ExpoGoInstalled {
+  param(
+    [string]$AdbPath,
+    [string]$Serial,
+    [string]$RepoRoot,
+    [string]$SdkVersion = '51.0.0',
+    [bool]$AllowNetworkDownload = $true
+  )
+
+  $packageName = 'host.exp.exponent'
+  if (Test-AndroidPackageInstalled -AdbPath $AdbPath -Serial $Serial -PackageName $packageName) {
+    Write-Host "[PASS] Expo Go already installed on target ($packageName)." -ForegroundColor Green
+    return $true
+  }
+
+  if (-not $AutoInstallExpoGo) {
+    Write-Host "[WARN] Expo Go is not installed and AutoInstallExpoGo is disabled." -ForegroundColor Yellow
+    return $false
+  }
+
+  $apkUrl = Get-SdkCompatibleExpoGoApkUrl -SdkVersion $SdkVersion
+  $allowedHosts = Get-AllowedExpoGoHostEntries -HostList $AllowedExpoGoHosts
+  Assert-ExpoGoApkUrlIsAllowed -Url $apkUrl -AllowedHosts $allowedHosts
+  $apkPath = Resolve-ExpoGoApkCachePath -RepoRoot $RepoRoot -SourceUrl $apkUrl
+  if (-not (Test-Path -LiteralPath $apkPath)) {
+    if (-not $AllowNetworkDownload) {
+      Write-Host "[WARN] Expo Go APK is not cached locally and network download is disabled for this run." -ForegroundColor Yellow
+      return $false
+    }
+    Download-ExpoGoApk -Url $apkUrl -DestinationPath $apkPath -AllowedHosts $allowedHosts
+  } else {
+    $cachedInfo = Get-Item -LiteralPath $apkPath -ErrorAction Stop
+    Write-Host "[PASS] Reusing cached Expo Go APK: $apkPath ($([Math]::Round($cachedInfo.Length / 1MB, 2)) MB)" -ForegroundColor Green
+  }
+
+  Assert-ExpoGoApkHash -Path $apkPath -SourceUrl $apkUrl
+
+  Invoke-Checked -Label 'adb install Expo Go APK' -Command {
+    & $AdbPath '-s' $Serial 'install' '-r' $apkPath
+  } -FailureReason 'EXPO_GO_INSTALL_FAILURE: Failed to install Expo Go APK on target device/emulator'
+
+  if (-not (Test-AndroidPackageInstalled -AdbPath $AdbPath -Serial $Serial -PackageName $packageName)) {
+    Fail-AndExit "EXPO_GO_INSTALL_FAILURE: Expo Go package ($packageName) is still missing after APK install."
+  }
+
+  Write-Host "[PASS] Expo Go package installed: $packageName" -ForegroundColor Green
+  return $true
 }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -715,15 +1105,48 @@ try {
   }
   Write-Host "[PASS] Package service readiness: $($packageReadiness.Detail)" -ForegroundColor Green
 
-  Write-Stage "Stage 6/6: Launch Expo Android"
-  if ($launchOffline) {
-    Invoke-Checked -Label "expo android launch offline (port $Port)" -Command {
-      & $npmCmd '--prefix' 'apps/mobile' 'run' 'android' '--' '--offline' '--port' "$Port"
-    } -FailureReason "Expo Android launch failed"
-  } else {
-    Invoke-Checked -Label "expo android launch (port $Port)" -Command {
-      & $npmCmd '--prefix' 'apps/mobile' 'run' 'android' '--' '--port' "$Port"
-    } -FailureReason "Expo Android launch failed"
+  Write-Stage "Stage 6/6: Ensure Expo Go and launch Expo Android"
+  $expoGoReady = Ensure-ExpoGoInstalled -AdbPath $adbCmd -Serial $readyDevice -RepoRoot $repoRoot -SdkVersion '51.0.0' -AllowNetworkDownload $reachability.Success
+  if (-not $expoGoReady) {
+    $suggestedLocalApk = Join-Path $repoRoot 'tools\expo-go\Exponent-2.31.2.apk'
+    Fail-AndExit "EXPO_GO_NOT_INSTALLED: Expo Go is missing and install could not complete. Supply -ExpoGoApkPath '<absolute-apk-path>' or place APK at '$suggestedLocalApk', then rerun."
+  }
+
+  $originalNodeOptions = $env:NODE_OPTIONS
+  $nodeOptionsApplied = $false
+  try {
+    $effectivePort = Get-AvailableLocalPort -PreferredPort $Port -MaxOffset 20
+    if ($null -eq $effectivePort) {
+      Fail-AndExit "PORT_IN_USE: No available local port found in range $Port-$($Port + 20). Free a port or pass -Port with an open value."
+    }
+    if ($effectivePort -ne $Port) {
+      Write-Host "[WARN] Requested port $Port is unavailable; using $effectivePort instead." -ForegroundColor Yellow
+    }
+
+    if ($PreferIpv4ForExpo) {
+      $env:NODE_OPTIONS = Merge-NodeOptions -BaseOptions $env:NODE_OPTIONS -OptionToAdd '--dns-result-order=ipv4first'
+      $nodeOptionsApplied = $true
+      Write-Host "[PASS] NODE_OPTIONS set for Expo launch: $env:NODE_OPTIONS" -ForegroundColor Green
+    }
+
+    if ($launchOffline) {
+      Invoke-Checked -Label "expo android launch offline (port $effectivePort)" -Command {
+        & $npmCmd '--prefix' 'apps/mobile' 'run' 'android' '--' '--offline' '--port' "$effectivePort"
+      } -FailureReason "Expo Android launch failed"
+    } else {
+      Invoke-Checked -Label "expo android launch (port $effectivePort)" -Command {
+        & $npmCmd '--prefix' 'apps/mobile' 'run' 'android' '--' '--port' "$effectivePort"
+      } -FailureReason "Expo Android launch failed"
+    }
+  }
+  finally {
+    if ($nodeOptionsApplied) {
+      if ([string]::IsNullOrWhiteSpace($originalNodeOptions)) {
+        Remove-Item -Path Env:NODE_OPTIONS -ErrorAction SilentlyContinue
+      } else {
+        $env:NODE_OPTIONS = $originalNodeOptions
+      }
+    }
   }
 }
 finally {

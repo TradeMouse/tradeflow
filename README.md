@@ -325,16 +325,16 @@ Default backend URL: `http://localhost:4180`
 ## Handoff
 
 See `docs/NEXT_STEPS.md` for prioritized execution work (P0/P1), `docs/PHASE3_LIVE_ROLLOUT_CHECKLIST.md` for live credential rollout operations, and `docs/PHASE3_PROVIDER_SLO.md` for current provider SLO/error-budget policy.
+## Phase 4 dual-blocker runtime update (T-144, 2026-05-17)
 
+- Stage 4 remains a non-elevated/sandbox first blocker (TCP_443_FAILURE) and now includes explicit host-context diagnostics and rerun guidance.
+- Stage 6 now uses deterministic Expo Go install gating (installed package check, -ExpoGoApkPath, repo cache fallback, optional network fetch only when reachability succeeds) with explicit failure classifications.
+- Launcher now applies IPv4-first DNS preference for Expo Android launch (--dns-result-order=ipv4first).
+- Elevated host runs now reach Expo Android launch (Metro waiting on exp://...), but manual runtime evidence remains separate and required for closeout.
+- iOS runtime validation remains deferred/open for macOS + Xcode follow-up.
 
+## Phase 4 runtime security hardening update (T-147, 2026-05-17)
 
-
-
-
-
-
-
-
-
-
-
+- Stage 6 now enforces Expo Go APK source restrictions (HTTPS + host allowlist) and SHA-256 verification before install.
+- New fail-closed security classifications: EXPO_GO_APK_SOURCE_NOT_ALLOWED, EXPO_GO_APK_HASH_UNAVAILABLE, EXPO_GO_APK_HASH_MISMATCH.
+- Elevated verification confirms bad hash fails closed and trusted hash path proceeds through install and launch.

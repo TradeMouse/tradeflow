@@ -497,3 +497,107 @@ Validation result:
 
 - Captured all non-interactive evidence currently available (launcher stages + automated approve/send/delivery metadata tests).
 - Manual closeout evidence is still blocked on interactive mobile runtime prerequisites (Expo Go/device session) and macOS/Xcode for iOS.
+
+## T-142 Tester Execution (2026-05-17)
+
+### Commands Run
+
+1. Non-elevated fail-closed check:
+   `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local -- -AutoProvisionAvd`
+2. Elevated deterministic Stage 6 gate setup:
+   `powershell -ExecutionPolicy Bypass -Command "& 'C:\Users\Nick\Documents\tradeflow\tools\android-sdk\platform-tools\adb.exe' '-s' 'emulator-5554' 'uninstall' 'host.exp.exponent'; & 'C:\Users\Nick\Documents\tradeflow\apps\mobile\scripts\android-launch-local.ps1' -AutoProvisionAvd -AutoInstallExpoGo:$false"`
+   - setup evidence: `Success` from `adb uninstall`
+3. Elevated gate verification run (with explicit non-zero propagation):
+   `powershell -ExecutionPolicy Bypass -Command '& { & ''C:\Users\Nick\Documents\tradeflow\apps\mobile\scripts\android-launch-local.ps1'' -AutoProvisionAvd -AutoInstallExpoGo:$false; if (-not $?) { exit 1 } }'`
+
+### Command Outcomes
+
+#### 1) Non-elevated fail-closed check
+
+- Exit code: `1`
+- Stage evidence:
+  - Stage 1/6: `[PASS]`
+  - Stage 2/6: `[PASS]`
+  - Stage 3/6: `[PASS] Emulator ready: emulator-5554`
+  - Stage 4/6: `[FAIL] Expo API reachability gate failed.`
+  - Classification: `[FAIL] Classification: TCP_443_FAILURE`
+  - Terminal fail-closed line: `[FAIL] Expo API reachability gate failed. Re-run with -OfflineFallback to continue using Expo offline mode.`
+
+#### 2) Elevated check (post-hardening gate behavior)
+
+- Exit code: `1`
+- Stage evidence:
+  - Stage 1/6: `[PASS]`
+  - Stage 2/6: `[PASS]`
+  - Stage 3/6: `[PASS] Emulator ready: emulator-5554`
+  - Stage 4/6: `[PASS] Expo API reachability: HTTP 200 from https://api.expo.dev/v2/sdks/51.0.0/native-modules.`
+  - Stage 5/6: `[PASS] Package service readiness: Boot properties and package service probes passed for device 'emulator-5554'.`
+  - Stage 6/6:
+    - `[WARN] Expo Go is not installed and AutoInstallExpoGo is disabled.`
+    - `[FAIL] EXPO_GO_NOT_INSTALLED: Expo Go is missing and install could not complete. Supply -ExpoGoApkPath '<absolute-apk-path>' or place APK at 'C:\Users\Nick\Documents\tradeflow\tools\expo-go\Exponent-2.31.2.apk', then rerun.`
+
+### T-142 Blocker Verdict
+
+- Blocker 1 (non-elevated Stage 4): **still fail-closed as designed**, with deterministic `TCP_443_FAILURE` classification.
+- Elevated progression: **Stage 4 and Stage 5 pass** in host context.
+- Stage 6 hardening behavior: **explicit Expo Go gate classification works** (`EXPO_GO_NOT_INSTALLED`) and provides deterministic remediation path (`-ExpoGoApkPath` or repo cache APK).
+- Launch path was intentionally not executed in the elevated deterministic run because `AutoInstallExpoGo` was disabled to force gate validation.
+
+### ENGINEER elevated launch verification (post T-142)
+
+Command:
+`c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local -- -AutoProvisionAvd -Port 8095`
+
+Observed outcome (bounded host run log capture):
+- Stage 1/6: PASS
+- Stage 2/6: PASS
+- Stage 3/6: PASS (emulator ready)
+- Stage 4/6: PASS (`HTTP 200`)
+- Stage 5/6: PASS (package service readiness)
+- Stage 6/6: PASS path reached (`Expo Go already installed`, IPv4-first node option applied, Expo Android launch started)
+- Metro launched and app open handshake observed:
+  - `Starting Metro Bundler`
+  - `Opening exp://... on tradeflow_api34`
+  - `Waiting on http://localhost:8095`
+
+Notes:
+- This confirms the elevated host path can now progress through both blockers into launch.
+- A downstream in-app warning (`Network request failed`) remains tied to backend connectivity/session state and is separate from launcher blocker resolution.
+
+## T-147 ENGINEER Security-Gate Verification (2026-05-17)
+
+### Commands Run
+
+1. Negative integrity test (intentional bad hash):
+   `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass; & 'C:\Users\Nick\Documents\tradeflow\apps\mobile\scripts\android-launch-local.ps1' -AutoProvisionAvd -AutoInstallExpoGo $true -ExpoGoApkSha256 'DEADBEEF' -Port 8100`
+2. Positive integrity test (default trusted hash path, bounded log capture):
+   `powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Users\Nick\Documents\tradeflow\apps\mobile\scripts\android-launch-local.ps1 -AutoProvisionAvd -Port 8101`
+
+### Outcomes
+
+#### 1) Negative integrity test
+
+- Exit code: `1`
+- Stage evidence:
+  - Stage 1/6 through Stage 5/6: `[PASS]`
+  - Stage 6/6:
+    - `[PASS] Reusing cached Expo Go APK: ...\tools\expo-go\Exponent-2.31.2.apk`
+    - `[FAIL] EXPO_GO_APK_HASH_MISMATCH: ... expected=DEADBEEF actual=B0D98F2796E20129CAA5C6BA056A7E6A5B7590B0DC455DDCAE78B8EEC48EE18B`
+- Verdict: Hash gate fails closed as designed.
+
+#### 2) Positive integrity test
+
+- Outcome in bounded elevated run log:
+  - Stage 1/6 through Stage 5/6: `[PASS]`
+  - Stage 6/6:
+    - `[PASS] Expo Go APK SHA-256 verified: B0D98F2796E20129CAA5C6BA056A7E6A5B7590B0DC455DDCAE78B8EEC48EE18B`
+    - `[PASS] adb install Expo Go APK`
+    - `[PASS] Expo Go package installed: host.exp.exponent`
+    - Expo launch proceeded (`Starting Metro Bundler`, `Opening exp://...`, `Waiting on http://localhost:8101`)
+- Verdict: Integrity-gated install path succeeds when hash and source checks pass.
+
+### T-147 Blocker/Security Verdict
+
+- Stage 4 non-elevated fail-closed behavior is unchanged.
+- Elevated Stage 6 now includes deterministic security gating for APK source/integrity before install.
+- Runtime launch can still proceed after successful hash verification and install.

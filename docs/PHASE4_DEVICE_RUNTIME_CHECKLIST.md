@@ -275,3 +275,17 @@ Security posture note (`T-126`):
 2. Keep TLS and redaction requirements mandatory.
 3. Keep `-AutoProvisionAvd` as opt-in controlled recovery (not default).
 4. Treat `C:\Users\Nick\Documents\tradeflow\tools` as a controlled trust boundary until binary provenance checks are added.
+## Runtime hardening delta (T-144, 2026-05-17)
+
+1. Stage 4 remains the first blocker in non-elevated/sandbox runs (TCP_443_FAILURE) and now includes explicit host-context diagnostics/rerun guidance.
+2. Stage 6 now runs deterministic Expo Go install gating before Expo launch with local/cached APK preference and optional network download only when reachability succeeds.
+3. Stage 6 classification set is explicit: EXPO_GO_NOT_INSTALLED, EXPO_GO_APK_DOWNLOAD_FAILURE, EXPO_GO_APK_INVALID_CONTENT, EXPO_GO_INSTALL_FAILURE.
+4. Elevated host evidence now reaches Expo Android launch (Metro waiting on exp://...), while manual in-app runtime evidence remains separately required.
+5. iOS runtime validation remains open and deferred to macOS + Xcode.
+
+## Runtime security hardening delta (T-147, 2026-05-17)
+
+1. Stage 6 now enforces Expo Go APK source constraints (HTTPS + host allowlist, default `d1ahtucjixef4r.cloudfront.net`).
+2. Stage 6 now enforces SHA-256 verification before APK install (trusted default hash for `Exponent-2.31.2.apk`, optional explicit override with `-ExpoGoApkSha256`).
+3. New fail-closed classifications are available for operator guidance: `EXPO_GO_APK_SOURCE_NOT_ALLOWED`, `EXPO_GO_APK_HASH_UNAVAILABLE`, `EXPO_GO_APK_HASH_MISMATCH`.
+4. Elevated verification evidence confirms both paths: intentional bad hash fails closed; valid hash passes and launch proceeds.
