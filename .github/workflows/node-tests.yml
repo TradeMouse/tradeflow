@@ -87,4 +87,4 @@ jobs:
           node-version: ${{ matrix.node-version }}
 
       - name: Run cross-version smoke tests
-        run: node --test tests/use-cases.test.js tests/repository-config.test.js tests/adapters.test.js
+        run: npm run test:smoke
