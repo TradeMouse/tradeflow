@@ -4,6 +4,7 @@ import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createProviderPipeline, ProviderRequestError } from "./provider-pipeline.js";
+import { createBackendObservability, inferRoutePattern } from "./observability.js";
 import { JournalBackedJobStore } from "./storage/journal-backed-job-store.js";
 
 const DEFAULT_PORT = 4180;
@@ -51,24 +52,38 @@ const storageCompactionMaxBytes = readStorageCompactionLimit(
   { min: 1_024, max: 512_000_000 }
 );
 const productionMode = isProductionNodeEnv(process.env.NODE_ENV);
+const allowInsecureDevAuthDefaults = !productionMode
+  && readBooleanFlag(process.env.TRADEFLOW_AUTH_ALLOW_INSECURE_DEV_DEFAULTS);
 const tokenMap = resolveAuthTokenMap(process.env.TRADEFLOW_AUTH_TOKENS, {
-  production: productionMode
+  allowInsecureDefaults: allowInsecureDevAuthDefaults
 });
 const providerPipeline = createProviderPipeline({ env: process.env, fetchImpl: globalThis.fetch });
+const observability = createBackendObservability({
+  logLevel: process.env.TRADEFLOW_BACKEND_LOG_LEVEL || process.env.TRADEFLOW_LOG_LEVEL || "info"
+});
 let store = null;
 
 const server = createServer(async (request, response) => {
-  setCorsHeaders(response);
-
-  if (request.method === "OPTIONS") {
-    response.writeHead(204);
-    response.end();
-    return;
-  }
-
   const url = new URL(request.url || "/", "http://localhost");
+  setCorsHeaders(response, url.pathname);
+  const route = inferRoutePattern(request.method, url.pathname);
+  const requestContext = observability.createRequestContext(request, {
+    route,
+    path: url.pathname
+  });
+  response.setHeader("x-tradeflow-request-id", requestContext.requestId);
+  if (requestContext.clientRequestId) {
+    response.setHeader("x-tradeflow-client-request-id", requestContext.clientRequestId);
+  }
+  const requestStartedAt = observability.startTimer();
 
   try {
+    if (request.method === "OPTIONS") {
+      response.writeHead(204);
+      response.end();
+      return;
+    }
+
     if (request.method === "GET" && url.pathname === "/health/ready") {
       const readiness = await getStore().getReadinessStatus();
       const providerReadiness = providerPipeline.getReadinessSnapshot();
@@ -99,13 +114,34 @@ const server = createServer(async (request, response) => {
       return;
     }
 
+    if (request.method === "GET" && url.pathname === "/metrics") {
+      const auth = authenticate(request, tokenMap);
+      if (!auth.ok) {
+        writeJson(response, auth.status, { error: auth.error });
+        return;
+      }
+
+      const orgResolution = resolveRequestOrg(request, auth.principal.orgId);
+      if (!orgResolution.ok) {
+        writeJson(response, 403, { error: orgResolution.error });
+        return;
+      }
+
+      writeJson(response, 200, {
+        service: "tradeflow-backend",
+        time: new Date().toISOString(),
+        metrics: observability.snapshot()
+      });
+      return;
+    }
+
     if (url.pathname === "/api/providers/transcribe") {
       if (request.method !== "POST") {
         writeJson(response, 405, { error: "Method not allowed" });
         return;
       }
 
-      await handleProviderTranscriptionRequest(request, response);
+      await handleProviderTranscriptionRequest(request, response, { requestContext });
       return;
     }
 
@@ -115,7 +151,7 @@ const server = createServer(async (request, response) => {
         return;
       }
 
-      await handleProviderExtractionRequest(request, response);
+      await handleProviderExtractionRequest(request, response, { requestContext });
       return;
     }
 
@@ -214,7 +250,8 @@ const server = createServer(async (request, response) => {
 
       await handleJobSendRequest(request, response, {
         orgId: orgResolution.orgId,
-        jobId: jobSendId
+        jobId: jobSendId,
+        requestContext
       });
       return;
     }
@@ -289,23 +326,40 @@ const server = createServer(async (request, response) => {
 
     writeJson(response, 404, { error: "Not found" });
   } catch (error) {
+    observability.log("error", "http_unhandled_error", {
+      requestId: requestContext.requestId,
+      method: requestContext.method,
+      route,
+      path: requestContext.path,
+      orgId: requestContext.orgId,
+      error: sanitizeString(error?.message, 240) || "unknown"
+    });
+
     writeJson(response, 500, {
       error: "Internal server error",
       detail: sanitizeString(error?.message, 240) || "unknown"
+    });
+  } finally {
+    observability.recordHttpRequest({
+      requestContext,
+      route,
+      statusCode: response.statusCode,
+      durationMs: observability.elapsedMs(requestStartedAt)
     });
   }
 });
 
 server.listen(port, () => {
-  console.log(`tradeflow backend running at http://localhost:${port}`);
-  console.log(`persistence file: ${dataFile}`);
-  console.log(`storage mode: ${storageMode}`);
-  if (storageMode === "journal") {
-    console.log(`journal log file: ${storageLogFile}`);
-  }
+  observability.log("info", "backend_startup", {
+    port,
+    baseUrl: `http://localhost:${port}`,
+    dataFile,
+    storageMode,
+    storageLogFile: storageMode === "journal" ? storageLogFile : ""
+  });
 });
 
-async function handleProviderTranscriptionRequest(request, response) {
+async function handleProviderTranscriptionRequest(request, response, { requestContext } = {}) {
   const auth = authenticate(request, tokenMap);
   if (!auth.ok) {
     writeJson(response, auth.status, { error: auth.error });
@@ -325,6 +379,8 @@ async function handleProviderTranscriptionRequest(request, response) {
     writeJson(response, 400, { error: error.message });
     return;
   }
+
+  const providerStartedAt = observability.startTimer();
 
   try {
     const result = await providerPipeline.transcribe({
@@ -334,13 +390,39 @@ async function handleProviderTranscriptionRequest(request, response) {
       orgId: orgResolution.orgId
     });
 
+    observability.recordProviderCall({
+      capability: "transcription",
+      usedFallback: Boolean(result?.meta?.usedFallback),
+      success: true,
+      reason: sanitizeProviderMetricReason(result?.meta?.reason || "validated_provider_output"),
+      source: sanitizeProviderMetricSource(result?.meta?.source || "provider"),
+      durationMs: observability.elapsedMs(providerStartedAt)
+    });
+
     writeJson(response, 200, result);
   } catch (error) {
+    const reason = providerMetricReasonFromError(error);
+    observability.recordProviderCall({
+      capability: "transcription",
+      usedFallback: false,
+      success: false,
+      reason,
+      source: "provider_error",
+      durationMs: observability.elapsedMs(providerStartedAt)
+    });
+
+    observability.log("warn", "provider_transcription_failed", {
+      requestId: requestContext?.requestId || "",
+      orgId: orgResolution.orgId,
+      reason,
+      statusCode: error instanceof ProviderRequestError ? error.statusCode : 502
+    });
+
     handleProviderError(response, error);
   }
 }
 
-async function handleProviderExtractionRequest(request, response) {
+async function handleProviderExtractionRequest(request, response, { requestContext } = {}) {
   const auth = authenticate(request, tokenMap);
   if (!auth.ok) {
     writeJson(response, auth.status, { error: auth.error });
@@ -361,6 +443,8 @@ async function handleProviderExtractionRequest(request, response) {
     return;
   }
 
+  const providerStartedAt = observability.startTimer();
+
   try {
     const result = await providerPipeline.extract({
       job: payload?.job,
@@ -368,8 +452,34 @@ async function handleProviderExtractionRequest(request, response) {
       orgId: orgResolution.orgId
     });
 
+    observability.recordProviderCall({
+      capability: "extraction",
+      usedFallback: Boolean(result?.meta?.usedFallback),
+      success: true,
+      reason: sanitizeProviderMetricReason(result?.meta?.reason || "validated_provider_output"),
+      source: sanitizeProviderMetricSource(result?.meta?.source || "provider"),
+      durationMs: observability.elapsedMs(providerStartedAt)
+    });
+
     writeJson(response, 200, result);
   } catch (error) {
+    const reason = providerMetricReasonFromError(error);
+    observability.recordProviderCall({
+      capability: "extraction",
+      usedFallback: false,
+      success: false,
+      reason,
+      source: "provider_error",
+      durationMs: observability.elapsedMs(providerStartedAt)
+    });
+
+    observability.log("warn", "provider_extraction_failed", {
+      requestId: requestContext?.requestId || "",
+      orgId: orgResolution.orgId,
+      reason,
+      statusCode: error instanceof ProviderRequestError ? error.statusCode : 502
+    });
+
     handleProviderError(response, error);
   }
 }
@@ -447,7 +557,7 @@ async function handleMediaReadRequest(response, { orgId, mediaFileName }) {
   response.end(content);
 }
 
-async function handleJobSendRequest(request, response, { orgId, jobId }) {
+async function handleJobSendRequest(request, response, { orgId, jobId, requestContext }) {
   let payload;
   try {
     payload = await readJsonBody(request);
@@ -485,6 +595,8 @@ async function handleJobSendRequest(request, response, { orgId, jobId }) {
   const existingDelivery = normalizeDelivery(lookupResult.job.delivery);
   const existingAttempt = findDeliveryAttemptByIdempotencyKey(existingDelivery?.attempts, idempotencyKey);
   if (existingAttempt) {
+    observability.recordSendCall({ success: true, replayed: true });
+
     writeJson(response, 200, {
       job: lookupResult.job,
       delivery: lookupResult.job.delivery || null,
@@ -529,12 +641,23 @@ async function handleJobSendRequest(request, response, { orgId, jobId }) {
   });
 
   if (!saveResult.ok) {
+    observability.recordSendCall({ success: false, replayed: false });
+    observability.log("warn", "send_delivery_persist_failed", {
+      requestId: requestContext?.requestId || "",
+      orgId,
+      jobId,
+      reason: sanitizeProviderMetricReason(saveResult.error || "send_persist_failed"),
+      statusCode: saveResult.status
+    });
+
     writeJson(response, saveResult.status, {
       error: saveResult.error,
       persistence: saveResult.persistence
     });
     return;
   }
+
+  observability.recordSendCall({ success: true, replayed: false });
 
   writeJson(response, 200, {
     job: saveResult.job,
@@ -559,6 +682,34 @@ function handleProviderError(response, error) {
     error: "Provider request failed",
     detail: sanitizeString(error?.message, 240) || "unknown"
   });
+}
+
+function providerMetricReasonFromError(error) {
+  if (error instanceof ProviderRequestError) {
+    return sanitizeProviderMetricReason(error.message || `provider_http_${error.statusCode}`);
+  }
+
+  return sanitizeProviderMetricReason(error?.message || "provider_request_failed");
+}
+
+function sanitizeProviderMetricReason(value) {
+  const normalized = (sanitizeString(value, 160) || "")
+    .toLowerCase()
+    .replace(/\s+/g, "_")
+    .replace(/[^a-z0-9_:/-]/g, "")
+    .slice(0, 120);
+
+  return normalized || "unknown";
+}
+
+function sanitizeProviderMetricSource(value) {
+  const normalized = (sanitizeString(value, 80) || "")
+    .toLowerCase()
+    .replace(/\s+/g, "_")
+    .replace(/[^a-z0-9_:/-]/g, "")
+    .slice(0, 80);
+
+  return normalized || "unknown";
 }
 
 function getStore() {
@@ -1300,20 +1451,21 @@ async function readJsonBody(request) {
   }
 }
 
-function resolveAuthTokenMap(raw, { production = false } = {}) {
+function resolveAuthTokenMap(raw, { allowInsecureDefaults = false } = {}) {
   const defaults = new Map([
     ["dev-local-token", { orgId: "org-demo", userId: "user-dev" }],
     ["dev-other-token", { orgId: "org-other", userId: "user-other" }]
   ]);
+  const fallback = () => (allowInsecureDefaults ? defaults : new Map());
 
-  if (!raw) {
-    return production ? new Map() : defaults;
+  if (typeof raw !== "string" || !raw.trim()) {
+    return fallback();
   }
 
   try {
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") {
-      return production ? new Map() : defaults;
+      return fallback();
     }
 
     const resolved = new Map();
@@ -1335,9 +1487,9 @@ function resolveAuthTokenMap(raw, { production = false } = {}) {
       return resolved;
     }
 
-    return production ? new Map() : defaults;
+    return fallback();
   } catch {
-    return production ? new Map() : defaults;
+    return fallback();
   }
 }
 
@@ -1982,12 +2134,20 @@ async function quarantineCorruptStoreFile(filePath) {
   }
 }
 
-function setCorsHeaders(response) {
+function setCorsHeaders(response, pathname = "") {
+  if (pathname === "/metrics") {
+    return;
+  }
+
   response.setHeader("Access-Control-Allow-Origin", "*");
   response.setHeader("Access-Control-Allow-Methods", "GET, PUT, POST, OPTIONS");
   response.setHeader(
     "Access-Control-Allow-Headers",
-    "Content-Type, Authorization, x-tradeflow-org, Idempotency-Key"
+    "Content-Type, Authorization, x-tradeflow-org, Idempotency-Key, x-request-id, x-correlation-id, x-tradeflow-request-id, x-tradeflow-client-request-id"
+  );
+  response.setHeader(
+    "Access-Control-Expose-Headers",
+    "x-tradeflow-request-id, x-tradeflow-client-request-id"
   );
 }
 

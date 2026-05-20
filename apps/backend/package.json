@@ -9,6 +9,7 @@
     "dev": "node src/server.js",
     "test": "node --test tests/*.test.js",
     "provider:dry-run": "node scripts/provider-rollout-dry-run.mjs",
-    "provider:slo-probe": "node scripts/provider-slo-probe.mjs"
+    "provider:slo-probe": "node scripts/provider-slo-probe.mjs",
+    "reliability:metrics-gate": "node scripts/reliability-metrics-gate.mjs"
   }
 }

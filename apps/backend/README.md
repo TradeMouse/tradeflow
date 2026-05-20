@@ -31,22 +31,25 @@ Optional org header:
 x-tradeflow-org: org-demo
 ```
 
-Built-in dev tokens (non-production fallback only):
+Built-in dev tokens (explicit non-production opt-in only):
 
 - `dev-local-token` => `org-demo`
 - `dev-other-token` => `org-other`
 
 If `x-tradeflow-org` does not match the token org, request is denied.
 
-Production hardening:
+Auth hardening:
 
-- When `NODE_ENV=production`, missing or invalid `TRADEFLOW_AUTH_TOKENS` does not fall back to built-in dev tokens.
-- In that case, protected endpoints fail closed on auth until valid token mappings are configured.
+- Default behavior is fail-closed: missing/invalid `TRADEFLOW_AUTH_TOKENS` does not authenticate protected endpoints.
+- Legacy shared dev-token fallback is disabled by default and can be enabled only in non-production with:
+  - `TRADEFLOW_AUTH_ALLOW_INSECURE_DEV_DEFAULTS=true`
+- Keep insecure fallback disabled for shared/staging environments.
 
 ## API
 
 - `GET /health`
 - `GET /health/ready`
+- `GET /metrics`
 - `GET /api/jobs`
 - `GET /api/jobs/:id`
 - `PUT /api/jobs/:id`
@@ -54,7 +57,7 @@ Production hardening:
 - `POST /api/providers/transcribe`
 - `POST /api/providers/extract`
 
-All `/api/jobs*` and `/api/providers/*` endpoints require auth + org scope.
+All `/api/jobs*`, `/api/providers/*`, and `/metrics` endpoints require auth + org scope.
 
 Send endpoint notes:
 
@@ -87,6 +90,14 @@ Readiness endpoints:
 
 - `GET /health` remains a compatibility/status endpoint and always responds `200`; it now includes persistence metadata plus `providerReadiness` details.
 - `GET /health/ready` is the strict readiness probe: it returns `503` when strict persistence mode is on and durability is degraded, or when provider strict mode is enabled and provider configuration is not ready; it returns `200` otherwise.
+
+Observability endpoints and headers:
+
+- `GET /metrics` returns in-memory backend telemetry for HTTP route status/duration counts, provider fallback/error/latency counters, and send success/replay counters.
+- `/metrics` is intentionally not CORS-exposed (no wildcard cross-origin access headers on this route).
+- Every response includes canonical server-issued `x-tradeflow-request-id`.
+- When a valid inbound client request-id is provided (`x-request-id`, `x-correlation-id`, or `x-tradeflow-request-id`), it is preserved in `x-tradeflow-client-request-id` for provenance.
+- Structured JSON logs now emit startup, request, provider-failure, send-persistence-failure, and unhandled-error events.
 
 Encryption-at-rest (optional):
 
@@ -161,6 +172,46 @@ Dry-run semantics:
 
 For live rollout operations, use `docs/PHASE3_LIVE_ROLLOUT_CHECKLIST.md`.
 
+## Reliability metrics gate (Step 2 operations)
+
+Run an operations threshold gate using backend `/metrics` telemetry:
+
+```powershell
+# Repo root
+npm run reliability:metrics-gate
+
+# Backend app scope
+npm run reliability:metrics-gate
+```
+
+Gate checks:
+
+- transcription fallback rate max
+- transcription failure rate max
+- extraction failure rate max
+- send success rate minimum
+- optional HTTP 5xx rate max
+
+Default metrics endpoint: `http://127.0.0.1:4180/metrics` (override with env below).  
+Exit code: `0` when required checks pass, `1` when any required check fails.
+Default gate auth scope: bearer token `dev-local-token` with org `org-demo` (override with env below).
+
+Operational runbooks: `docs/PHASE5_STEP2_RELIABILITY_RUNBOOKS.md`
+
+Incident evidence hygiene:
+
+- Never share raw bearer tokens, API keys, cookies, customer identifiers, message bodies, transcript snippets, full media URLs, or unnecessary host file paths.
+- Use session env vars for secrets in commands; do not paste inline secrets into tickets/chat logs.
+- Runbook includes a pre-share redaction checklist and copy-safe snippets: `docs/PHASE5_STEP2_RELIABILITY_RUNBOOKS.md`.
+
+Copy-safe example:
+
+```powershell
+$env:TRADEFLOW_METRICS_GATE_TOKEN = "<token-from-secret-store>"
+$env:TRADEFLOW_METRICS_GATE_ORG_ID = "org-demo"
+npm run reliability:metrics-gate
+```
+
 ## Provider SLO probe (Phase 3 closure)
 
 Run a live provider-path latency/success probe with representative speech audio:
@@ -203,12 +254,14 @@ See `docs/PHASE3_PROVIDER_SLO.md` for current SLO/error-budget policy.
 - `TRADEFLOW_BACKEND_PERSISTENCE_STRICT_MODE` (optional, default `false`; set `true` for fail-closed backend writes when durable persistence is degraded)
 - `TRADEFLOW_BACKEND_PORT`
 - `TRADEFLOW_BACKEND_DATA_FILE`
+- `TRADEFLOW_BACKEND_LOG_LEVEL` (optional, default `info`; one of `debug|info|warn|error`)
 - `TRADEFLOW_BACKEND_STORAGE_MODE` (optional, default `snapshot`; set `journal` for WAL + checkpoint storage mode)
 - `TRADEFLOW_BACKEND_STORAGE_LOG_FILE` (optional, default `${TRADEFLOW_BACKEND_DATA_FILE}.wal.jsonl`)
 - `TRADEFLOW_BACKEND_STORAGE_COMPACTION_MAX_OPS` (optional, default `500`)
 - `TRADEFLOW_BACKEND_STORAGE_COMPACTION_MAX_BYTES` (optional, default `5242880`)
 - `TRADEFLOW_REQUEST_BODY_LIMIT_BYTES` (optional, default `12000000`)
-- `TRADEFLOW_AUTH_TOKENS` (JSON object mapping token => orgId or `{orgId,userId}`; required in `NODE_ENV=production` because auth no longer falls back to dev tokens)
+- `TRADEFLOW_AUTH_TOKENS` (JSON object mapping token => orgId or `{orgId,userId}`; required by default in all environments unless insecure dev fallback is explicitly enabled)
+- `TRADEFLOW_AUTH_ALLOW_INSECURE_DEV_DEFAULTS` (optional, default `false`; non-production only opt-in for legacy shared dev tokens)
 - `TRADEFLOW_BACKEND_TRANSCRIPT_POLICY` (optional, `scrubbed` default; set `store` only when explicitly needed)
 - `TRADEFLOW_BACKEND_ENCRYPTION_KEY` (optional; primary key used for encrypting all new/rewritten sensitive values)
 - `TRADEFLOW_BACKEND_ENCRYPTION_KEY_RING` (optional; previous keys used for decrypt-only migration reads)
@@ -220,6 +273,14 @@ See `docs/PHASE3_PROVIDER_SLO.md` for current SLO/error-budget policy.
 - `TRADEFLOW_PROVIDER_SLO_EXTRACT_P95_MS` (optional, default `5000`)
 - `TRADEFLOW_PROVIDER_SLO_TRANSCRIPT` (optional extraction probe transcript seed)
 - `TRADEFLOW_PROVIDER_SLO_VERBOSE` (optional, default `false`)
+- `TRADEFLOW_METRICS_GATE_URL` (optional; default `http://127.0.0.1:4180/metrics`)
+- `TRADEFLOW_METRICS_GATE_TOKEN` (optional; default `dev-local-token`)
+- `TRADEFLOW_METRICS_GATE_ORG_ID` (optional; default `org-demo`)
+- `TRADEFLOW_METRICS_GATE_TRANSCRIPTION_FALLBACK_RATE_MAX` (optional; percent or ratio, default `25`)
+- `TRADEFLOW_METRICS_GATE_TRANSCRIPTION_FAILURE_RATE_MAX` (optional; percent or ratio, default `5`)
+- `TRADEFLOW_METRICS_GATE_EXTRACTION_FAILURE_RATE_MAX` (optional; percent or ratio, default `5`)
+- `TRADEFLOW_METRICS_GATE_SEND_SUCCESS_RATE_MIN` (optional; percent or ratio, default `99`)
+- `TRADEFLOW_METRICS_GATE_HTTP_5XX_RATE_MAX` (optional; percent or ratio, disabled when unset)
 
 Legacy compatibility vars (optional during migration):
 
@@ -231,4 +292,3 @@ Legacy compatibility vars (optional during migration):
 - `TRADEFLOW_EXTRACTION_PROVIDER_KEY`
 - `TRADEFLOW_EXTRACTION_PROVIDER_AUTH_HEADER`
 - `TRADEFLOW_EXTRACTION_PROVIDER_TIMEOUT_MS`
-

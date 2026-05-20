@@ -7,6 +7,11 @@ import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+const TEST_AUTH_TOKEN_MAP = JSON.stringify({
+  "dev-local-token": { orgId: "org-demo", userId: "user-dev" },
+  "dev-other-token": { orgId: "org-other", userId: "user-other" }
+});
+
 function makeJob(id, overrides = {}) {
   return {
     id,
@@ -81,6 +86,8 @@ async function startBackend({
     cwd: process.cwd(),
     env: {
       ...process.env,
+      TRADEFLOW_AUTH_TOKENS: TEST_AUTH_TOKEN_MAP,
+      TRADEFLOW_AUTH_ALLOW_INSECURE_DEV_DEFAULTS: "false",
       ...envOverrides,
       TRADEFLOW_BACKEND_PORT: String(port),
       TRADEFLOW_BACKEND_DATA_FILE: dataFile
@@ -536,6 +543,137 @@ test("send endpoint is idempotent for repeated requests with the same key", asyn
   }
 });
 
+test("backend responses expose canonical server request ids and preserve client request-id provenance", async () => {
+  const backend = await startBackend();
+
+  try {
+    const providedResponse = await fetch(`${backend.baseUrl}/health`, {
+      method: "GET",
+      headers: {
+        "x-request-id": "req-health-12345"
+      }
+    });
+
+    assert.equal(providedResponse.status, 200);
+    const canonicalRequestId = providedResponse.headers.get("x-tradeflow-request-id") || "";
+    assert.match(canonicalRequestId, /^[a-f0-9-]{36}$/);
+    assert.notEqual(canonicalRequestId, "req-health-12345");
+    assert.equal(providedResponse.headers.get("x-tradeflow-client-request-id"), "req-health-12345");
+
+    const generatedResponse = await fetch(`${backend.baseUrl}/health`);
+    assert.equal(generatedResponse.status, 200);
+    const generatedRequestId = generatedResponse.headers.get("x-tradeflow-request-id") || "";
+    assert.match(generatedRequestId, /^[a-f0-9-]{36}$/);
+    assert.equal(generatedResponse.headers.get("x-tradeflow-client-request-id"), null);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("/metrics requires bearer auth and is not CORS-exposed", async () => {
+  const backend = await startBackend();
+
+  try {
+    const unauthResponse = await fetch(`${backend.baseUrl}/metrics`);
+    assert.equal(unauthResponse.status, 401);
+    assert.equal(unauthResponse.headers.get("access-control-allow-origin"), null);
+    const body = await unauthResponse.json();
+    assert.match(body.error, /Missing bearer token/);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("/metrics exposes aggregated http/provider/send telemetry", async () => {
+  const job = makeJob("job-metrics-telemetry", { status: "approved" });
+  const backend = await startBackend({ seedJobs: [job] });
+
+  try {
+    const transcribeResponse = await fetch(`${backend.baseUrl}/api/providers/transcribe`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ transcript: "metrics fallback transcript" })
+    });
+    assert.equal(transcribeResponse.status, 200);
+
+    const sendResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(job.id)}/send`, {
+      method: "POST",
+      headers: {
+        ...authHeaders(),
+        "Idempotency-Key": "metrics-send-key-1"
+      },
+      body: JSON.stringify({
+        channel: "sms",
+        recipient: "+15559990001",
+        message: "Metrics send call one"
+      })
+    });
+    assert.equal(sendResponse.status, 200);
+
+    const sendReplayResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(job.id)}/send`, {
+      method: "POST",
+      headers: {
+        ...authHeaders(),
+        "Idempotency-Key": "metrics-send-key-1"
+      },
+      body: JSON.stringify({
+        channel: "sms",
+        recipient: "+15559990001",
+        message: "Replay should not add a second attempt"
+      })
+    });
+    assert.equal(sendReplayResponse.status, 200);
+
+    const metricsResponse = await fetch(`${backend.baseUrl}/metrics`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(metricsResponse.status, 200);
+    assert.equal(metricsResponse.headers.get("access-control-allow-origin"), null);
+    const metricsBody = await metricsResponse.json();
+
+    assert.equal(metricsBody.service, "tradeflow-backend");
+    assert.equal(typeof metricsBody.metrics?.startedAt, "string");
+    assert.equal(typeof metricsBody.metrics?.http?.["GET /health"]?.total, "number");
+    assert.equal(metricsBody.metrics?.http?.["GET /health"]?.total >= 1, true);
+    assert.equal(metricsBody.metrics?.provider?.transcription?.total >= 1, true);
+    assert.equal(metricsBody.metrics?.provider?.transcription?.fallback >= 1, true);
+    assert.equal(metricsBody.metrics?.send?.total >= 2, true);
+    assert.equal(metricsBody.metrics?.send?.replayed >= 1, true);
+    assert.equal(metricsBody.metrics?.http?.["POST /api/jobs/:id/send"]?.total >= 2, true);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("/metrics keeps unknown route cardinality bounded for random unknown paths", async () => {
+  const backend = await startBackend();
+
+  try {
+    const unknownRequestCount = 48;
+    for (let i = 0; i < unknownRequestCount; i += 1) {
+      const randomPath = `/unknown-${i}-${Math.random().toString(16).slice(2)}/branch-${Date.now()}-${i}`;
+      const response = await fetch(`${backend.baseUrl}${randomPath}`);
+      assert.equal(response.status, 404);
+    }
+
+    const metricsResponse = await fetch(`${backend.baseUrl}/metrics`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(metricsResponse.status, 200);
+
+    const metricsBody = await metricsResponse.json();
+    const httpMetrics = metricsBody.metrics?.http || {};
+    const unknownRouteKeys = Object.keys(httpMetrics).filter((key) => key.endsWith(" /_unknown"));
+
+    assert.equal(unknownRouteKeys.length, 1);
+    assert.equal(httpMetrics["GET /_unknown"]?.total >= unknownRequestCount, true);
+    assert.equal(Object.keys(httpMetrics).some((key) => key.includes("/unknown-")), false);
+  } finally {
+    await backend.stop();
+  }
+});
 test("job persistence drops device-local photo URIs and keeps backend-style URLs", async () => {
   const backend = await startBackend();
   const job = makeJob("job-photo-uri-guard", {
@@ -834,6 +972,68 @@ test("production mode does not allow dev token fallback when auth token map is m
     assert.match(body.error, /Invalid bearer token/);
   } finally {
     await invalidMapBackend.stop();
+  }
+});
+
+test("non-production mode does not allow dev token fallback when auth token map is missing or invalid", async () => {
+  const missingMapBackend = await startBackend({
+    envOverrides: {
+      TRADEFLOW_AUTH_TOKENS: ""
+    }
+  });
+
+  try {
+    const response = await fetch(`${missingMapBackend.baseUrl}/api/jobs`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+
+    assert.equal(response.status, 401);
+    const body = await response.json();
+    assert.match(body.error, /Invalid bearer token/);
+  } finally {
+    await missingMapBackend.stop();
+  }
+
+  const invalidMapBackend = await startBackend({
+    envOverrides: {
+      TRADEFLOW_AUTH_TOKENS: "{not-json"
+    }
+  });
+
+  try {
+    const response = await fetch(`${invalidMapBackend.baseUrl}/api/jobs`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+
+    assert.equal(response.status, 401);
+    const body = await response.json();
+    assert.match(body.error, /Invalid bearer token/);
+  } finally {
+    await invalidMapBackend.stop();
+  }
+});
+
+test("non-production mode allows explicit insecure dev token fallback opt-in", async () => {
+  const backend = await startBackend({
+    envOverrides: {
+      TRADEFLOW_AUTH_TOKENS: "",
+      TRADEFLOW_AUTH_ALLOW_INSECURE_DEV_DEFAULTS: "true"
+    }
+  });
+
+  try {
+    const response = await fetch(`${backend.baseUrl}/api/jobs`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.ok(Array.isArray(body.jobs));
+  } finally {
+    await backend.stop();
   }
 });
 
@@ -1719,4 +1919,3 @@ test("backend persists jobs durably across restarts with no temporary file leaka
     await secondBackend.stop();
   }
 });
-

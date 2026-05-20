@@ -1,6 +1,6 @@
 # tradeflow
 
-## Current implementation status (2026-05-17)
+## Current implementation status (2026-05-18)
 
 tradeflow is currently a browser-first job-closeout demo rooted at `C:\Users\Nick\Documents\tradeflow`.
 
@@ -19,6 +19,8 @@ Current execution progress on next-platform work:
 - Provider URL safety policy controls are active in backend provider configuration (`TRADEFLOW_PROVIDER_URL_STRICT_MODE`, `TRADEFLOW_PROVIDER_ALLOW_LOCALHOST_HTTP`, `TRADEFLOW_PROVIDER_ALLOWED_HOSTS`).
 - Provider rollout dry-run preflight is available via `npm run provider:dry-run` (configuration-only checks, no live provider network calls).
 - Provider SLO/error-budget plan and live measurement command are in place (`docs/PHASE3_PROVIDER_SLO.md`, `npm run provider:slo-probe`).
+- Backend observability slice is implemented: structured JSON logs, canonical server request IDs (`x-tradeflow-request-id`) plus client-id provenance (`x-tradeflow-client-request-id`), auth-protected `GET /metrics` HTTP/provider/send telemetry, and an ops threshold gate (`npm run reliability:metrics-gate`) with integration coverage.
+- Step 2 reliability runbooks and security review artifacts are available at `docs/PHASE5_STEP2_RELIABILITY_RUNBOOKS.md` and `docs/PHASE5_STEP2_SECURITY_REVIEW.md`.
 
 ## Architecture and workflow as implemented
 
@@ -221,7 +223,6 @@ Environment prerequisites still needed for full manual closeout in this workspac
   - `extraction`
 - `ProviderReadyTranscriptionAdapter` accepts provider function or `.transcribe()`, validates output shape, and falls back to deterministic `MockTranscriptionAdapter` when missing/invalid/error.
 - `ProviderReadyStructuredExtractionAdapter` accepts provider function or `.extract()`, enforces strict extraction schema normalization, and falls back to `HeuristicAIExtractionAdapter` when provider output is missing/invalid/error.
-
 
 ### Backend provider endpoints and configuration
 

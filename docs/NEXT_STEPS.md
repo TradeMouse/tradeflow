@@ -1,6 +1,6 @@
 # NEXT STEPS
 
-Updated: 2026-05-17
+Updated: 2026-05-18
 Project root: `C:\Users\Nick\Documents\tradeflow`
 
 ## Goal
@@ -215,11 +215,23 @@ Environment notes for future Android reruns (not blockers for current closeout):
 ### 2) Reliability and operations
 
 - Add structured logs, correlation IDs, and metrics.
+- Progress (2026-05-18): backend now emits structured JSON logs, request correlation IDs (`x-tradeflow-request-id`), and `GET /metrics` telemetry for HTTP/provider/send behavior with integration coverage.
+- Progress (2026-05-20): added reliability threshold automation gate (`npm run reliability:metrics-gate`), backend gate test coverage (`tests/backend-reliability-metrics-gate.test.js`), and runbooks for provider/storage/send failures (`docs/PHASE5_STEP2_RELIABILITY_RUNBOOKS.md`).
+- Progress (2026-05-20): hardened `/metrics` exposure with auth + org scope and removed wildcard CORS exposure on `/metrics`; request-id provenance now uses canonical server request ids with separate `x-tradeflow-client-request-id` preservation.
+- Progress (2026-05-20): closed remaining Step 2 medium findings by adding explicit structured-log allowlist/redaction guardrails and bounded unknown-route metrics cardinality controls with unit + integration regression coverage (`tests/backend-observability.test.js`, `tests/backend-provider-endpoints.integration.test.js`).
+- Progress (2026-05-20): completed incident redaction/comms hygiene runbook guidance with copy-safe command patterns and responder pre-share checklist (`docs/PHASE5_STEP2_RELIABILITY_RUNBOOKS.md`).
 - Add monitoring for fallback rates, provider latency/errors, and send success rate.
 - Add runbooks for provider outages, storage degradation, and send failures.
 - Done when:
   - Failures are diagnosable without local reproduction.
   - Alerts map directly to known mitigation steps.
+
+Step 2 follow-ups from security review (`docs/PHASE5_STEP2_SECURITY_REVIEW.md`):
+
+- Completed (2026-05-20): gated `/metrics` exposure with authn/authz and CORS tightening.
+- Completed (2026-05-20): hardened request-id trust boundary (server-generated canonical request id + client-id provenance).
+- Completed (2026-05-20): added logging-schema/redaction and metrics-cardinality guardrail tests (M-02/M-03 closed in `docs/PHASE5_STEP2_SECURITY_REVIEW.md` post-implementation closeout).
+- Remaining residual risk: explicit insecure-dev auth fallback misuse (`TRADEFLOW_AUTH_ALLOW_INSECURE_DEV_DEFAULTS=true`) and ongoing operational enforcement of runbook redaction hygiene.
 
 ### 3) Store readiness
 
@@ -252,4 +264,3 @@ Environment notes for future Android reruns (not blockers for current closeout):
 - Stage 6 now enforces SHA-256 verification before install; trusted default hash is pinned for `Exponent-2.31.2.apk`, with explicit override via `-ExpoGoApkSha256` when needed.
 - New fail-closed classifications are active: `EXPO_GO_APK_SOURCE_NOT_ALLOWED`, `EXPO_GO_APK_HASH_UNAVAILABLE`, `EXPO_GO_APK_HASH_MISMATCH`.
 - Elevated negative/positive evidence confirms gate behavior: bad hash fails closed; matching hash proceeds through install and launch path.
-
