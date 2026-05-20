@@ -17,6 +17,18 @@ npm start
 
 Default URL: `http://localhost:4180`
 
+Consistent env-backed startup (loads `apps/backend/.env` into process env, then starts backend):
+
+```powershell
+npm run start:env
+```
+
+Stop backend by configured env port (`TRADEFLOW_BACKEND_PORT` from `apps/backend/.env`, default `4180`):
+
+```powershell
+npm run stop:env
+```
+
 ## Auth model (starter)
 
 Pass an Authorization header:

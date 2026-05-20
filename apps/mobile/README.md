@@ -20,7 +20,7 @@ This folder now contains a practical Expo + React Native baseline wired to exist
 
 - Authentication UX beyond direct token entry
 - Offline-first queueing for mobile writes
-- E2E mobile tests and release build configuration
+- Full device E2E automation and store-submission evidence capture
 
 ## Phase 4 Slice 2 status (implementation complete, manual runtime verification pending)
 
@@ -52,6 +52,20 @@ Do not proceed to Android/iOS runtime checks while preflight is failing for the 
 - UX requirements:
   - Handle denied/restricted permission states with explicit recovery guidance.
   - Do not assume permissions are granted on first launch.
+
+### Store disclosure checklist (Android-first release gate)
+
+For release-submission disclosure text and reviewer checklist items, use:
+
+- `docs/PHASE5_STORE_READINESS_DISCLOSURES.md`
+
+Scope note:
+
+- Android rollout/release is the active submission path.
+- iOS submission work (including App Store privacy responses) is paused and deferred until after Android rollout/release.
+- Data-handling references for disclosure claims:
+  - `apps/backend/README.md` (auth/org scope, transcript policy, encryption-at-rest controls)
+  - `docs/PHASE5_STEP2_RELIABILITY_RUNBOOKS.md` (incident/log redaction hygiene)
 
 ### Mobile processing pipeline sequence
 
@@ -193,6 +207,29 @@ This app uses the current backend API shape already implemented in `apps/backend
    - `npm run android`
    - `npm run ios`
    - `npm run web`
+
+## Release Commands (Android Internal Testing)
+
+Prerequisites (required for non-interactive EAS commands):
+
+- EAS project is initialized and linked for this app (`eas project:init` completed once).
+- Release credentials/secrets are sourced from CI or secure shell env only (never committed, never echoed):
+  - `EXPO_TOKEN` (Expo account token with minimum required scope)
+  - `SENTRY_AUTH_TOKEN` (required once crash reporting upload is enabled)
+  - Play submit credentials configured for the EAS submit profile (`serviceAccountKeyPath` or remote credentials setup).
+- Token hygiene:
+  - Use least-privilege token scopes.
+  - Rotate release tokens on a regular cadence and immediately after exposure.
+  - Do not store tokens in plaintext files under repo paths or local screenshots/log artifacts.
+
+- Build Android internal test artifact (EAS):
+  - `npm run release:android:build:internal`
+- Submit Android build to internal testing track:
+  - `npm run release:android:submit:internal`
+- Run build + submit in sequence:
+  - `npm run release:android:internal`
+
+iOS release flow remains deferred and is not part of this runtime/release slice.
 
 ## Device connectivity note
 

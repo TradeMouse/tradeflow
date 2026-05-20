@@ -6,6 +6,8 @@
   "description": "Server-backed persistence and auth/org scoping baseline for Tradeflow.",
   "scripts": {
     "start": "node src/server.js",
+    "start:env": "powershell -ExecutionPolicy Bypass -File ./scripts/start-with-env.ps1",
+    "stop:env": "powershell -ExecutionPolicy Bypass -File ./scripts/stop-backend.ps1",
     "dev": "node src/server.js",
     "test": "node --test tests/*.test.js",
     "provider:dry-run": "node scripts/provider-rollout-dry-run.mjs",

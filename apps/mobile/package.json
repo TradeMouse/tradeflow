@@ -10,6 +10,9 @@
     "android": "expo start --android",
     "android:local": "powershell -ExecutionPolicy Bypass -File ./scripts/android-launch-local.ps1",
     "ios": "expo start --ios",
+    "release:android:build:internal": "npx eas-cli build --platform android --profile internal --non-interactive",
+    "release:android:submit:internal": "npx eas-cli submit --platform android --profile internal --non-interactive",
+    "release:android:internal": "npm run release:android:build:internal && npm run release:android:submit:internal",
     "web": "expo start --web",
     "runtime:preflight": "node ./scripts/runtime-preflight.mjs"
   },

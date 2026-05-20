@@ -1,6 +1,6 @@
 # NEXT STEPS
 
-Updated: 2026-05-18
+Updated: 2026-05-20
 Project root: `C:\Users\Nick\Documents\tradeflow`
 
 ## Goal
@@ -236,11 +236,16 @@ Step 2 follow-ups from security review (`docs/PHASE5_STEP2_SECURITY_REVIEW.md`):
 ### 3) Store readiness
 
 - Add mobile signing/release pipeline and app metadata.
-- Complete privacy/permission disclosures for microphone/photos/customer data.
-- Add crash reporting and release versioning strategy.
-- Done when:
-  - Builds are publishable to TestFlight + Play Internal Testing.
-  - Submission blockers are cleared before pilot rollout.
+- Completed (2026-05-20): privacy/permission disclosure package for microphone, photo/camera, and customer/job data is documented in `docs/PHASE5_STORE_READINESS_DISCLOSURES.md` and linked from `apps/mobile/README.md`.
+- Completed (2026-05-20): Android-first crash reporting + release versioning strategy is documented in `docs/PHASE5_STORE_READINESS_STRATEGY.md` (provider recommendation, rollout telemetry gates, semver/versionCode policy, and runbook hooks).
+- Execution attempts (2026-05-20): Android internal EAS evidence progressed. Build now succeeds with IPv4-first DNS (`NODE_OPTIONS=--dns-result-order=ipv4first`) and produced build ID `1c3c68f5-9c7e-461c-80bb-33bcf902ce24` (artifact metadata in `tmp/eas-build-view-20260520-134653.json`). Submit remains blocked because Google Play service-account credentials are not yet preconfigured for non-interactive EAS submit (`tmp/eas-android-submit-buildid-ipv4-20260520-134621.log`).
+- iOS disclosure submission/runtime scope remains paused and deferred until after Android rollout/release.
+- Done when (Android current slice):
+  - Android artifacts are publishable to Play Internal Testing via the scripted EAS path.
+  - Submission package includes permission/data disclosures, explicit retention policy, and release secret-handling policy.
+  - Pilot rollout blockers are cleared with evidence.
+- iOS follow-up done criteria (post-Android):
+  - App Store/TestFlight submission checklist is completed after iOS scope is reopened.
 
 ## Immediate execution order
 
