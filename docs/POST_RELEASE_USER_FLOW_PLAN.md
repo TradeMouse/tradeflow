@@ -149,10 +149,16 @@ Scope: User-facing flow improvements after Android rollout/release stabilization
   - Plain-language mobile messaging updates applied in `apps/mobile/App.js` and `apps/mobile/src/ui/user-facing-error.js`.
   - Advanced connection fields are now hidden behind an explicit toggle in `apps/mobile/src/screens/backend-config-screen.js`.
 - Slice A runtime evidence is captured in `docs/PHASE5_SLICEA_ANDROID_QA_REPORT.md`.
-- Slice B: In progress (2026-05-20).
-  - Guided connection check flow implemented in setup screen with recovery hints.
-  - Mobile client diagnostic probe added (`validateConnection`) with auth/org-backed `/health` + `/api/jobs` checks.
-- Slice C-F: Pending.
+- Slice B: Completed (2026-05-20).
+  - Guided connection check flow with recovery hints is implemented in setup screen.
+  - Mobile client diagnostic probe (`validateConnection`) verifies `/health` + `/api/jobs` with auth/org headers.
+  - Android runtime QA evidence is captured in `docs/PHASE5_SLICEB_ANDROID_QA_REPORT.md`.
+- Slice C: Completed (2026-05-20).
+  - Guided create-job intake with trade defaults and quick-draft fallback is implemented in mobile app.
+  - Automated verification passed: `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\node.exe --test tests/*.test.js` => `126/126` passing.
+  - Documentation evidence is captured in `docs/PHASE5_SLICEC_ANDROID_QA_REPORT.md`; Android runtime QA is pending.
+- Slice D-F: Pending.
+- Active next slice: Slice D - account auth/session migration (Android-first scope; iOS remains deferred).
 
 ## Deferred scope
 

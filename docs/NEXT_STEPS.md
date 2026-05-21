@@ -252,6 +252,8 @@ Step 2 follow-ups from security review (`docs/PHASE5_STEP2_SECURITY_REVIEW.md`):
 - Added (2026-05-20): documented user-facing limitations and post-release improvement flow in `docs/POST_RELEASE_USER_FLOW_PLAN.md`.
 - Added (2026-05-20): implementation slices and sequencing for execution in `docs/POST_RELEASE_USER_FLOW_PLAN.md` (Slice A-F).
 - Added (2026-05-20): Android runtime QA evidence for Slice A in `docs/PHASE5_SLICEA_ANDROID_QA_REPORT.md`.
+- Added (2026-05-20): Android runtime QA evidence for Slice B in `docs/PHASE5_SLICEB_ANDROID_QA_REPORT.md`.
+- Added (2026-05-20): Slice C closeout evidence and verification status in `docs/PHASE5_SLICEC_ANDROID_QA_REPORT.md` (automated verification complete; Android runtime QA pending).
 - Focus areas:
   - guided first-run backend onboarding
   - sign-in/session auth in place of manual token entry
@@ -261,9 +263,9 @@ Step 2 follow-ups from security review (`docs/PHASE5_STEP2_SECURITY_REVIEW.md`):
   - managed backend default with optional enterprise custom endpoint profile
 - Active execution order:
   - Slice A: UX language simplification baseline `Completed (2026-05-20, Android runtime QA complete)`
-  - Slice B: guided onboarding + diagnostics `In Progress (2026-05-20)`
-  - Slice C: structured create-job intake
-  - Slice D: account auth/session migration
+  - Slice B: guided onboarding + diagnostics `Completed (2026-05-20, Android runtime QA complete)`
+  - Slice C: structured create-job intake `Completed (2026-05-20, automated verification complete; Android runtime QA pending)`
+  - Slice D: account auth/session migration `Active next slice`
   - Slice E: offline queue + sync conflict handling
   - Slice F: admin deployment profiles
 - Done when:

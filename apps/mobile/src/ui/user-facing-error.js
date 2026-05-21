@@ -1,6 +1,8 @@
 const CONTEXT_DEFAULT_MESSAGES = Object.freeze({
   jobs_list: "Couldn't load your jobs. Check your connection and try again.",
   create_job: "Couldn't start a new job. Please retry.",
+  create_job_guided: "Couldn't create this job from guided intake. Please retry.",
+  create_job_quick: "Couldn't start a quick draft. Please retry.",
   job_detail: "Couldn't load this job. Please try again.",
   job_refresh: "Couldn't refresh this job. Please try again.",
   config_validate: "Couldn't verify setup. Check your info and try again.",

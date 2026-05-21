@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Alert, SafeAreaView, StyleSheet, Text, View } from "react-native";
 import { createTradeflowClient } from "./src/api/tradeflow-client";
+import { buildCreateJobDraft, buildQuickDraftJob } from "./src/jobs/create-job-draft";
 import { BackendConfigScreen } from "./src/screens/backend-config-screen";
+import { CreateJobIntakeScreen } from "./src/screens/create-job-intake-screen";
 import { JobDetailScreen } from "./src/screens/job-detail-screen";
 import { JobListScreen } from "./src/screens/job-list-screen";
 import { loadBackendConfig, saveBackendConfig } from "./src/storage/backend-config-store";
@@ -10,7 +12,8 @@ import { logUiError, toUserFacingErrorMessage } from "./src/ui/user-facing-error
 const SCREEN = Object.freeze({
   CONFIG: "config",
   JOBS: "jobs",
-  DETAIL: "detail"
+  DETAIL: "detail",
+  CREATE_JOB_INTAKE: "create_job_intake"
 });
 
 export default function App() {
@@ -319,16 +322,21 @@ export default function App() {
     }
   }, []);
 
-  const handleCreateJob = useCallback(async () => {
+  const handleStartCreateJob = useCallback(() => {
+    setJobsError("");
+    setScreen(SCREEN.CREATE_JOB_INTAKE);
+  }, []);
+
+  const createDraftJob = useCallback(async (jobDraft, context = "create_job") => {
     if (!client) {
-      return;
+      return false;
     }
 
     setCreatingJob(true);
     setJobsError("");
 
     try {
-      const payload = await client.saveJob(createDraftJobTemplate());
+      const payload = await client.saveJob(jobDraft);
       if (!payload?.job) {
         throw new Error("Backend did not return created draft job.");
       }
@@ -339,15 +347,27 @@ export default function App() {
       setCaptureStatusText("");
       setCaptureResultText("");
       setScreen(SCREEN.DETAIL);
+      return true;
     } catch (error) {
-      logUiError("create_job", error);
-      const message = toUserFacingErrorMessage(error, { context: "create_job" });
+      logUiError(context, error);
+      const message = toUserFacingErrorMessage(error, { context });
       setJobsError(message);
       Alert.alert("Create Job", message);
+      return false;
     } finally {
       setCreatingJob(false);
     }
   }, [client, upsertJobInState]);
+
+  const handleCreateJobFromIntake = useCallback((intake) => {
+    const draft = buildCreateJobDraft(intake);
+    return createDraftJob(draft, "create_job_guided");
+  }, [createDraftJob]);
+
+  const handleCreateQuickDraft = useCallback(() => {
+    const draft = buildQuickDraftJob();
+    return createDraftJob(draft, "create_job_quick");
+  }, [createDraftJob]);
 
   if (bootstrapping || !backendConfig) {
     return (
@@ -398,6 +418,18 @@ export default function App() {
     );
   }
 
+  if (screen === SCREEN.CREATE_JOB_INTAKE) {
+    return (
+      <CreateJobIntakeScreen
+        creatingJob={creatingJob}
+        errorText={jobsError}
+        onBack={() => setScreen(SCREEN.JOBS)}
+        onCreateFromIntake={handleCreateJobFromIntake}
+        onQuickDraft={handleCreateQuickDraft}
+      />
+    );
+  }
+
   return (
     <View style={styles.screen}>
       {detailLoading ? (
@@ -411,7 +443,7 @@ export default function App() {
         errorText={jobsError}
         jobs={jobs}
         loading={jobsLoading}
-        onCreateJob={handleCreateJob}
+        onCreateJob={handleStartCreateJob}
         onOpenConfig={() => setScreen(SCREEN.CONFIG)}
         onRefresh={refreshJobs}
         onSelectJob={openJobDetail}
@@ -497,29 +529,6 @@ function buildMediaRequestHeaders(config) {
   return {
     Authorization: `Bearer ${authToken}`,
     "x-tradeflow-org": orgId
-  };
-}
-
-function createDraftJobTemplate() {
-  const nowIso = new Date().toISOString();
-  const suffix = Math.random().toString(16).slice(2, 10);
-  return {
-    id: `mobile-draft-${nowIso.replace(/[^0-9]/g, "").slice(0, 14)}-${suffix}`,
-    customer: {
-      name: "New Customer",
-      phone: "",
-      address: ""
-    },
-    tradeType: "general",
-    laborRate: 0,
-    rawTranscript: "",
-    photos: [],
-    status: "draft",
-    summary: "",
-    lineItems: [],
-    recommendedFollowUp: "",
-    customerMessage: "",
-    createdAt: nowIso
   };
 }
 

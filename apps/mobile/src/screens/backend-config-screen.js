@@ -28,6 +28,16 @@ const COLORS = Object.freeze({
   warnBg: "rgba(200, 117, 42, 0.16)"
 });
 
+const EMULATOR_PRESET = Object.freeze({
+  baseUrl: "http://10.0.2.2:4180",
+  orgId: DEFAULT_BACKEND_CONFIG.orgId
+});
+
+const LOCALHOST_PRESET = Object.freeze({
+  baseUrl: DEFAULT_BACKEND_CONFIG.baseUrl,
+  orgId: DEFAULT_BACKEND_CONFIG.orgId
+});
+
 function createConnectionStatus(state = "idle", message = "", validatedKey = "") {
   return { state, message, validatedKey };
 }
@@ -85,6 +95,20 @@ export function BackendConfigScreen({ initialConfig, saving, onSave, onValidateC
   const saveHint = !validationError && requiresConnectionCheck && !hasValidConnection
     ? "Run Connection Check before saving."
     : "";
+
+  function resetConnectionStatus() {
+    setConnectionStatus(createConnectionStatus());
+  }
+
+  function applyPreset(preset, { resetAccessCode = false } = {}) {
+    setBaseUrl(preset.baseUrl);
+    setOrgId(preset.orgId);
+    if (resetAccessCode) {
+      setAuthToken(DEFAULT_BACKEND_CONFIG.authToken);
+    }
+    setShowAdvanced(true);
+    resetConnectionStatus();
+  }
 
   async function handleConnectionCheck() {
     if (!canRunConnectionCheck) {
@@ -151,6 +175,24 @@ export function BackendConfigScreen({ initialConfig, saving, onSave, onValidateC
           style={styles.input}
           value={authToken}
         />
+
+        <Text style={styles.subLabel}>Recommended Setup</Text>
+        <View style={styles.presetRow}>
+          <Pressable
+            disabled={saving}
+            onPress={() => applyPreset(EMULATOR_PRESET)}
+            style={({ pressed }) => [styles.presetButton, saving && styles.buttonDisabled, pressed && styles.buttonPressed]}
+          >
+            <Text style={styles.presetButtonText}>Use Emulator Setup</Text>
+          </Pressable>
+          <Pressable
+            disabled={saving}
+            onPress={() => applyPreset(LOCALHOST_PRESET)}
+            style={({ pressed }) => [styles.presetButton, saving && styles.buttonDisabled, pressed && styles.buttonPressed]}
+          >
+            <Text style={styles.presetButtonText}>Use Localhost Setup</Text>
+          </Pressable>
+        </View>
 
         <Pressable
           disabled={saving}
@@ -227,9 +269,28 @@ export function BackendConfigScreen({ initialConfig, saving, onSave, onValidateC
         {connectionStatus.state === "error" ? (
           <View style={styles.warningBanner}>
             <Text style={styles.warningText}>{connectionStatus.message}</Text>
-            <Text style={styles.fixStep}>1. Recheck your access code.</Text>
-            <Text style={styles.fixStep}>2. Open Advanced Setup if your admin gave server details.</Text>
-            <Text style={styles.fixStep}>3. Retry Connection Check.</Text>
+            <Text style={styles.fixStep}>Quick fixes:</Text>
+            <View style={styles.fixActionRow}>
+              <Pressable
+                onPress={() => applyPreset(EMULATOR_PRESET, { resetAccessCode: true })}
+                style={({ pressed }) => [styles.fixActionButton, pressed && styles.buttonPressed]}
+              >
+                <Text style={styles.fixActionText}>Reset to Emulator Setup</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setShowAdvanced(true)}
+                style={({ pressed }) => [styles.fixActionButton, pressed && styles.buttonPressed]}
+              >
+                <Text style={styles.fixActionText}>Open Advanced</Text>
+              </Pressable>
+            </View>
+            <Pressable
+              disabled={connectionStatus.state === "checking" || !canRunConnectionCheck}
+              onPress={handleConnectionCheck}
+              style={({ pressed }) => [styles.retryButton, (!canRunConnectionCheck || connectionStatus.state === "checking") && styles.buttonDisabled, pressed && styles.buttonPressed]}
+            >
+              <Text style={styles.retryButtonText}>Retry Connection Check</Text>
+            </Pressable>
           </View>
         ) : null}
 
@@ -321,6 +382,14 @@ const styles = StyleSheet.create({
     marginBottom: 6,
     marginTop: 8
   },
+  subLabel: {
+    color: COLORS.muted,
+    fontSize: 12,
+    fontWeight: "700",
+    marginTop: 12,
+    marginBottom: 6,
+    textTransform: "uppercase"
+  },
   input: {
     backgroundColor: "#fbfdfc",
     borderColor: COLORS.line,
@@ -330,8 +399,24 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10
   },
+  presetRow: {
+    flexDirection: "row",
+    marginBottom: 8
+  },
+  presetButton: {
+    backgroundColor: COLORS.accentWash,
+    borderRadius: 8,
+    paddingVertical: 9,
+    paddingHorizontal: 10,
+    marginRight: 8
+  },
+  presetButtonText: {
+    color: COLORS.accentDark,
+    fontWeight: "700",
+    fontSize: 12
+  },
   advancedToggle: {
-    marginTop: 12,
+    marginTop: 8,
     alignSelf: "flex-start",
     borderRadius: 8,
     borderWidth: 1,
@@ -381,7 +466,37 @@ const styles = StyleSheet.create({
   },
   fixStep: {
     color: COLORS.warnText,
-    marginTop: 4
+    marginTop: 6,
+    marginBottom: 4,
+    fontWeight: "700"
+  },
+  fixActionRow: {
+    flexDirection: "row",
+    marginBottom: 8
+  },
+  fixActionButton: {
+    backgroundColor: "rgba(255,255,255,0.75)",
+    borderRadius: 8,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    marginRight: 8
+  },
+  fixActionText: {
+    color: COLORS.warnText,
+    fontWeight: "700",
+    fontSize: 12
+  },
+  retryButton: {
+    borderRadius: 8,
+    paddingVertical: 9,
+    paddingHorizontal: 10,
+    borderWidth: 1,
+    borderColor: "#d59b5f",
+    alignItems: "center"
+  },
+  retryButtonText: {
+    color: COLORS.warnText,
+    fontWeight: "700"
   },
   primaryButton: {
     backgroundColor: COLORS.accent,
