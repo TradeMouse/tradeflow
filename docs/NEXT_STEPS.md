@@ -247,6 +247,29 @@ Step 2 follow-ups from security review (`docs/PHASE5_STEP2_SECURITY_REVIEW.md`):
 - iOS follow-up done criteria (post-Android):
   - App Store/TestFlight submission checklist is completed after iOS scope is reopened.
 
+### 4) Post-release user-flow modernization
+
+- Added (2026-05-20): documented user-facing limitations and post-release improvement flow in `docs/POST_RELEASE_USER_FLOW_PLAN.md`.
+- Added (2026-05-20): implementation slices and sequencing for execution in `docs/POST_RELEASE_USER_FLOW_PLAN.md` (Slice A-F).
+- Added (2026-05-20): Android runtime QA evidence for Slice A in `docs/PHASE5_SLICEA_ANDROID_QA_REPORT.md`.
+- Focus areas:
+  - guided first-run backend onboarding
+  - sign-in/session auth in place of manual token entry
+  - structured job creation intake
+  - in-app connection diagnostics and recovery guidance
+  - offline capture with deferred sync
+  - managed backend default with optional enterprise custom endpoint profile
+- Active execution order:
+  - Slice A: UX language simplification baseline `Completed (2026-05-20, Android runtime QA complete)`
+  - Slice B: guided onboarding + diagnostics `In Progress (2026-05-20)`
+  - Slice C: structured create-job intake
+  - Slice D: account auth/session migration
+  - Slice E: offline queue + sync conflict handling
+  - Slice F: admin deployment profiles
+- Done when:
+  - standard users can onboard and operate daily flow without raw backend/auth jargon
+  - managed backend path is the default experience, with admin-only advanced overrides
+
 ## Immediate execution order
 
 1. Scaffold `apps/mobile/`, `apps/backend/`, and `packages/core/`. `Completed (initial)`
@@ -269,3 +292,5 @@ Step 2 follow-ups from security review (`docs/PHASE5_STEP2_SECURITY_REVIEW.md`):
 - Stage 6 now enforces SHA-256 verification before install; trusted default hash is pinned for `Exponent-2.31.2.apk`, with explicit override via `-ExpoGoApkSha256` when needed.
 - New fail-closed classifications are active: `EXPO_GO_APK_SOURCE_NOT_ALLOWED`, `EXPO_GO_APK_HASH_UNAVAILABLE`, `EXPO_GO_APK_HASH_MISMATCH`.
 - Elevated negative/positive evidence confirms gate behavior: bad hash fails closed; matching hash proceeds through install and launch path.
+
+

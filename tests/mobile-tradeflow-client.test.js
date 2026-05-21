@@ -473,3 +473,39 @@ test("mobile client uploadMedia posts image payload and returns backend media re
     globalThis.fetch = originalFetch;
   }
 });
+
+test("mobile client validateConnection checks health and job listing with auth/org headers", async () => {
+  const requests = [];
+  const client = createTradeflowClient({
+    baseUrl: "https://backend.test",
+    authToken: "token-mobile",
+    orgId: "org-mobile"
+  });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    requests.push({ url, init });
+    if (url.endsWith("/health")) {
+      return createJsonResponse(200, { status: "ok", ready: true });
+    }
+    if (url.endsWith("/api/jobs")) {
+      return createJsonResponse(200, { jobs: [{ id: "job-a" }, { id: "job-b" }] });
+    }
+
+    return createJsonResponse(404, { error: "Not found" });
+  };
+
+  try {
+    const result = await client.validateConnection();
+    assert.equal(result.health?.ready, true);
+    assert.equal(result.jobCount, 2);
+
+    assert.equal(requests.length, 2);
+    assert.equal(requests[0].url, "https://backend.test/health");
+    assert.equal(requests[1].url, "https://backend.test/api/jobs");
+    assert.equal(requests[0].init.headers.Authorization, "Bearer token-mobile");
+    assert.equal(requests[0].init.headers["x-tradeflow-org"], "org-mobile");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

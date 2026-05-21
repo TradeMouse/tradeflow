@@ -8,7 +8,7 @@ test("maps insecure backend-url errors to safe configuration guidance", () => {
     { context: "jobs_list" }
   );
 
-  assert.equal(message, "Backend connection settings are invalid or not allowed. Update base URL and retry.");
+  assert.equal(message, "Connection settings look invalid. Open Settings and try again.");
   assert.equal(message.toLowerCase().includes("non-localhost"), false);
 });
 
@@ -18,7 +18,7 @@ test("maps approve/send failures with approved job context to safe message", () 
     { context: "approve_send" }
   );
 
-  assert.equal(message, "Job approved, but send is temporarily unavailable. Please retry.");
+  assert.equal(message, "Job was approved, but send is temporarily unavailable. Please retry.");
   assert.equal(message.toLowerCase().includes("openai_timeout"), false);
 });
 
@@ -38,5 +38,14 @@ test("falls back to context default for uncategorized errors", () => {
     { context: "photo_capture" }
   );
 
-  assert.equal(message, "Could not attach photo. Please retry.");
+  assert.equal(message, "Couldn't add photo. Please retry.");
+});
+
+test("uses setup-specific fallback for connection-check context", () => {
+  const message = toUserFacingErrorMessage(
+    { name: "Error", message: "Unexpected setup branch", status: NaN },
+    { context: "config_validate" }
+  );
+
+  assert.equal(message, "Couldn't verify setup. Check your info and try again.");
 });

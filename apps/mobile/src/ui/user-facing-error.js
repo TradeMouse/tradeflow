@@ -1,11 +1,12 @@
 const CONTEXT_DEFAULT_MESSAGES = Object.freeze({
-  jobs_list: "Could not load jobs. Check your connection and try again.",
-  create_job: "Could not create a new draft job. Please retry.",
-  job_detail: "Could not load job details. Please try again.",
-  job_refresh: "Could not refresh this job. Please try again.",
+  jobs_list: "Couldn't load your jobs. Check your connection and try again.",
+  create_job: "Couldn't start a new job. Please retry.",
+  job_detail: "Couldn't load this job. Please try again.",
+  job_refresh: "Couldn't refresh this job. Please try again.",
+  config_validate: "Couldn't verify setup. Check your info and try again.",
   voice_capture: "Voice processing is temporarily unavailable. Please retry.",
-  photo_capture: "Could not attach photo. Please retry.",
-  approve_send: "Approve/send request failed. Please retry.",
+  photo_capture: "Couldn't add photo. Please retry.",
+  approve_send: "Couldn't send this job. Please retry.",
   default: "Something went wrong. Please try again."
 });
 
@@ -16,38 +17,38 @@ export function toUserFacingErrorMessage(error, { context = "default" } = {}) {
 
   if (context === "approve_send" && error?.approvedJob) {
     if (status === 422) {
-      return "Job approved, but send could not complete because customer contact details are missing.";
+      return "Job was approved, but we couldn't send it because customer contact details are missing.";
     }
     if (status === 401 || status === 403) {
-      return "Job approved, but send could not complete due to access permissions.";
+      return "Job was approved, but send failed due to account permissions.";
     }
     if (status >= 500 || status === 502 || status === 503 || isNetworkLikeError(error, rawMessage)) {
-      return "Job approved, but send is temporarily unavailable. Please retry.";
+      return "Job was approved, but send is temporarily unavailable. Please retry.";
     }
-    return "Job approved, but send did not complete. Please retry.";
+    return "Job was approved, but send did not complete. Please retry.";
   }
 
   if (status === 401 || status === 403) {
-    return "Access denied. Check your app access settings and try again.";
+    return "You don't have access for this action. Check your app access settings and try again.";
   }
 
   if (status === 404) {
-    return "Requested job was not found. Refresh and try again.";
+    return "This job was not found. Refresh and try again.";
   }
 
   if (status === 409) {
-    return "Job state changed and cannot continue in the current step. Refresh and retry.";
+    return "This job changed while you were working. Refresh and try again.";
   }
 
   if (status === 422) {
-    return "Missing or invalid data for this action. Review inputs and try again.";
+    return "Some required details are missing. Review and try again.";
   }
 
   if (status === 400) {
     if (rawMessage.includes("backend url") || rawMessage.includes("http or https") || rawMessage.includes("insecure")) {
-      return "Backend connection settings are invalid or not allowed. Update base URL and retry.";
+      return "Connection settings look invalid. Open Settings and try again.";
     }
-    return "Request could not be processed. Review configuration and try again.";
+    return "Request could not be completed. Review your settings and try again.";
   }
 
   if (status === 502 || status === 503) {

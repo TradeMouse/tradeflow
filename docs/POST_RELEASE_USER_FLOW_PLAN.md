@@ -1,0 +1,161 @@
+# Post-Release User Flow Plan (Android-first)
+
+Updated: 2026-05-20
+Scope: User-facing flow improvements after Android rollout/release stabilization.
+
+## Current user-facing limitations
+
+1. First-run setup is still technical.
+   - Users must manually enter backend URL, bearer token, and org ID.
+2. Authentication is operator-style, not end-user-style.
+   - No account sign-in/session flow yet.
+3. Job creation starts from a generic template.
+   - Minimal intake guidance for customer, trade context, and estimate defaults.
+4. Connection handling is explicit but not guided enough.
+   - Users can hit setup/network errors without a full recovery wizard.
+5. Operational model still assumes a managed backend.
+   - End users do not self-host backend infrastructure directly.
+
+## Backend URL ownership model
+
+1. Standard users should not need to provision or manage a backend service.
+2. Product default is a managed Tradeflow backend URL per environment (and optionally per org/tenant).
+3. Advanced/custom backend endpoints are an enterprise admin-only path.
+4. Non-localhost mobile endpoints must use `https://`.
+
+## Post-release improvement tracks
+
+### PR-01 - Guided first-run connection onboarding
+
+- Objective: Replace free-form connection setup with a guided wizard.
+- Acceptance:
+  - New users connect without editing raw backend/auth fields.
+
+### PR-02 - Sign-in and session-backed auth
+
+- Objective: Replace static token entry with account sign-in/session handling.
+- Acceptance:
+  - Users sign in once and continue without manual bearer-token copy/paste.
+
+### PR-03 - Structured job creation flow
+
+- Objective: Replace generic draft creation with guided trade intake.
+- Acceptance:
+  - First job creation requires fewer manual corrections before review.
+
+### PR-04 - In-app connection diagnostics and recovery
+
+- Objective: Let users self-recover common backend/auth issues in-app.
+- Acceptance:
+  - Users can run diagnostics and resolve common setup errors from UI shortcuts.
+
+### PR-05 - Offline capture and deferred sync
+
+- Objective: Preserve field workflow while offline/intermittent.
+- Acceptance:
+  - Users can capture/update work offline and sync safely when online.
+
+### PR-06 - Admin deployment profile support
+
+- Objective: Support managed-default and enterprise-custom backend profiles safely.
+- Acceptance:
+  - Standard users stay on managed profile; admin-only advanced path is policy-constrained.
+
+## Implementation plan (execution slices)
+
+### Slice A - UX language simplification baseline (1 sprint)
+
+- Scope:
+  - Remove backend jargon from user-facing copy in mobile screens.
+  - Keep advanced connection fields behind explicit admin action.
+  - Add clear user-safe error wording for auth/network failures.
+- Dependencies: None.
+- Done when:
+  - Primary user flow does not expose backend-only terms by default.
+
+### Slice B - Guided onboarding + diagnostics (1 sprint)
+
+- Scope:
+  - Build first-run setup wizard with managed backend preset.
+  - Add connection health checks (API reachability, auth validation, org validation).
+  - Add "Fix setup" actions from failure states.
+- Dependencies: Slice A.
+- Done when:
+  - First-run completion rate improves and setup support issues decline.
+
+### Slice C - Structured create-job intake (1 sprint)
+
+- Scope:
+  - Add step-based Create Job flow: customer, location, trade, urgency, scope notes.
+  - Add trade-specific defaults and quick templates.
+  - Keep optional quick-draft fallback.
+- Dependencies: Slice A.
+- Done when:
+  - Job creation is completed from guided flow for majority of new jobs.
+
+### Slice D - Account auth/session migration (2 sprints)
+
+- Scope:
+  - Add backend sign-in/session endpoints and token refresh behavior.
+  - Migrate mobile auth model from static token config to session-backed auth.
+  - Add secure storage/session-expiry handling.
+- Dependencies: Slice B.
+- Done when:
+  - Static token entry is no longer required for standard users.
+
+### Slice E - Offline queue + sync conflict handling (2 sprints)
+
+- Scope:
+  - Persist local queue for capture/edit/send operations.
+  - Add sync status visibility and conflict-resolution guidance.
+  - Add retry/backoff semantics and reconciliation tests.
+- Dependencies: Slice C and Slice D.
+- Done when:
+  - Users can complete capture/review/send offline and sync later with deterministic outcomes.
+
+### Slice F - Admin deployment profiles (1 sprint)
+
+- Scope:
+  - Add managed-default + enterprise-custom profile switcher.
+  - Gate custom endpoint editing behind admin mode.
+  - Enforce HTTPS/domain guardrails in config policy.
+- Dependencies: Slice B and Slice D.
+- Done when:
+  - Managed path remains default and enterprise overrides are controlled/auditable.
+
+## Cross-cutting acceptance gates
+
+1. Testing:
+   - Add/update mobile integration tests for onboarding, create-job, auth/session, and offline queue behavior.
+2. Security:
+   - Validate secure token/session storage, admin-gated advanced settings, and HTTPS enforcement.
+3. Documentation:
+   - Keep user docs and release checklist aligned with new onboarding/auth models.
+4. Metrics:
+   - Track onboarding completion, setup error rate, create-job completion, send success, and offline sync recovery.
+
+## Suggested order
+
+1. Slice A
+2. Slice B
+3. Slice C
+4. Slice D
+5. Slice E
+6. Slice F
+
+## Execution status
+
+- Slice A: Implemented and runtime-validated on Android emulator (2026-05-20).
+  - Plain-language mobile messaging updates applied in `apps/mobile/App.js` and `apps/mobile/src/ui/user-facing-error.js`.
+  - Advanced connection fields are now hidden behind an explicit toggle in `apps/mobile/src/screens/backend-config-screen.js`.
+- Slice A runtime evidence is captured in `docs/PHASE5_SLICEA_ANDROID_QA_REPORT.md`.
+- Slice B: In progress (2026-05-20).
+  - Guided connection check flow implemented in setup screen with recovery hints.
+  - Mobile client diagnostic probe added (`validateConnection`) with auth/org-backed `/health` + `/api/jobs` checks.
+- Slice C-F: Pending.
+
+## Deferred scope
+
+1. iOS-specific UX/runtime parity remains deferred until Android rollout/release follow-up.
+2. Enterprise SSO/provider-specific auth variations are deferred until base session auth is stable.
+

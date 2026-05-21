@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   KeyboardAvoidingView,
   Platform,
@@ -22,27 +22,102 @@ const COLORS = Object.freeze({
   accent: "#0f766e",
   accentDark: "#0b504b",
   accentWash: "#dbece8",
+  goodText: "#136f63",
+  goodBg: "rgba(15, 118, 110, 0.11)",
   warnText: "#7a3d06",
   warnBg: "rgba(200, 117, 42, 0.16)"
 });
 
-export function BackendConfigScreen({ initialConfig, saving, onSave }) {
+function createConnectionStatus(state = "idle", message = "", validatedKey = "") {
+  return { state, message, validatedKey };
+}
+
+function toConfigKey({ baseUrl, authToken, orgId }) {
+  return [String(baseUrl || "").trim(), String(authToken || "").trim(), String(orgId || "").trim()].join("|");
+}
+
+export function BackendConfigScreen({ initialConfig, saving, onSave, onValidateConnection }) {
   const [baseUrl, setBaseUrl] = useState(initialConfig?.baseUrl || DEFAULT_BACKEND_CONFIG.baseUrl);
   const [authToken, setAuthToken] = useState(initialConfig?.authToken || DEFAULT_BACKEND_CONFIG.authToken);
   const [orgId, setOrgId] = useState(initialConfig?.orgId || DEFAULT_BACKEND_CONFIG.orgId);
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [connectionStatus, setConnectionStatus] = useState(() => createConnectionStatus());
+
+  const currentConfigKey = useMemo(
+    () => toConfigKey({ baseUrl, authToken, orgId }),
+    [authToken, baseUrl, orgId]
+  );
+
+  useEffect(() => {
+    if (
+      connectionStatus.validatedKey
+      && connectionStatus.validatedKey !== currentConfigKey
+      && connectionStatus.state !== "checking"
+    ) {
+      setConnectionStatus(createConnectionStatus());
+    }
+  }, [connectionStatus.state, connectionStatus.validatedKey, currentConfigKey]);
 
   const validationError = useMemo(() => {
-    if (!baseUrl.trim()) {
-      return "Backend URL is required.";
-    }
     if (!authToken.trim()) {
-      return "Access token is required.";
+      return "Access code is required.";
     }
+
+    if (!showAdvanced) {
+      return "";
+    }
+
+    if (!baseUrl.trim()) {
+      return "Server address is required.";
+    }
+
     if (!orgId.trim()) {
-      return "Organization ID is required.";
+      return "Company workspace is required.";
     }
+
     return "";
-  }, [authToken, baseUrl, orgId]);
+  }, [authToken, baseUrl, orgId, showAdvanced]);
+
+  const requiresConnectionCheck = typeof onValidateConnection === "function";
+  const hasValidConnection = connectionStatus.state === "success" && connectionStatus.validatedKey === currentConfigKey;
+  const canRunConnectionCheck = !saving && !validationError && typeof onValidateConnection === "function";
+  const canSave = !saving && !validationError && (!requiresConnectionCheck || hasValidConnection);
+  const saveHint = !validationError && requiresConnectionCheck && !hasValidConnection
+    ? "Run Connection Check before saving."
+    : "";
+
+  async function handleConnectionCheck() {
+    if (!canRunConnectionCheck) {
+      return;
+    }
+
+    setConnectionStatus(createConnectionStatus("checking", "Checking connection..."));
+
+    try {
+      const result = await onValidateConnection({ baseUrl, authToken, orgId });
+      if (result?.ok) {
+        setConnectionStatus(
+          createConnectionStatus(
+            "success",
+            result.message || "Connection looks good. You can continue.",
+            currentConfigKey
+          )
+        );
+        return;
+      }
+
+      setConnectionStatus(
+        createConnectionStatus(
+          "error",
+          result?.message || "Couldn't verify setup. Check your info and try again."
+        )
+      );
+    } catch {
+      setConnectionStatus(
+        createConnectionStatus("error", "Couldn't verify setup. Check your info and try again.")
+      );
+    }
+  }
 
   return (
     <KeyboardAvoidingView
@@ -56,54 +131,72 @@ export function BackendConfigScreen({ initialConfig, saving, onSave }) {
           </View>
           <View>
             <Text style={styles.brandTitle}>tradeflow</Text>
-            <Text style={styles.brandCopy}>Mobile setup</Text>
+            <Text style={styles.brandCopy}>Crew setup</Text>
           </View>
         </View>
-        <Text style={styles.eyebrow}>Connection</Text>
-        <Text style={styles.title}>Backend Settings</Text>
-        <Text style={styles.subtitle}>Set your backend details for mobile sync.</Text>
+        <Text style={styles.eyebrow}>Get Started</Text>
+        <Text style={styles.title}>App Setup</Text>
+        <Text style={styles.subtitle}>Enter your company access code to connect.</Text>
       </View>
 
       <View style={styles.formPanel}>
-        <Text style={styles.label}>Backend URL</Text>
-        <TextInput
-          autoCapitalize="none"
-          autoCorrect={false}
-          editable={!saving}
-          onChangeText={setBaseUrl}
-          placeholder="http://10.0.2.2:4180"
-          placeholderTextColor="#8a9892"
-          style={styles.input}
-          value={baseUrl}
-        />
-
-        <Text style={styles.label}>Access Token</Text>
+        <Text style={styles.label}>Access Code</Text>
         <TextInput
           autoCapitalize="none"
           autoCorrect={false}
           editable={!saving}
           onChangeText={setAuthToken}
-          placeholder="dev-local-token"
+          placeholder="Enter access code"
           placeholderTextColor="#8a9892"
           style={styles.input}
           value={authToken}
         />
 
-        <Text style={styles.label}>Organization ID</Text>
-        <TextInput
-          autoCapitalize="none"
-          autoCorrect={false}
-          editable={!saving}
-          onChangeText={setOrgId}
-          placeholder="org-demo"
-          placeholderTextColor="#8a9892"
-          style={styles.input}
-          value={orgId}
-        />
+        <Pressable
+          disabled={saving}
+          onPress={() => setShowAdvanced((value) => !value)}
+          style={({ pressed }) => [styles.advancedToggle, pressed && styles.buttonPressed]}
+        >
+          <Text style={styles.advancedToggleText}>
+            {showAdvanced ? "Hide Advanced Setup" : "Show Advanced Setup"}
+          </Text>
+        </Pressable>
 
-        <Text style={styles.note}>
-          On emulator use `10.0.2.2`. On device use your computer LAN IP.
-        </Text>
+        {showAdvanced ? (
+          <View style={styles.advancedPanel}>
+            <Text style={styles.label}>Server Address</Text>
+            <TextInput
+              autoCapitalize="none"
+              autoCorrect={false}
+              editable={!saving}
+              onChangeText={setBaseUrl}
+              placeholder="https://api.tradeflow.example"
+              placeholderTextColor="#8a9892"
+              style={styles.input}
+              value={baseUrl}
+            />
+
+            <Text style={styles.label}>Company Workspace</Text>
+            <TextInput
+              autoCapitalize="none"
+              autoCorrect={false}
+              editable={!saving}
+              onChangeText={setOrgId}
+              placeholder="workspace code"
+              placeholderTextColor="#8a9892"
+              style={styles.input}
+              value={orgId}
+            />
+
+            <Text style={styles.note}>
+              Android emulator uses `10.0.2.2`. Physical device uses your computer LAN IP.
+            </Text>
+          </View>
+        ) : (
+          <Text style={styles.note}>
+            Most users only need an access code. Ask your admin for advanced setup details.
+          </Text>
+        )}
 
         {validationError ? (
           <View style={styles.warningBanner}>
@@ -112,11 +205,42 @@ export function BackendConfigScreen({ initialConfig, saving, onSave }) {
         ) : null}
 
         <Pressable
-          disabled={saving || Boolean(validationError)}
+          disabled={!canRunConnectionCheck || connectionStatus.state === "checking"}
+          onPress={handleConnectionCheck}
+          style={({ pressed }) => [
+            styles.secondaryButton,
+            (!canRunConnectionCheck || connectionStatus.state === "checking") && styles.buttonDisabled,
+            pressed && styles.buttonPressed
+          ]}
+        >
+          <Text style={styles.secondaryButtonText}>
+            {connectionStatus.state === "checking" ? "Checking..." : "Run Connection Check"}
+          </Text>
+        </Pressable>
+
+        {connectionStatus.state === "success" ? (
+          <View style={styles.successBanner}>
+            <Text style={styles.successText}>{connectionStatus.message}</Text>
+          </View>
+        ) : null}
+
+        {connectionStatus.state === "error" ? (
+          <View style={styles.warningBanner}>
+            <Text style={styles.warningText}>{connectionStatus.message}</Text>
+            <Text style={styles.fixStep}>1. Recheck your access code.</Text>
+            <Text style={styles.fixStep}>2. Open Advanced Setup if your admin gave server details.</Text>
+            <Text style={styles.fixStep}>3. Retry Connection Check.</Text>
+          </View>
+        ) : null}
+
+        {saveHint ? <Text style={styles.note}>{saveHint}</Text> : null}
+
+        <Pressable
+          disabled={!canSave}
           onPress={() => onSave({ baseUrl, authToken, orgId })}
           style={({ pressed }) => [
             styles.primaryButton,
-            (saving || Boolean(validationError)) && styles.buttonDisabled,
+            !canSave && styles.buttonDisabled,
             pressed && styles.buttonPressed
           ]}
         >
@@ -206,10 +330,42 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10
   },
+  advancedToggle: {
+    marginTop: 12,
+    alignSelf: "flex-start",
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: COLORS.line,
+    backgroundColor: COLORS.accentWash,
+    paddingHorizontal: 10,
+    paddingVertical: 8
+  },
+  advancedToggleText: {
+    color: COLORS.accentDark,
+    fontWeight: "700"
+  },
+  advancedPanel: {
+    marginTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.line,
+    paddingTop: 2
+  },
   note: {
     color: COLORS.muted,
     marginTop: 12,
     lineHeight: 18
+  },
+  successBanner: {
+    marginTop: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "#8bb8b1",
+    backgroundColor: COLORS.goodBg,
+    paddingHorizontal: 10,
+    paddingVertical: 8
+  },
+  successText: {
+    color: COLORS.goodText
   },
   warningBanner: {
     marginTop: 10,
@@ -223,6 +379,10 @@ const styles = StyleSheet.create({
   warningText: {
     color: COLORS.warnText
   },
+  fixStep: {
+    color: COLORS.warnText,
+    marginTop: 4
+  },
   primaryButton: {
     backgroundColor: COLORS.accent,
     borderRadius: 8,
@@ -234,6 +394,17 @@ const styles = StyleSheet.create({
     color: "#ffffff",
     fontWeight: "700",
     fontSize: 15
+  },
+  secondaryButton: {
+    backgroundColor: COLORS.accentWash,
+    borderRadius: 8,
+    marginTop: 12,
+    paddingVertical: 11,
+    alignItems: "center"
+  },
+  secondaryButtonText: {
+    color: COLORS.accentDark,
+    fontWeight: "700"
   },
   buttonDisabled: {
     opacity: 0.55

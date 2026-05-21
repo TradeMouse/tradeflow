@@ -71,6 +71,12 @@ export function createTradeflowClient(config) {
 
       return payload.media;
     },
+    validateConnection: async () => {
+      const health = await request("/health");
+      const jobsPayload = await request("/api/jobs");
+      const jobCount = Array.isArray(jobsPayload?.jobs) ? jobsPayload.jobs.length : 0;
+      return { health, jobCount };
+    },
     approveAndSend: async (job, customerMessage) => {
       const payload = {
         ...job,

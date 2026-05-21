@@ -121,7 +121,7 @@ export default function App() {
       logUiError("job_detail", error);
       const message = toUserFacingErrorMessage(error, { context: "job_detail" });
       setDetailError(message);
-      Alert.alert("Job Detail", message);
+      Alert.alert("Can't Open Job", message);
     } finally {
       setDetailLoading(false);
     }
@@ -157,7 +157,7 @@ export default function App() {
     }
 
     setCaptureProcessing(true);
-    setCaptureStatusText("Processing captured voice note...");
+    setCaptureStatusText("Processing voice note...");
     setCaptureResultText("");
     setDetailError("");
 
@@ -174,19 +174,14 @@ export default function App() {
       }
 
       upsertJobInState(result.job);
-
-      const transcribeSource = sanitizeString(result?.transcription?.meta?.source, "transcript");
-      const extractSource = sanitizeString(result?.extraction?.meta?.source, "heuristic_fallback");
-      setCaptureResultText(
-        `Voice note processed (${formatDuration(durationMillis)}). Transcription: ${transcribeSource}. Extraction: ${extractSource}.`
-      );
+      setCaptureResultText("Voice note processed. Your job draft has been updated.");
       setCaptureStatusText("");
     } catch (error) {
       logUiError("voice_capture", error);
       const message = toUserFacingErrorMessage(error, { context: "voice_capture" });
       setCaptureStatusText("");
       setDetailError(message);
-      Alert.alert("Voice Capture", message);
+      Alert.alert("Voice Note", message);
     } finally {
       setCaptureProcessing(false);
     }
@@ -198,7 +193,7 @@ export default function App() {
     }
 
     setCaptureProcessing(true);
-    setCaptureStatusText("Uploading photo attachment...");
+    setCaptureStatusText("Uploading photo...");
     setCaptureResultText("");
     setDetailError("");
 
@@ -236,13 +231,13 @@ export default function App() {
 
       upsertJobInState(payload.job);
       setCaptureStatusText("");
-      setCaptureResultText("Photo attached to job draft.");
+      setCaptureResultText("Photo added to this job.");
     } catch (error) {
       logUiError("photo_capture", error);
       const message = toUserFacingErrorMessage(error, { context: "photo_capture" });
       setCaptureStatusText("");
       setDetailError(message);
-      Alert.alert("Photo Capture", message);
+      Alert.alert("Photo", message);
     } finally {
       setCaptureProcessing(false);
     }
@@ -264,7 +259,7 @@ export default function App() {
 
       setSelectedJob(payload.job);
       setJobs((previous) => previous.map((item) => (item.id === payload.job.id ? payload.job : item)));
-      Alert.alert("Approved", "Job approved and send action recorded.");
+      Alert.alert("Job Sent", "Estimate sent and recorded.");
     } catch (error) {
       logUiError("approve_send", error);
       if (error?.approvedJob) {
@@ -276,7 +271,7 @@ export default function App() {
 
       const message = toUserFacingErrorMessage(error, { context: "approve_send" });
       setDetailError(message);
-      Alert.alert("Approve + Send", message);
+      Alert.alert("Send Job", message);
     } finally {
       setApproveLoading(false);
     }
@@ -291,6 +286,36 @@ export default function App() {
       setScreen(SCREEN.JOBS);
     } finally {
       setSavingConfig(false);
+    }
+  }, []);
+
+  const handleValidateConnection = useCallback(async (value) => {
+    try {
+      const probeClient = createTradeflowClient(value);
+      const diagnostics = await probeClient.validateConnection();
+      const serviceReady = diagnostics?.health?.ready;
+
+      if (serviceReady === false) {
+        return {
+          ok: false,
+          message: "Connection works, but the service is still starting. Wait a moment and retry."
+        };
+      }
+
+      const jobCount = Number.isFinite(Number(diagnostics?.jobCount))
+        ? Number(diagnostics.jobCount)
+        : 0;
+
+      return {
+        ok: true,
+        message: `Connection looks good. ${jobCount} job(s) available.`
+      };
+    } catch (error) {
+      logUiError("config_validate", error);
+      return {
+        ok: false,
+        message: toUserFacingErrorMessage(error, { context: "config_validate" })
+      };
     }
   }, []);
 
@@ -328,7 +353,7 @@ export default function App() {
     return (
       <SafeAreaView style={styles.loadingScreen}>
         <ActivityIndicator color="#0f766e" size="large" />
-        <Text style={styles.loadingText}>Loading Tradeflow mobile configuration...</Text>
+        <Text style={styles.loadingText}>Loading Tradeflow...</Text>
       </SafeAreaView>
     );
   }
@@ -337,6 +362,7 @@ export default function App() {
     return (
       <BackendConfigScreen
         initialConfig={backendConfig}
+        onValidateConnection={handleValidateConnection}
         onSave={handleSaveConfig}
         saving={savingConfig}
       />
@@ -348,7 +374,7 @@ export default function App() {
       return (
         <SafeAreaView style={styles.loadingScreen}>
           <ActivityIndicator color="#0f766e" size="large" />
-          <Text style={styles.loadingText}>Loading job details...</Text>
+          <Text style={styles.loadingText}>Loading job...</Text>
         </SafeAreaView>
       );
     }
