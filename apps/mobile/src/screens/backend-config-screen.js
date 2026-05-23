@@ -42,20 +42,34 @@ function createConnectionStatus(state = "idle", message = "", validatedKey = "")
   return { state, message, validatedKey };
 }
 
-function toConfigKey({ baseUrl, authToken, orgId }) {
-  return [String(baseUrl || "").trim(), String(authToken || "").trim(), String(orgId || "").trim()].join("|");
+function toConfigKey({ baseUrl, authToken, orgId, sessionAuth }) {
+  return [
+    String(baseUrl || "").trim(),
+    String(authToken || "").trim(),
+    String(orgId || "").trim(),
+    resolveSessionToken(sessionAuth)
+  ].join("|");
 }
 
-export function BackendConfigScreen({ initialConfig, saving, onSave, onValidateConnection }) {
+export function BackendConfigScreen({
+  initialConfig,
+  saving,
+  onSave,
+  onValidateConnection,
+  onSignIn
+}) {
   const [baseUrl, setBaseUrl] = useState(initialConfig?.baseUrl || DEFAULT_BACKEND_CONFIG.baseUrl);
   const [authToken, setAuthToken] = useState(initialConfig?.authToken || DEFAULT_BACKEND_CONFIG.authToken);
   const [orgId, setOrgId] = useState(initialConfig?.orgId || DEFAULT_BACKEND_CONFIG.orgId);
+  const [sessionAuth, setSessionAuth] = useState(() => normalizeSessionAuth(initialConfig?.sessionAuth));
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
+  const [signInStatus, setSignInStatus] = useState(() => createConnectionStatus());
   const [connectionStatus, setConnectionStatus] = useState(() => createConnectionStatus());
 
   const currentConfigKey = useMemo(
-    () => toConfigKey({ baseUrl, authToken, orgId }),
-    [authToken, baseUrl, orgId]
+    () => toConfigKey({ baseUrl, authToken, orgId, sessionAuth }),
+    [authToken, baseUrl, orgId, sessionAuth]
   );
 
   useEffect(() => {
@@ -68,8 +82,18 @@ export function BackendConfigScreen({ initialConfig, saving, onSave, onValidateC
     }
   }, [connectionStatus.state, connectionStatus.validatedKey, currentConfigKey]);
 
+  useEffect(() => {
+    if (
+      signInStatus.validatedKey
+      && signInStatus.validatedKey !== currentConfigKey
+      && signInStatus.state !== "checking"
+    ) {
+      setSignInStatus(createConnectionStatus());
+    }
+  }, [currentConfigKey, signInStatus.state, signInStatus.validatedKey]);
+
   const validationError = useMemo(() => {
-    if (!authToken.trim()) {
+    if (!authToken.trim() && !resolveSessionToken(sessionAuth)) {
       return "Access code is required.";
     }
 
@@ -86,11 +110,12 @@ export function BackendConfigScreen({ initialConfig, saving, onSave, onValidateC
     }
 
     return "";
-  }, [authToken, baseUrl, orgId, showAdvanced]);
+  }, [authToken, baseUrl, orgId, sessionAuth, showAdvanced]);
 
   const requiresConnectionCheck = typeof onValidateConnection === "function";
   const hasValidConnection = connectionStatus.state === "success" && connectionStatus.validatedKey === currentConfigKey;
-  const canRunConnectionCheck = !saving && !validationError && typeof onValidateConnection === "function";
+  const canRunConnectionCheck = !saving && !signingIn && !validationError && typeof onValidateConnection === "function";
+  const canRunSignIn = !saving && !signingIn && !validationError && typeof onSignIn === "function";
   const canSave = !saving && !validationError && (!requiresConnectionCheck || hasValidConnection);
   const saveHint = !validationError && requiresConnectionCheck && !hasValidConnection
     ? "Run Connection Check before saving."
@@ -105,7 +130,9 @@ export function BackendConfigScreen({ initialConfig, saving, onSave, onValidateC
     setOrgId(preset.orgId);
     if (resetAccessCode) {
       setAuthToken(DEFAULT_BACKEND_CONFIG.authToken);
+      setSessionAuth(null);
     }
+    setSignInStatus(createConnectionStatus());
     setShowAdvanced(true);
     resetConnectionStatus();
   }
@@ -118,7 +145,7 @@ export function BackendConfigScreen({ initialConfig, saving, onSave, onValidateC
     setConnectionStatus(createConnectionStatus("checking", "Checking connection..."));
 
     try {
-      const result = await onValidateConnection({ baseUrl, authToken, orgId });
+      const result = await onValidateConnection({ baseUrl, authToken, orgId, sessionAuth });
       if (result?.ok) {
         setConnectionStatus(
           createConnectionStatus(
@@ -140,6 +167,49 @@ export function BackendConfigScreen({ initialConfig, saving, onSave, onValidateC
       setConnectionStatus(
         createConnectionStatus("error", "Couldn't verify setup. Check your info and try again.")
       );
+    }
+  }
+
+  async function handleSignIn() {
+    if (!canRunSignIn) {
+      return;
+    }
+
+    setSigningIn(true);
+    setSignInStatus(createConnectionStatus("checking", "Signing in..."));
+
+    try {
+      const result = await onSignIn({ baseUrl, authToken, orgId, sessionAuth });
+      if (result?.ok && result?.sessionAuth) {
+        const nextSessionAuth = normalizeSessionAuth(result.sessionAuth);
+        setSessionAuth(nextSessionAuth);
+        setSignInStatus(
+          createConnectionStatus(
+            "success",
+            result.message || "Session sign-in succeeded.",
+            toConfigKey({
+              baseUrl,
+              authToken,
+              orgId,
+              sessionAuth: nextSessionAuth
+            })
+          )
+        );
+        return;
+      }
+
+      setSignInStatus(
+        createConnectionStatus(
+          "error",
+          result?.message || "Sign-in did not complete. Check your details and retry."
+        )
+      );
+    } catch {
+      setSignInStatus(
+        createConnectionStatus("error", "Sign-in did not complete. Check your details and retry.")
+      );
+    } finally {
+      setSigningIn(false);
     }
   }
 
@@ -175,6 +245,37 @@ export function BackendConfigScreen({ initialConfig, saving, onSave, onValidateC
           style={styles.input}
           value={authToken}
         />
+        <Text style={styles.note}>
+          {resolveSessionToken(sessionAuth)
+            ? "Session is active. You can still edit the access code for fallback access."
+            : "Access code is used for direct token auth and session sign-in."}
+        </Text>
+
+        <Pressable
+          disabled={!canRunSignIn}
+          onPress={handleSignIn}
+          style={({ pressed }) => [
+            styles.tertiaryButton,
+            !canRunSignIn && styles.buttonDisabled,
+            pressed && styles.buttonPressed
+          ]}
+        >
+          <Text style={styles.tertiaryButtonText}>
+            {signingIn ? "Signing In..." : "Sign In Session (Beta)"}
+          </Text>
+        </Pressable>
+
+        {signInStatus.state === "success" ? (
+          <View style={styles.successBanner}>
+            <Text style={styles.successText}>{signInStatus.message}</Text>
+          </View>
+        ) : null}
+
+        {signInStatus.state === "error" ? (
+          <View style={styles.warningBanner}>
+            <Text style={styles.warningText}>{signInStatus.message}</Text>
+          </View>
+        ) : null}
 
         <Text style={styles.subLabel}>Recommended Setup</Text>
         <View style={styles.presetRow}>
@@ -298,7 +399,7 @@ export function BackendConfigScreen({ initialConfig, saving, onSave, onValidateC
 
         <Pressable
           disabled={!canSave}
-          onPress={() => onSave({ baseUrl, authToken, orgId })}
+          onPress={() => onSave({ baseUrl, authToken, orgId, sessionAuth })}
           style={({ pressed }) => [
             styles.primaryButton,
             !canSave && styles.buttonDisabled,
@@ -517,8 +618,21 @@ const styles = StyleSheet.create({
     paddingVertical: 11,
     alignItems: "center"
   },
+  tertiaryButton: {
+    backgroundColor: "#ffffff",
+    borderColor: COLORS.line,
+    borderWidth: 1,
+    borderRadius: 8,
+    marginTop: 10,
+    paddingVertical: 11,
+    alignItems: "center"
+  },
   secondaryButtonText: {
     color: COLORS.accentDark,
+    fontWeight: "700"
+  },
+  tertiaryButtonText: {
+    color: COLORS.ink,
     fontWeight: "700"
   },
   buttonDisabled: {
@@ -528,3 +642,39 @@ const styles = StyleSheet.create({
     opacity: 0.86
   }
 });
+
+function normalizeSessionAuth(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return null;
+  }
+
+  const accessToken = sanitizeString(value.accessToken, "");
+  if (!accessToken) {
+    return null;
+  }
+
+  const normalized = {
+    accessToken
+  };
+  const optionalFields = ["refreshToken", "expiresAt", "issuedAt", "subject", "tokenType"];
+  for (const field of optionalFields) {
+    const fieldValue = sanitizeString(value[field], "");
+    if (fieldValue) {
+      normalized[field] = fieldValue;
+    }
+  }
+  return normalized;
+}
+
+function resolveSessionToken(sessionAuth) {
+  return sanitizeString(sessionAuth?.accessToken, "");
+}
+
+function sanitizeString(value, fallback) {
+  if (typeof value !== "string") {
+    return fallback;
+  }
+
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : fallback;
+}

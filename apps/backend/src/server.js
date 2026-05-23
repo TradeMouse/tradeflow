@@ -58,6 +58,20 @@ const allowInsecureDevAuthDefaults = !productionMode
 const tokenMap = resolveAuthTokenMap(process.env.TRADEFLOW_AUTH_TOKENS, {
   allowInsecureDefaults: allowInsecureDevAuthDefaults
 });
+const sessionAccessTtlMs = readSessionDurationMs(
+  process.env.TRADEFLOW_AUTH_SESSION_TTL_SECONDS,
+  900,
+  { min: 1, max: 86_400 }
+);
+const sessionRefreshTtlMs = readSessionDurationMs(
+  process.env.TRADEFLOW_AUTH_REFRESH_TTL_SECONDS,
+  86_400,
+  { min: 1, max: 2_592_000 }
+);
+const sessionStore = createSessionStore({
+  accessTtlMs: sessionAccessTtlMs,
+  refreshTtlMs: sessionRefreshTtlMs
+});
 const providerPipeline = createProviderPipeline({ env: process.env, fetchImpl: globalThis.fetch });
 const observability = createBackendObservability({
   logLevel: process.env.TRADEFLOW_BACKEND_LOG_LEVEL || process.env.TRADEFLOW_LOG_LEVEL || "info"
@@ -115,8 +129,98 @@ const server = createServer(async (request, response) => {
       return;
     }
 
+    if (url.pathname === "/api/auth/sign-in" || url.pathname === "/api/auth/session/sign-in") {
+      if (request.method !== "POST") {
+        writeJson(response, 405, { error: "Method not allowed" });
+        return;
+      }
+
+      let payload;
+      try {
+        payload = await readJsonBody(request);
+      } catch (error) {
+        writeJson(response, 400, { error: error.message });
+        return;
+      }
+
+      const accessCode = sanitizeString(payload?.accessCode, 256);
+      if (!accessCode) {
+        writeJson(response, 422, { error: "Sign-in requires accessCode" });
+        return;
+      }
+
+      const principal = tokenMap.get(accessCode);
+      if (!principal) {
+        writeJson(response, 401, { error: "Invalid access code" });
+        return;
+      }
+
+      const orgResolution = resolveRequestedOrg(request, payload?.orgId, principal.orgId);
+      if (!orgResolution.ok) {
+        writeJson(response, 403, { error: orgResolution.error });
+        return;
+      }
+
+      const session = sessionStore.createSession({
+        orgId: orgResolution.orgId,
+        userId: principal.userId
+      });
+      writeJson(response, 200, {
+        session
+      });
+      return;
+    }
+
+    if (url.pathname === "/api/auth/refresh" || url.pathname === "/api/auth/session/refresh") {
+      if (request.method !== "POST") {
+        writeJson(response, 405, { error: "Method not allowed" });
+        return;
+      }
+
+      let payload;
+      try {
+        payload = await readJsonBody(request);
+      } catch (error) {
+        writeJson(response, 400, { error: error.message });
+        return;
+      }
+
+      const refreshToken = sanitizeString(payload?.refreshToken, 256);
+      if (!refreshToken) {
+        writeJson(response, 422, { error: "Refresh requires refreshToken" });
+        return;
+      }
+
+      const requestedOrgResolution = resolveRequestedOrg(request, payload?.orgId, "");
+      if (!requestedOrgResolution.ok) {
+        writeJson(response, 403, { error: requestedOrgResolution.error });
+        return;
+      }
+
+      const refreshResult = sessionStore.refreshSession(refreshToken, {
+        expectedOrgId: requestedOrgResolution.orgId
+      });
+      if (!refreshResult.ok) {
+        if (refreshResult.reason === "expired") {
+          writeJson(response, 401, { error: "Refresh token expired" });
+          return;
+        }
+        if (refreshResult.reason === "org_mismatch") {
+          writeJson(response, 403, { error: "Cross-org access denied" });
+          return;
+        }
+        writeJson(response, 401, { error: "Invalid refresh token" });
+        return;
+      }
+
+      writeJson(response, 200, {
+        session: refreshResult.session
+      });
+      return;
+    }
+
     if (request.method === "GET" && url.pathname === "/metrics") {
-      const auth = authenticate(request, tokenMap);
+      const auth = authenticate(request, tokenMap, sessionStore);
       if (!auth.ok) {
         writeJson(response, auth.status, { error: auth.error });
         return;
@@ -157,7 +261,7 @@ const server = createServer(async (request, response) => {
     }
 
     if (url.pathname === "/api/media") {
-      const auth = authenticate(request, tokenMap);
+      const auth = authenticate(request, tokenMap, sessionStore);
       if (!auth.ok) {
         writeJson(response, auth.status, { error: auth.error });
         return;
@@ -183,7 +287,7 @@ const server = createServer(async (request, response) => {
 
     const mediaLookup = parseMediaPath(url.pathname);
     if (mediaLookup) {
-      const auth = authenticate(request, tokenMap);
+      const auth = authenticate(request, tokenMap, sessionStore);
       if (!auth.ok) {
         writeJson(response, auth.status, { error: auth.error });
         return;
@@ -213,7 +317,7 @@ const server = createServer(async (request, response) => {
     }
 
     if (url.pathname === "/api/jobs" && request.method === "GET") {
-      const auth = authenticate(request, tokenMap);
+      const auth = authenticate(request, tokenMap, sessionStore);
       if (!auth.ok) {
         writeJson(response, auth.status, { error: auth.error });
         return;
@@ -232,7 +336,7 @@ const server = createServer(async (request, response) => {
 
     const jobSendId = parseJobSendId(url.pathname);
     if (jobSendId) {
-      const auth = authenticate(request, tokenMap);
+      const auth = authenticate(request, tokenMap, sessionStore);
       if (!auth.ok) {
         writeJson(response, auth.status, { error: auth.error });
         return;
@@ -259,7 +363,7 @@ const server = createServer(async (request, response) => {
 
     const jobId = parseJobId(url.pathname);
     if (jobId) {
-      const auth = authenticate(request, tokenMap);
+      const auth = authenticate(request, tokenMap, sessionStore);
       if (!auth.ok) {
         writeJson(response, auth.status, { error: auth.error });
         return;
@@ -361,7 +465,7 @@ server.listen(port, () => {
 });
 
 async function handleProviderTranscriptionRequest(request, response, { requestContext } = {}) {
-  const auth = authenticate(request, tokenMap);
+  const auth = authenticate(request, tokenMap, sessionStore);
   if (!auth.ok) {
     writeJson(response, auth.status, { error: auth.error });
     return;
@@ -424,7 +528,7 @@ async function handleProviderTranscriptionRequest(request, response, { requestCo
 }
 
 async function handleProviderExtractionRequest(request, response, { requestContext } = {}) {
-  const auth = authenticate(request, tokenMap);
+  const auth = authenticate(request, tokenMap, sessionStore);
   if (!auth.ok) {
     writeJson(response, auth.status, { error: auth.error });
     return;
@@ -1121,6 +1225,20 @@ function readBooleanFlag(value) {
   return normalized === "1" || normalized === "true" || normalized === "yes" || normalized === "on";
 }
 
+function readSessionDurationMs(value, defaultSeconds, { min, max }) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) {
+    return defaultSeconds * 1_000;
+  }
+
+  const rounded = Math.floor(parsed);
+  if (rounded < min || rounded > max) {
+    return defaultSeconds * 1_000;
+  }
+
+  return rounded * 1_000;
+}
+
 function readStorageMode(value) {
   if (typeof value !== "string") {
     return "snapshot";
@@ -1534,7 +1652,7 @@ function normalizePrincipal(input) {
   };
 }
 
-function authenticate(request, tokenMap) {
+function authenticate(request, tokenMap, authSessionStore) {
   const authorization = request.headers.authorization;
   if (typeof authorization !== "string" || !authorization.startsWith("Bearer ")) {
     return {
@@ -1546,18 +1664,69 @@ function authenticate(request, tokenMap) {
 
   const token = authorization.slice("Bearer ".length).trim();
   const principal = tokenMap.get(token);
+  if (principal) {
+    return {
+      ok: true,
+      principal
+    };
+  }
 
-  if (!principal) {
+  const sessionAuth = authSessionStore.resolveAccessToken(token);
+  if (sessionAuth.ok) {
+    return {
+      ok: true,
+      principal: sessionAuth.principal
+    };
+  }
+
+  if (sessionAuth.reason === "expired") {
     return {
       ok: false,
       status: 401,
-      error: "Invalid bearer token"
+      error: "Session token expired"
+    };
+  }
+
+  if (sessionAuth.reason === "invalid" && looksLikeSessionAccessToken(token)) {
+    return {
+      ok: false,
+      status: 401,
+      error: "Invalid session token"
+    };
+  }
+
+  return {
+    ok: false,
+    status: 401,
+    error: "Invalid bearer token"
+  };
+}
+
+function looksLikeSessionAccessToken(token) {
+  return typeof token === "string" && token.startsWith("sess_");
+}
+
+function resolveRequestedOrg(request, payloadOrgId, tokenOrgId) {
+  const requestOrgId = sanitizeOrgId(request.headers["x-tradeflow-org"]);
+  const bodyOrgId = sanitizeOrgId(payloadOrgId);
+  if (requestOrgId && bodyOrgId && requestOrgId !== bodyOrgId) {
+    return {
+      ok: false,
+      error: "Cross-org access denied"
+    };
+  }
+
+  const requestedOrgId = bodyOrgId || requestOrgId || "";
+  if (tokenOrgId && requestedOrgId && tokenOrgId !== requestedOrgId) {
+    return {
+      ok: false,
+      error: "Cross-org access denied"
     };
   }
 
   return {
     ok: true,
-    principal
+    orgId: tokenOrgId || requestedOrgId
   };
 }
 
@@ -1574,6 +1743,124 @@ function resolveRequestOrg(request, tokenOrgId) {
   return {
     ok: true,
     orgId: requestOrgId || tokenOrgId
+  };
+}
+
+function createSessionStore({ accessTtlMs, refreshTtlMs }) {
+  const accessSessions = new Map();
+  const refreshSessions = new Map();
+
+  function purgeExpiredSessions(now = Date.now()) {
+    for (const [token, session] of accessSessions.entries()) {
+      if (session.accessExpiresAtMs <= now) {
+        accessSessions.delete(token);
+      }
+    }
+
+    for (const [token, session] of refreshSessions.entries()) {
+      if (session.refreshExpiresAtMs <= now) {
+        refreshSessions.delete(token);
+        accessSessions.delete(session.accessToken);
+      }
+    }
+  }
+
+  function createSessionToken(prefix) {
+    return `${prefix}${randomBytes(24).toString("hex")}`;
+  }
+
+  function formatSession(session) {
+    return {
+      tokenType: "Bearer",
+      accessToken: session.accessToken,
+      refreshToken: session.refreshToken,
+      orgId: session.principal.orgId,
+      userId: session.principal.userId,
+      expiresAt: new Date(session.accessExpiresAtMs).toISOString(),
+      refreshExpiresAt: new Date(session.refreshExpiresAtMs).toISOString()
+    };
+  }
+
+  function upsertSession(principal, now = Date.now()) {
+    const session = {
+      principal: {
+        orgId: principal.orgId,
+        userId: principal.userId
+      },
+      accessToken: createSessionToken("sess_"),
+      refreshToken: createSessionToken("sref_"),
+      accessExpiresAtMs: now + accessTtlMs,
+      refreshExpiresAtMs: now + refreshTtlMs
+    };
+    accessSessions.set(session.accessToken, session);
+    refreshSessions.set(session.refreshToken, session);
+    return session;
+  }
+
+  return {
+    createSession(principal) {
+      purgeExpiredSessions();
+      const session = upsertSession(principal);
+      return formatSession(session);
+    },
+    resolveAccessToken(token) {
+      purgeExpiredSessions();
+      const session = accessSessions.get(token);
+      if (!session) {
+        return {
+          ok: false,
+          reason: "invalid"
+        };
+      }
+
+      if (session.accessExpiresAtMs <= Date.now()) {
+        accessSessions.delete(session.accessToken);
+        refreshSessions.delete(session.refreshToken);
+        return {
+          ok: false,
+          reason: "expired"
+        };
+      }
+
+      return {
+        ok: true,
+        principal: session.principal
+      };
+    },
+    refreshSession(refreshToken, { expectedOrgId = "" } = {}) {
+      purgeExpiredSessions();
+      const session = refreshSessions.get(refreshToken);
+      if (!session) {
+        return {
+          ok: false,
+          reason: "invalid"
+        };
+      }
+
+      if (session.refreshExpiresAtMs <= Date.now()) {
+        refreshSessions.delete(session.refreshToken);
+        accessSessions.delete(session.accessToken);
+        return {
+          ok: false,
+          reason: "expired"
+        };
+      }
+
+      if (expectedOrgId && expectedOrgId !== session.principal.orgId) {
+        return {
+          ok: false,
+          reason: "org_mismatch"
+        };
+      }
+
+      refreshSessions.delete(session.refreshToken);
+      accessSessions.delete(session.accessToken);
+      const nextSession = upsertSession(session.principal);
+      return {
+        ok: true,
+        session: formatSession(nextSession)
+      };
+    }
   };
 }
 
@@ -2174,4 +2461,3 @@ function clone(value) {
 
   return JSON.parse(JSON.stringify(value));
 }
-

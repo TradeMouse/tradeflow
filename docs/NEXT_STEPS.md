@@ -259,6 +259,7 @@ Step 2 follow-ups from security review (`docs/PHASE5_STEP2_SECURITY_REVIEW.md`):
 - Updated (2026-05-23): T-201 Android QA rerun passed for quick draft -> contact edit -> voice capture/process -> Save Changes -> Send Estimate -> visible delivery metadata (`Status Sent`, `Method Text Message`, `To 5554242010`, `Attempts 1`).
 - Updated (2026-05-23): Slice C.1 email schema support is implemented and automated validation passed (`node --test tests\*.test.js` 135/135, `npm run typecheck`, `npm run lint`)
 - Updated (2026-05-23): Slice C.1 Android runtime QA rerun passed after T-207; email is preserved through voice processing and persisted after send while delivery metadata remains visible. See `docs/PHASE5_SLICEC1_ANDROID_QA_REPORT.md`.
+- Updated (2026-05-23): Slice D kickoff implementation started with delegated backend + mobile foundations: backend now supports session sign-in/refresh endpoints and session bearer tokens alongside legacy bearer tokens; mobile now supports session auth state, session sign-in flow (beta), and session-token preference over static token fallback. Combined regression gate passed (`node --test tests/*.test.js` 143/143, `npm run typecheck`, `npm run lint`).
 - Focus areas:
   - guided first-run backend onboarding
   - sign-in/session auth in place of manual token entry
@@ -272,7 +273,9 @@ Step 2 follow-ups from security review (`docs/PHASE5_STEP2_SECURITY_REVIEW.md`):
   - Slice B: guided onboarding + diagnostics `Completed (2026-05-20, Android runtime QA complete)`
   - Slice C: quick draft customization `Completed (2026-05-23, Android QA rerun passed; contact preservation + approved retry recovery verified)`
   - Slice C.1: voice contact updates `Completed (2026-05-23; automated + Android runtime QA pass, blocker B-003 closed)`.
-  - Current active slice: Slice D account auth/session migration (Android-first).
+  - Current active slice: Slice D account auth/session migration (Android-first, in progress).
+  - Slice D kickoff completed: backend session sign-in/refresh + mobile session config/sign-in foundation.
+  - Slice D remaining: token refresh wiring in mobile runtime paths, secure session expiry/re-auth UX, and removal of static-token requirement for standard users.
   - Slice E: offline queue + sync conflict handling
   - Slice F: admin deployment profiles
 - Done when:

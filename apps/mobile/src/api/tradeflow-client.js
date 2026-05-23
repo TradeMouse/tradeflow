@@ -9,24 +9,34 @@ class ApiError extends Error {
 
 export function createTradeflowClient(config) {
   const baseUrl = normalizeBaseUrl(config?.baseUrl || "http://localhost:4180");
-  const authToken = sanitizeToken(config?.authToken || "dev-local-token");
+  const fallbackAuthToken = sanitizeToken(config?.authToken || "dev-local-token");
   const orgId = sanitizeString(config?.orgId || "org-demo", "org-demo");
   const transportGuard = resolveTransportGuard(baseUrl);
+  let sessionAuth = normalizeSessionAuth(config?.sessionAuth);
 
   async function request(path, options = {}) {
     if (!transportGuard.ok) {
       throw new ApiError(transportGuard.error, 400);
     }
 
+    const bearerToken = sanitizeString(options.authTokenOverride, "") || resolveAuthToken();
+    const includeAuth = options.includeAuth !== false;
+    const resolvedOrgId = sanitizeString(options.orgIdOverride, "") || orgId;
+    const headers = {
+      "Content-Type": "application/json",
+      "Accept": "application/json",
+      ...(options.headers || {})
+    };
+    if (includeAuth) {
+      headers.Authorization = `Bearer ${bearerToken}`;
+    }
+    if (resolvedOrgId) {
+      headers["x-tradeflow-org"] = resolvedOrgId;
+    }
+
     const response = await fetch(`${baseUrl}${path}`, {
       method: options.method || "GET",
-      headers: {
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-        "Authorization": `Bearer ${authToken}`,
-        "x-tradeflow-org": orgId,
-        ...(options.headers || {})
-      },
+      headers,
       body: options.body ? JSON.stringify(options.body) : undefined
     });
 
@@ -39,6 +49,40 @@ export function createTradeflowClient(config) {
   }
 
   return {
+    getSessionAuth: () => (sessionAuth ? { ...sessionAuth } : null),
+    setSessionAuth: (nextSessionAuth) => {
+      sessionAuth = normalizeSessionAuth(nextSessionAuth);
+      return sessionAuth ? { ...sessionAuth } : null;
+    },
+    clearSessionAuth: () => {
+      sessionAuth = null;
+      return null;
+    },
+    signInWithAccessCode: async ({ accessCode, orgId: signInOrgId } = {}) => {
+      const sessionPayload = await request("/api/auth/session/sign-in", {
+        method: "POST",
+        orgIdOverride: sanitizeString(signInOrgId, orgId),
+        body: {
+          accessCode: sanitizeToken(accessCode || fallbackAuthToken),
+          orgId: sanitizeString(signInOrgId, orgId)
+        }
+      });
+
+      const nextSessionAuth = normalizeSessionAuth(
+        sessionPayload?.sessionAuth
+        || sessionPayload?.session
+        || sessionPayload?.auth?.session
+      );
+
+      if (!nextSessionAuth) {
+        throw new ApiError("Session sign-in response did not include access token.", 502);
+      }
+
+      sessionAuth = nextSessionAuth;
+      return {
+        sessionAuth: { ...sessionAuth }
+      };
+    },
     listJobs: async () => {
       const payload = await request("/api/jobs");
       return Array.isArray(payload?.jobs) ? payload.jobs : [];
@@ -188,6 +232,15 @@ export function createTradeflowClient(config) {
       };
     }
   };
+
+  function resolveAuthToken() {
+    const sessionToken = sanitizeString(sessionAuth?.accessToken, "");
+    if (sessionToken) {
+      return sessionToken;
+    }
+
+    return fallbackAuthToken;
+  }
 }
 
 async function persistJob(request, job, updates, stage) {
@@ -434,6 +487,31 @@ function asApprovedSendError(error, approvedJob) {
   );
   wrapped.approvedJob = approvedJob;
   return wrapped;
+}
+
+function normalizeSessionAuth(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return null;
+  }
+
+  const accessToken = sanitizeString(value.accessToken, "");
+  if (!accessToken) {
+    return null;
+  }
+
+  const normalized = {
+    accessToken
+  };
+
+  const optionalFields = ["refreshToken", "expiresAt", "issuedAt", "subject", "tokenType"];
+  for (const field of optionalFields) {
+    const fieldValue = sanitizeString(value[field], "");
+    if (fieldValue) {
+      normalized[field] = fieldValue;
+    }
+  }
+
+  return normalized;
 }
 
 function sanitizeToken(value) {

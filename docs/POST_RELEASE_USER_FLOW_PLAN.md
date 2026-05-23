@@ -176,7 +176,12 @@ Scope: User-facing flow improvements after Android rollout/release stabilization
   - Scope: voice-derived updates for customer name, phone, email, and job location/address in the quick-draft work order flow.
   - Validation passed after email schema addition: `node --test tests\*.test.js` 135/135, `npm run typecheck`, and `npm run lint`.
   - Android runtime QA rerun passed 2026-05-23 after T-207 fix; email persistence and post-send delivery metadata are both verified (`docs/PHASE5_SLICEC1_ANDROID_QA_REPORT.md`).
-- Slice D-F: Pending.
+- Slice D: In Progress (kickoff, 2026-05-23).
+  - Backend session foundation implemented: `POST /api/auth/sign-in`, `POST /api/auth/refresh`, plus session-token acceptance on protected routes (legacy bearer tokens still supported).
+  - Mobile session foundation implemented: persisted `sessionAuth`, beta session sign-in action in setup flow, and session token preference with static token fallback.
+  - Kickoff validation passed: `node --test tests/backend-provider-endpoints.integration.test.js tests/mobile-tradeflow-client.test.js` (66/66), full suite `node --test tests/*.test.js` (143/143), `npm run typecheck`, and `npm run lint`.
+  - Remaining for Slice D completion: runtime refresh/re-auth handling, secure session-expiry UX, and removing static-token dependency for standard users.
+- Slice E-F: Pending.
 - Current release gate before Slice D: Slice C and Slice C.1 are both cleared on Android runtime QA.
 - Active next slice: Start Slice D - account auth/session migration (Android-first scope; iOS remains deferred).
 

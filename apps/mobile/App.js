@@ -5,7 +5,7 @@ import { buildQuickDraftJob } from "./src/jobs/create-job-draft";
 import { BackendConfigScreen } from "./src/screens/backend-config-screen";
 import { JobDetailScreen } from "./src/screens/job-detail-screen";
 import { JobListScreen } from "./src/screens/job-list-screen";
-import { loadBackendConfig, saveBackendConfig } from "./src/storage/backend-config-store";
+import { loadBackendConfig, resolveAuthToken, saveBackendConfig } from "./src/storage/backend-config-store";
 import { logUiError, toUserFacingErrorMessage } from "./src/ui/user-facing-error";
 
 const SCREEN = Object.freeze({
@@ -351,6 +351,28 @@ export default function App() {
     }
   }, []);
 
+  const handleSessionSignIn = useCallback(async (value) => {
+    try {
+      const probeClient = createTradeflowClient(value);
+      const result = await probeClient.signInWithAccessCode({
+        accessCode: value?.authToken,
+        orgId: value?.orgId
+      });
+
+      return {
+        ok: true,
+        message: "Session sign-in succeeded. You can save and continue.",
+        sessionAuth: result?.sessionAuth || null
+      };
+    } catch (error) {
+      logUiError("config_sign_in", error);
+      return {
+        ok: false,
+        message: toUserFacingErrorMessage(error, { context: "config_validate" })
+      };
+    }
+  }, []);
+
   const createDraftJob = useCallback(async (jobDraft, context = "create_job") => {
     if (!client) {
       return false;
@@ -406,6 +428,7 @@ export default function App() {
     return (
       <BackendConfigScreen
         initialConfig={backendConfig}
+        onSignIn={handleSessionSignIn}
         onValidateConnection={handleValidateConnection}
         onSave={handleSaveConfig}
         saving={savingConfig}
@@ -534,7 +557,7 @@ function formatDuration(durationMillis) {
 }
 
 function buildMediaRequestHeaders(config) {
-  const authToken = sanitizeString(config?.authToken, "");
+  const authToken = sanitizeString(resolveAuthToken(config), "");
   const orgId = sanitizeString(config?.orgId, "");
   if (!authToken || !orgId) {
     return undefined;

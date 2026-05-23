@@ -192,6 +192,14 @@ function authHeaders({ token = "dev-local-token", orgId = "org-demo" } = {}) {
   };
 }
 
+function sessionHeaders({ accessToken, orgId = "org-demo" } = {}) {
+  return {
+    Authorization: `Bearer ${accessToken}`,
+    "x-tradeflow-org": orgId,
+    "Content-Type": "application/json"
+  };
+}
+
 const ENCRYPTED_VALUE_PREFIX = "enc_v1:";
 
 function deriveEncryptionKeyForTest(secret) {
@@ -286,6 +294,215 @@ test("provider endpoints deny cross-org access", async () => {
     assert.equal(response.status, 403);
     const body = await response.json();
     assert.match(body.error, /Cross-org access denied/);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("auth sign-in creates session tokens and allows protected API access", async () => {
+  const backend = await startBackend({
+    seedJobs: [makeJob("job-session-signin")]
+  });
+
+  try {
+    const signInResponse = await fetch(`${backend.baseUrl}/api/auth/session/sign-in`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        accessCode: "dev-local-token",
+        orgId: "org-demo"
+      })
+    });
+
+    assert.equal(signInResponse.status, 200);
+    const signInBody = await signInResponse.json();
+    assert.equal(signInBody.session?.tokenType, "Bearer");
+    assert.equal(typeof signInBody.session?.accessToken, "string");
+    assert.equal(typeof signInBody.session?.refreshToken, "string");
+    assert.equal(signInBody.session?.orgId, "org-demo");
+    assert.equal(signInBody.session?.userId, "user-dev");
+    assert.match(signInBody.session?.accessToken || "", /^sess_[a-f0-9]{48}$/);
+    assert.match(signInBody.session?.refreshToken || "", /^sref_[a-f0-9]{48}$/);
+
+    const listResponse = await fetch(`${backend.baseUrl}/api/jobs`, {
+      method: "GET",
+      headers: sessionHeaders({
+        accessToken: signInBody.session.accessToken
+      })
+    });
+    assert.equal(listResponse.status, 200);
+    const listBody = await listResponse.json();
+    const ids = new Set((listBody.jobs || []).map((job) => job.id));
+    assert.equal(ids.has("job-session-signin"), true);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("auth sign-in rejects invalid access code and org mismatch", async () => {
+  const backend = await startBackend();
+
+  try {
+    const invalidResponse = await fetch(`${backend.baseUrl}/api/auth/sign-in`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        accessCode: "definitely-invalid-code"
+      })
+    });
+    assert.equal(invalidResponse.status, 401);
+    const invalidBody = await invalidResponse.json();
+    assert.match(invalidBody.error, /Invalid access code/);
+
+    const crossOrgResponse = await fetch(`${backend.baseUrl}/api/auth/sign-in`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        accessCode: "dev-local-token",
+        orgId: "org-other"
+      })
+    });
+    assert.equal(crossOrgResponse.status, 403);
+    const crossOrgBody = await crossOrgResponse.json();
+    assert.match(crossOrgBody.error, /Cross-org access denied/);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("auth refresh rotates session tokens and enforces token validity", async () => {
+  const backend = await startBackend();
+
+  try {
+    const signInResponse = await fetch(`${backend.baseUrl}/api/auth/sign-in`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        accessCode: "dev-local-token",
+        orgId: "org-demo"
+      })
+    });
+    assert.equal(signInResponse.status, 200);
+    const signInBody = await signInResponse.json();
+
+    const refreshResponse = await fetch(`${backend.baseUrl}/api/auth/session/refresh`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        refreshToken: signInBody.session.refreshToken,
+        orgId: "org-demo"
+      })
+    });
+    assert.equal(refreshResponse.status, 200);
+    const refreshBody = await refreshResponse.json();
+    assert.notEqual(refreshBody.session?.accessToken, signInBody.session?.accessToken);
+    assert.notEqual(refreshBody.session?.refreshToken, signInBody.session?.refreshToken);
+
+    const oldAccessResponse = await fetch(`${backend.baseUrl}/api/jobs`, {
+      method: "GET",
+      headers: sessionHeaders({
+        accessToken: signInBody.session.accessToken
+      })
+    });
+    assert.equal(oldAccessResponse.status, 401);
+    const oldAccessBody = await oldAccessResponse.json();
+    assert.match(oldAccessBody.error, /Invalid session token/);
+
+    const listResponse = await fetch(`${backend.baseUrl}/api/jobs`, {
+      method: "GET",
+      headers: sessionHeaders({
+        accessToken: refreshBody.session.accessToken
+      })
+    });
+    assert.equal(listResponse.status, 200);
+
+    const reusedRefreshResponse = await fetch(`${backend.baseUrl}/api/auth/refresh`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        refreshToken: signInBody.session.refreshToken
+      })
+    });
+    assert.equal(reusedRefreshResponse.status, 401);
+    const reusedRefreshBody = await reusedRefreshResponse.json();
+    assert.match(reusedRefreshBody.error, /Invalid refresh token/);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("auth session endpoints enforce org scope and expiration checks", async () => {
+  const backend = await startBackend({
+    envOverrides: {
+      TRADEFLOW_AUTH_SESSION_TTL_SECONDS: "1",
+      TRADEFLOW_AUTH_REFRESH_TTL_SECONDS: "1"
+    }
+  });
+
+  try {
+    const signInResponse = await fetch(`${backend.baseUrl}/api/auth/sign-in`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        accessCode: "dev-local-token",
+        orgId: "org-demo"
+      })
+    });
+    assert.equal(signInResponse.status, 200);
+    const signInBody = await signInResponse.json();
+
+    const crossOrgRefreshResponse = await fetch(`${backend.baseUrl}/api/auth/refresh`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        refreshToken: signInBody.session.refreshToken,
+        orgId: "org-other"
+      })
+    });
+    assert.equal(crossOrgRefreshResponse.status, 403);
+    const crossOrgRefreshBody = await crossOrgRefreshResponse.json();
+    assert.match(crossOrgRefreshBody.error, /Cross-org access denied/);
+
+    await wait(1_150);
+
+    const expiredAccessResponse = await fetch(`${backend.baseUrl}/api/jobs`, {
+      method: "GET",
+      headers: sessionHeaders({
+        accessToken: signInBody.session.accessToken
+      })
+    });
+    assert.equal(expiredAccessResponse.status, 401);
+    const expiredAccessBody = await expiredAccessResponse.json();
+    assert.match(expiredAccessBody.error, /Session token expired|Invalid session token/);
+
+    const expiredRefreshResponse = await fetch(`${backend.baseUrl}/api/auth/refresh`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        refreshToken: signInBody.session.refreshToken
+      })
+    });
+    assert.equal(expiredRefreshResponse.status, 401);
+    const expiredRefreshBody = await expiredRefreshResponse.json();
+    assert.match(expiredRefreshBody.error, /Invalid refresh token|Refresh token expired/);
   } finally {
     await backend.stop();
   }

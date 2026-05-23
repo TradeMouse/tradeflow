@@ -795,3 +795,119 @@ test("mobile client validateConnection checks health and job listing with auth/o
     globalThis.fetch = originalFetch;
   }
 });
+
+test("mobile client prefers session access token over static auth token", async () => {
+  const requests = [];
+  const client = createTradeflowClient({
+    baseUrl: "https://backend.test",
+    authToken: "token-mobile",
+    orgId: "org-mobile",
+    sessionAuth: {
+      accessToken: "session-token-mobile",
+      refreshToken: "refresh-token-mobile"
+    }
+  });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    requests.push({ url, init });
+    if (url.endsWith("/api/jobs")) {
+      return createJsonResponse(200, { jobs: [] });
+    }
+    return createJsonResponse(404, { error: "Not found" });
+  };
+
+  try {
+    const jobs = await client.listJobs();
+    assert.deepEqual(jobs, []);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].init.headers.Authorization, "Bearer session-token-mobile");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("mobile client signInWithAccessCode stores session and uses it on subsequent requests", async () => {
+  const requests = [];
+  const client = createTradeflowClient({
+    baseUrl: "https://backend.test",
+    authToken: "token-mobile",
+    orgId: "org-mobile"
+  });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    requests.push({ url, init });
+    if (url.endsWith("/api/auth/session/sign-in")) {
+      return createJsonResponse(200, {
+        sessionAuth: {
+          accessToken: "session-token-signed-in",
+          refreshToken: "refresh-token-signed-in",
+          expiresAt: "2099-01-01T00:00:00.000Z"
+        }
+      });
+    }
+    if (url.endsWith("/api/jobs")) {
+      return createJsonResponse(200, { jobs: [] });
+    }
+    return createJsonResponse(404, { error: "Not found" });
+  };
+
+  try {
+    const signInResult = await client.signInWithAccessCode({
+      accessCode: "access-code-123",
+      orgId: "org-mobile"
+    });
+    assert.equal(signInResult.sessionAuth?.accessToken, "session-token-signed-in");
+    assert.equal(client.getSessionAuth()?.accessToken, "session-token-signed-in");
+
+    await client.listJobs();
+
+    assert.equal(requests.length, 2);
+    assert.equal(requests[0].url, "https://backend.test/api/auth/session/sign-in");
+    assert.equal(requests[0].init.method, "POST");
+    assert.equal(requests[0].init.headers.Authorization, "Bearer token-mobile");
+    const signInBody = JSON.parse(requests[0].init.body || "{}");
+    assert.equal(signInBody.accessCode, "access-code-123");
+    assert.equal(signInBody.orgId, "org-mobile");
+
+    assert.equal(requests[1].url, "https://backend.test/api/jobs");
+    assert.equal(requests[1].init.headers.Authorization, "Bearer session-token-signed-in");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("mobile client signInWithAccessCode rejects invalid session payloads", async () => {
+  const client = createTradeflowClient({
+    baseUrl: "https://backend.test",
+    authToken: "token-mobile",
+    orgId: "org-mobile"
+  });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (url.endsWith("/api/auth/session/sign-in")) {
+      return createJsonResponse(200, {
+        sessionAuth: {
+          refreshToken: "refresh-only"
+        }
+      });
+    }
+    return createJsonResponse(404, { error: "Not found" });
+  };
+
+  try {
+    await assert.rejects(
+      async () => client.signInWithAccessCode({ accessCode: "access-code-123" }),
+      (error) => {
+        assert.equal(error.name, "ApiError");
+        assert.equal(error.status, 502);
+        assert.match(error.message, /did not include access token/i);
+        return true;
+      }
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
