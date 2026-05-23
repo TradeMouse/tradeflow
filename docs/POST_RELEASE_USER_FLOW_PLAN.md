@@ -1,6 +1,6 @@
 # Post-Release User Flow Plan (Android-first)
 
-Updated: 2026-05-20
+Updated: 2026-05-23
 Scope: User-facing flow improvements after Android rollout/release stabilization.
 
 ## Current user-facing limitations
@@ -9,8 +9,8 @@ Scope: User-facing flow improvements after Android rollout/release stabilization
    - Users must manually enter backend URL, bearer token, and org ID.
 2. Authentication is operator-style, not end-user-style.
    - No account sign-in/session flow yet.
-3. Job creation starts from a generic template.
-   - Minimal intake guidance for customer, trade context, and estimate defaults.
+3. Job creation starts from a quick editable draft.
+   - This is the preferred field workflow; the remaining gap is making edits fast after voice transcription.
 4. Connection handling is explicit but not guided enough.
    - Users can hit setup/network errors without a full recovery wizard.
 5. Operational model still assumes a managed backend.
@@ -37,11 +37,11 @@ Scope: User-facing flow improvements after Android rollout/release stabilization
 - Acceptance:
   - Users sign in once and continue without manual bearer-token copy/paste.
 
-### PR-03 - Structured job creation flow
+### PR-03 - Voice-first editable job draft
 
-- Objective: Replace generic draft creation with guided trade intake.
+- Objective: Keep quick draft creation as the default and make every generated field easy to correct after voice transcription.
 - Acceptance:
-  - First job creation requires fewer manual corrections before review.
+  - Users can create a job instantly, record voice details, and edit all customer/job/estimate/message fields before send.
 
 ### PR-04 - In-app connection diagnostics and recovery
 
@@ -83,15 +83,16 @@ Scope: User-facing flow improvements after Android rollout/release stabilization
 - Done when:
   - First-run completion rate improves and setup support issues decline.
 
-### Slice C - Structured create-job intake (1 sprint)
+### Slice C - Quick draft customization (1 sprint)
 
 - Scope:
-  - Add step-based Create Job flow: customer, location, trade, urgency, scope notes.
-  - Add trade-specific defaults and quick templates.
-  - Keep optional quick-draft fallback.
+  - Restore quick draft as the only Create Job path.
+  - Remove the guided create-job screen from mobile flow.
+  - Keep voice transcription on the work order screen.
+  - Make all customer/job/estimate/message content editable after transcription.
 - Dependencies: Slice A.
 - Done when:
-  - Job creation is completed from guided flow for majority of new jobs.
+  - Job creation opens an editable work order immediately and every generated voice-transcription result can be corrected before send.
 
 ### Slice D - Account auth/session migration (2 sprints)
 
@@ -153,15 +154,18 @@ Scope: User-facing flow improvements after Android rollout/release stabilization
   - Guided connection check flow with recovery hints is implemented in setup screen.
   - Mobile client diagnostic probe (`validateConnection`) verifies `/health` + `/api/jobs` with auth/org headers.
   - Android runtime QA evidence is captured in `docs/PHASE5_SLICEB_ANDROID_QA_REPORT.md`.
-- Slice C: Completed (2026-05-20).
-  - Guided create-job intake with trade defaults and quick-draft fallback is implemented in mobile app.
-  - Automated verification passed: `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\node.exe --test tests/*.test.js` => `126/126` passing.
-  - Documentation evidence is captured in `docs/PHASE5_SLICEC_ANDROID_QA_REPORT.md`; Android runtime QA is pending.
+- Slice C: Completed (implementation 2026-05-20; Android runtime recheck passed 2026-05-23).
+  - Quick draft is restored as the only Create Job path.
+  - Guided create-job intake has been removed from mobile flow.
+  - Voice transcription remains on the work order screen.
+  - Draft detail now supports editing customer details, trade, labor rate, summary, follow-up, estimate items, and customer message before send.
+  - Automated verification passed after quick-draft rollback: `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\node.exe --test tests/*.test.js`.
+  - Revised quick-draft Android runtime QA was captured on 2026-05-21 and found contact-field preservation plus failed-send recovery defects. Implementation fixes were applied with automated regression coverage, and the 2026-05-23 Android rerun passed through visible delivery metadata. See `docs/PHASE5_SLICEC_ANDROID_QA_REPORT.md`.
 - Slice D-F: Pending.
+- Current release gate before Slice D: cleared on Android for post-voice contact preservation and delivery metadata visibility.
 - Active next slice: Slice D - account auth/session migration (Android-first scope; iOS remains deferred).
 
 ## Deferred scope
 
 1. iOS-specific UX/runtime parity remains deferred until Android rollout/release follow-up.
 2. Enterprise SSO/provider-specific auth variations are deferred until base session auth is stable.
-

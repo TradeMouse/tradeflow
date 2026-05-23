@@ -49,12 +49,3 @@ test("uses setup-specific fallback for connection-check context", () => {
 
   assert.equal(message, "Couldn't verify setup. Check your info and try again.");
 });
-
-test("uses guided create-job fallback for uncategorized guided intake errors", () => {
-  const message = toUserFacingErrorMessage(
-    { name: "Error", message: "Unexpected guided branch", status: NaN },
-    { context: "create_job_guided" }
-  );
-
-  assert.equal(message, "Couldn't create this job from guided intake. Please retry.");
-});

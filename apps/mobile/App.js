@@ -1,9 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Alert, SafeAreaView, StyleSheet, Text, View } from "react-native";
 import { createTradeflowClient } from "./src/api/tradeflow-client";
-import { buildCreateJobDraft, buildQuickDraftJob } from "./src/jobs/create-job-draft";
+import { buildQuickDraftJob } from "./src/jobs/create-job-draft";
 import { BackendConfigScreen } from "./src/screens/backend-config-screen";
-import { CreateJobIntakeScreen } from "./src/screens/create-job-intake-screen";
 import { JobDetailScreen } from "./src/screens/job-detail-screen";
 import { JobListScreen } from "./src/screens/job-list-screen";
 import { loadBackendConfig, saveBackendConfig } from "./src/storage/backend-config-store";
@@ -12,8 +11,7 @@ import { logUiError, toUserFacingErrorMessage } from "./src/ui/user-facing-error
 const SCREEN = Object.freeze({
   CONFIG: "config",
   JOBS: "jobs",
-  DETAIL: "detail",
-  CREATE_JOB_INTAKE: "create_job_intake"
+  DETAIL: "detail"
 });
 
 export default function App() {
@@ -32,6 +30,7 @@ export default function App() {
   const [captureStatusText, setCaptureStatusText] = useState("");
   const [captureResultText, setCaptureResultText] = useState("");
   const [creatingJob, setCreatingJob] = useState(false);
+  const [savingJobDetails, setSavingJobDetails] = useState(false);
 
   const client = useMemo(
     () => (backendConfig ? createTradeflowClient(backendConfig) : null),
@@ -154,8 +153,9 @@ export default function App() {
     }
   }, [client, selectedJob?.id]);
 
-  const handleProcessVoiceCapture = useCallback(async ({ uri, mimeType, durationMillis }) => {
-    if (!client || !selectedJob?.id || !uri) {
+  const handleProcessVoiceCapture = useCallback(async ({ job, uri, mimeType, durationMillis }) => {
+    const jobForProcessing = job && job.id ? job : selectedJob;
+    if (!client || !jobForProcessing?.id || !uri) {
       return;
     }
 
@@ -166,7 +166,7 @@ export default function App() {
 
     try {
       const audioBase64 = await readFileUriAsBase64(uri);
-      const result = await client.processCapturedJob(selectedJob, {
+      const result = await client.processCapturedJob(jobForProcessing, {
         transcript: `Mobile voice note captured (${formatDuration(durationMillis)}).`,
         audioBase64,
         mimeType: sanitizeString(mimeType, "audio/mp4") || "audio/mp4"
@@ -280,6 +280,35 @@ export default function App() {
     }
   }, [client]);
 
+  const handleSaveJobChanges = useCallback(async (job) => {
+    if (!client || !job?.id) {
+      return false;
+    }
+
+    setSavingJobDetails(true);
+    setDetailError("");
+    setCaptureResultText("");
+
+    try {
+      const payload = await client.saveJob(job);
+      if (!payload?.job) {
+        throw new Error("Backend did not return saved job.");
+      }
+
+      upsertJobInState(payload.job);
+      setCaptureResultText("Changes saved.");
+      return true;
+    } catch (error) {
+      logUiError("job_save", error);
+      const message = toUserFacingErrorMessage(error, { context: "job_save" });
+      setDetailError(message);
+      Alert.alert("Save Job", message);
+      return false;
+    } finally {
+      setSavingJobDetails(false);
+    }
+  }, [client, upsertJobInState]);
+
   const handleSaveConfig = useCallback(async (value) => {
     setSavingConfig(true);
 
@@ -322,11 +351,6 @@ export default function App() {
     }
   }, []);
 
-  const handleStartCreateJob = useCallback(() => {
-    setJobsError("");
-    setScreen(SCREEN.CREATE_JOB_INTAKE);
-  }, []);
-
   const createDraftJob = useCallback(async (jobDraft, context = "create_job") => {
     if (!client) {
       return false;
@@ -359,15 +383,15 @@ export default function App() {
     }
   }, [client, upsertJobInState]);
 
-  const handleCreateJobFromIntake = useCallback((intake) => {
-    const draft = buildCreateJobDraft(intake);
-    return createDraftJob(draft, "create_job_guided");
-  }, [createDraftJob]);
-
   const handleCreateQuickDraft = useCallback(() => {
     const draft = buildQuickDraftJob();
     return createDraftJob(draft, "create_job_quick");
   }, [createDraftJob]);
+
+  const handleStartCreateJob = useCallback(() => {
+    setJobsError("");
+    return handleCreateQuickDraft();
+  }, [handleCreateQuickDraft]);
 
   if (bootstrapping || !backendConfig) {
     return (
@@ -413,19 +437,9 @@ export default function App() {
         onOpenConfig={() => setScreen(SCREEN.CONFIG)}
         onProcessVoiceCapture={handleProcessVoiceCapture}
         onRefresh={refreshSelectedJob}
+        onSaveJob={handleSaveJobChanges}
         processingCapture={captureProcessing}
-      />
-    );
-  }
-
-  if (screen === SCREEN.CREATE_JOB_INTAKE) {
-    return (
-      <CreateJobIntakeScreen
-        creatingJob={creatingJob}
-        errorText={jobsError}
-        onBack={() => setScreen(SCREEN.JOBS)}
-        onCreateFromIntake={handleCreateJobFromIntake}
-        onQuickDraft={handleCreateQuickDraft}
+        savingJob={savingJobDetails}
       />
     );
   }

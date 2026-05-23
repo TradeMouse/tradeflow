@@ -93,9 +93,9 @@ export function createTradeflowClient(config) {
         throw new ApiError("Missing approved job payload from backend.", 500);
       }
 
-      const target = resolveDeliveryTarget(approvedJob);
-      const idempotencyKey = buildSendIdempotencyKey(approvedJob, approvedJob.customerMessage);
       try {
+        const target = resolveDeliveryTarget(approvedJob);
+        const idempotencyKey = buildSendIdempotencyKey(approvedJob, approvedJob.customerMessage);
         return await request(`/api/jobs/${encodeURIComponent(approvedJob.id)}/send`, {
           method: "POST",
           headers: {

@@ -1,0 +1,139 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  appendVoiceTranscriptToScopeNotes,
+  canSendEstimate,
+  buildEditableJobUpdate,
+  createEditableJobForm,
+  hasSuccessfulDelivery,
+  isJobSendRetryable
+} from "../apps/mobile/src/jobs/job-editing.js";
+
+const BASE_JOB = Object.freeze({
+  id: "job-edit-1",
+  customer: {
+    name: "New Customer",
+    phone: "",
+    address: ""
+  },
+  tradeType: "general",
+  laborRate: 95,
+  status: "draft",
+  summary: "Urgency: Normal",
+  lineItems: [
+    {
+      description: "Initial site assessment",
+      quantity: 1,
+      unitPrice: 95,
+      total: 95
+    }
+  ],
+  recommendedFollowUp: "Confirm estimate details.",
+  customerMessage: "",
+  rawTranscript: "",
+  photos: [],
+  createdAt: "2026-05-20T23:20:00.000Z"
+});
+
+test("createEditableJobForm treats New Customer as an editable placeholder", () => {
+  const form = createEditableJobForm(BASE_JOB);
+
+  assert.equal(form.customerName, "");
+  assert.equal(form.tradeType, "general");
+  assert.equal(form.laborRate, "95");
+  assert.equal(form.lineItems[0].description, "Initial site assessment");
+});
+
+test("buildEditableJobUpdate preserves backend-valid placeholder name when customer name is blank", () => {
+  const form = createEditableJobForm(BASE_JOB);
+  const updated = buildEditableJobUpdate(BASE_JOB, {
+    ...form,
+    customerName: "",
+    customerPhone: "555-0101",
+    customerAddress: "100 Main St"
+  });
+
+  assert.equal(updated.customer.name, "New Customer");
+  assert.equal(updated.customer.phone, "555-0101");
+  assert.equal(updated.customer.address, "100 Main St");
+});
+
+test("buildEditableJobUpdate saves edited core fields and recomputes line totals", () => {
+  const updated = buildEditableJobUpdate(BASE_JOB, {
+    customerName: "Alex Customer",
+    customerPhone: "+15550101",
+    customerAddress: "42 Service Lane",
+    tradeType: "plumbing",
+    laborRate: "125.50",
+    summary: "Replace leaking valve",
+    recommendedFollowUp: "Return for pressure check.",
+    customerMessage: "Estimate ready.",
+    lineItems: [
+      {
+        description: "Repair labor",
+        quantity: "2",
+        unitPrice: "125.5"
+      },
+      {
+        description: "Parts",
+        quantity: "1",
+        unitPrice: "35"
+      }
+    ]
+  });
+
+  assert.equal(updated.customer.name, "Alex Customer");
+  assert.equal(updated.tradeType, "plumbing");
+  assert.equal(updated.laborRate, 125.5);
+  assert.equal(updated.summary, "Replace leaking valve");
+  assert.equal(updated.recommendedFollowUp, "Return for pressure check.");
+  assert.equal(updated.customerMessage, "Estimate ready.");
+  assert.deepEqual(updated.lineItems, [
+    {
+      description: "Repair labor",
+      quantity: 2,
+      unitPrice: 125.5,
+      total: 251
+    },
+    {
+      description: "Parts",
+      quantity: 1,
+      unitPrice: 35,
+      total: 35
+    }
+  ]);
+});
+
+test("appendVoiceTranscriptToScopeNotes appends transcript into editable scope notes", () => {
+  assert.equal(
+    appendVoiceTranscriptToScopeNotes("Existing note", "Customer says kitchen sink is leaking."),
+    "Existing note\nCustomer says kitchen sink is leaking."
+  );
+  assert.equal(
+    appendVoiceTranscriptToScopeNotes("", "Customer says furnace stopped overnight."),
+    "Customer says furnace stopped overnight."
+  );
+});
+
+test("send eligibility supports approved recovery before delivery succeeds", () => {
+  assert.equal(canSendEstimate({ ...BASE_JOB, status: "ready_for_review" }), true);
+  assert.equal(isJobSendRetryable({ ...BASE_JOB, status: "approved", delivery: null }), true);
+  assert.equal(canSendEstimate({ ...BASE_JOB, status: "approved", delivery: null }), true);
+  assert.equal(
+    canSendEstimate({ ...BASE_JOB, status: "approved", delivery: { status: "failed" } }),
+    true
+  );
+  assert.equal(
+    hasSuccessfulDelivery({ ...BASE_JOB, status: "approved", delivery: { status: "sent" } }),
+    true
+  );
+  assert.equal(
+    isJobSendRetryable({ ...BASE_JOB, status: "approved", delivery: { status: "sent" } }),
+    false
+  );
+  assert.equal(
+    canSendEstimate({ ...BASE_JOB, status: "approved", delivery: { status: "sent" } }),
+    false
+  );
+  assert.equal(canSendEstimate({ ...BASE_JOB, status: "draft" }), false);
+});

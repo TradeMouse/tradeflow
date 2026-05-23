@@ -17,7 +17,8 @@ function makeJob(id = "job-mobile-1", overrides = {}) {
     id,
     customer: {
       name: "Alex Customer",
-      phone: "+15550007777"
+      phone: "+15550007777",
+      address: "42 Service Lane"
     },
     tradeType: "plumbing",
     laborRate: 125,
@@ -194,6 +195,58 @@ test("mobile client preserves approved job context when send fails with network 
     globalThis.fetch = originalFetch;
   }
 });
+test("mobile client exposes approved job when delivery target validation fails", async () => {
+  const requests = [];
+  const job = makeJob("job-mobile-send-missing-contact", {
+    customer: {
+      name: "No Contact Customer",
+      phone: "",
+      address: ""
+    },
+    customerMessage: "Approved but contact is missing."
+  });
+  const approvedJob = {
+    ...job,
+    status: "approved"
+  };
+
+  const client = createTradeflowClient({
+    baseUrl: "https://backend.test",
+    authToken: "token-mobile",
+    orgId: "org-mobile"
+  });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    requests.push({ url, init });
+    if (url.endsWith(`/api/jobs/${encodeURIComponent(job.id)}`)) {
+      return createJsonResponse(200, {
+        job: approvedJob
+      });
+    }
+
+    return createJsonResponse(404, { error: "Not found" });
+  };
+
+  try {
+    await assert.rejects(
+      async () => client.approveAndSend(job, approvedJob.customerMessage),
+      (error) => {
+        assert.equal(error.name, "ApiError");
+        assert.equal(error.status, 422);
+        assert.match(error.message, /no customer phone\/email/i);
+        assert.equal(error.approvedJob?.id, approvedJob.id);
+        assert.equal(error.approvedJob?.status, "approved");
+        return true;
+      }
+    );
+
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].init.method, "PUT");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
 
 test("mobile client processCapturedJob runs staged status pipeline and provider calls", async () => {
   const requests = [];
@@ -272,6 +325,9 @@ test("mobile client processCapturedJob runs staged status pipeline and provider 
     assert.equal(jobSaves[4].status, "ready_for_review");
 
     const finalSave = jobSaves[jobSaves.length - 1];
+    assert.equal(finalSave.customer.name, "Alex Customer");
+    assert.equal(finalSave.customer.phone, "+15550007777");
+    assert.equal(finalSave.customer.address, "42 Service Lane");
     assert.equal(finalSave.rawTranscript, "transcribed text");
     assert.equal(finalSave.summary, "Customer needs leak repair");
     assert.equal(finalSave.recommendedFollowUp, "Recheck pressure in 30 days");

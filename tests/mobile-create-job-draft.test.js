@@ -7,7 +7,7 @@ import {
 
 const FIXED_NOW_ISO = "2026-05-20T18:30:00.000Z";
 
-test("buildCreateJobDraft maps guided intake fields and summary", () => {
+test("buildCreateJobDraft maps draft seed fields and summary", () => {
   const draft = buildCreateJobDraft(
     {
       customerName: "  Alex Customer  ",
@@ -19,11 +19,11 @@ test("buildCreateJobDraft maps guided intake fields and summary", () => {
     },
     {
       nowIso: FIXED_NOW_ISO,
-      generateId: () => "draft-guided-001"
+      generateId: () => "draft-seed-001"
     }
   );
 
-  assert.equal(draft.id, "draft-guided-001");
+  assert.equal(draft.id, "draft-seed-001");
   assert.equal(draft.createdAt, FIXED_NOW_ISO);
   assert.equal(draft.customer.name, "Alex Customer");
   assert.equal(draft.customer.phone, "+1 (555) 010-2222");

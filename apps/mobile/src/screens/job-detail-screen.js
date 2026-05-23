@@ -11,6 +11,15 @@ import {
 } from "react-native";
 import { Audio } from "expo-av";
 import * as ImagePicker from "expo-image-picker";
+import { TRADE_TYPE_OPTIONS } from "../jobs/create-job-draft";
+import {
+  buildEditableJobUpdate,
+  canSendEstimate,
+  createEditableJobForm,
+  hasSuccessfulDelivery,
+  isJobSendRetryable,
+  isPlaceholderCustomerName
+} from "../jobs/job-editing";
 import { buildDeliveryMetadataView } from "../ui/delivery-metadata.js";
 
 const COLORS = Object.freeze({
@@ -38,14 +47,16 @@ export function JobDetailScreen({
   onBack,
   onRefresh,
   onApprove,
+  onSaveJob,
   onOpenConfig,
   onProcessVoiceCapture,
   onAddPhoto,
   processingCapture,
   captureStatusText,
-  captureResultText
+  captureResultText,
+  savingJob
 }) {
-  const [customerMessage, setCustomerMessage] = useState(job.customerMessage || "");
+  const [editForm, setEditForm] = useState(() => createEditableJobForm(job));
   const [recordingBusy, setRecordingBusy] = useState(false);
   const [captureBusy, setCaptureBusy] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
@@ -53,8 +64,8 @@ export function JobDetailScreen({
   const recordingRef = useRef(null);
 
   useEffect(() => {
-    setCustomerMessage(job.customerMessage || "");
-  }, [job.customerMessage, job.id]);
+    setEditForm(createEditableJobForm(job));
+  }, [job.id, job.status]);
 
   useEffect(() => () => {
     const recording = recordingRef.current;
@@ -63,11 +74,16 @@ export function JobDetailScreen({
     }
   }, []);
 
+  const editableJob = useMemo(
+    () => buildEditableJobUpdate(job, editForm),
+    [editForm, job]
+  );
+
   const total = useMemo(
-    () => (Array.isArray(job.lineItems)
-      ? job.lineItems.reduce((sum, item) => sum + Number(item?.total || 0), 0)
+    () => (Array.isArray(editableJob.lineItems)
+      ? editableJob.lineItems.reduce((sum, item) => sum + Number(item?.total || 0), 0)
       : 0),
-    [job.lineItems]
+    [editableJob.lineItems]
   );
 
   const latestPhoto = useMemo(() => {
@@ -87,9 +103,55 @@ export function JobDetailScreen({
       : { uri: latestPhoto.url };
   }, [latestPhoto?.url, mediaHeaders]);
 
-  const canApprove = job.status === "ready_for_review";
-  const captureDisabled = approving || processingCapture || recordingBusy || captureBusy;
+  const retryableSend = isJobSendRetryable(editableJob);
+  const canSend = canSendEstimate(editableJob);
+  const captureDisabled = approving || processingCapture || recordingBusy || captureBusy || savingJob;
   const deliveryMetadata = useMemo(() => buildDeliveryMetadataView(job.delivery), [job.delivery]);
+
+  function updateFormField(field, value) {
+    setEditForm((current) => ({
+      ...current,
+      [field]: value
+    }));
+  }
+
+  function updateLineItem(index, field, value) {
+    setEditForm((current) => ({
+      ...current,
+      lineItems: current.lineItems.map((item, itemIndex) =>
+        itemIndex === index ? { ...item, [field]: value } : item
+      )
+    }));
+  }
+
+  function addLineItem() {
+    setEditForm((current) => ({
+      ...current,
+      lineItems: [
+        ...current.lineItems,
+        {
+          description: "",
+          quantity: "1",
+          unitPrice: "0"
+        }
+      ]
+    }));
+  }
+
+  function removeLineItem(index) {
+    setEditForm((current) => ({
+      ...current,
+      lineItems: current.lineItems.filter((_, itemIndex) => itemIndex !== index)
+    }));
+  }
+
+  async function handleSaveChanges() {
+    if (!onSaveJob) {
+      return;
+    }
+
+    await onSaveJob(editableJob);
+  }
 
   async function handleToggleRecording() {
     if (!onProcessVoiceCapture) {
@@ -157,6 +219,7 @@ export function JobDetailScreen({
       }
 
       await onProcessVoiceCapture({
+        job: editableJob,
         uri,
         mimeType: inferAudioMimeType(uri),
         durationMillis: Number(status?.durationMillis || 0)
@@ -259,11 +322,13 @@ export function JobDetailScreen({
         <View style={styles.heroTopRow}>
           <View>
             <Text style={styles.eyebrow}>Work Order</Text>
-            <Text style={styles.title}>{job.customer?.name || "Customer"}</Text>
-            <Text style={styles.heroMeta}>{job.tradeType || "General service"}</Text>
+            <Text style={styles.title}>
+              {editForm.customerName || (isPlaceholderCustomerName(job.customer?.name) ? "New customer" : "Customer")}
+            </Text>
+            <Text style={styles.heroMeta}>{editableJob.tradeType || "General service"}</Text>
           </View>
           <View style={styles.stagePill}>
-            <Text style={styles.stagePillText}>{toReadableStatus(job.status)}</Text>
+            <Text style={styles.stagePillText}>{toReadableStatus(job.status, job.delivery)}</Text>
           </View>
         </View>
 
@@ -279,7 +344,7 @@ export function JobDetailScreen({
           </Pressable>
         </View>
 
-        <Text style={styles.rateMeta}>Labor rate ${Number(job.laborRate || 0).toFixed(2)}/hr</Text>
+        <Text style={styles.rateMeta}>Labor rate ${Number(editableJob.laborRate || 0).toFixed(2)}/hr</Text>
       </View>
 
       {errorText ? (
@@ -304,36 +369,152 @@ export function JobDetailScreen({
         </View>
       ) : null}
 
+      <Section title="Customer & Job Details">
+        <Text style={styles.inputLabel}>Customer Name</Text>
+        <TextInput
+          autoCapitalize="words"
+          onChangeText={(value) => updateFormField("customerName", value)}
+          placeholder="Customer name"
+          placeholderTextColor="#8a9892"
+          style={styles.input}
+          value={editForm.customerName}
+        />
+
+        <Text style={styles.inputLabel}>Phone</Text>
+        <TextInput
+          keyboardType="phone-pad"
+          onChangeText={(value) => updateFormField("customerPhone", value)}
+          placeholder="Phone number"
+          placeholderTextColor="#8a9892"
+          style={styles.input}
+          value={editForm.customerPhone}
+        />
+
+        <Text style={styles.inputLabel}>Job Location</Text>
+        <TextInput
+          multiline
+          onChangeText={(value) => updateFormField("customerAddress", value)}
+          placeholder="Street address or site location"
+          placeholderTextColor="#8a9892"
+          style={[styles.input, styles.compactTextArea]}
+          textAlignVertical="top"
+          value={editForm.customerAddress}
+        />
+
+        <Text style={styles.inputLabel}>Trade</Text>
+        <View style={styles.choiceRow}>
+          {TRADE_TYPE_OPTIONS.map((option) => (
+            <Pressable
+              key={option.value}
+              onPress={() => updateFormField("tradeType", option.value)}
+              style={({ pressed }) => [
+                styles.choiceChip,
+                editForm.tradeType === option.value && styles.choiceChipSelected,
+                pressed && styles.buttonPressed
+              ]}
+            >
+              <Text
+                style={[
+                  styles.choiceChipText,
+                  editForm.tradeType === option.value && styles.choiceChipTextSelected
+                ]}
+              >
+                {option.label}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+
+        <Text style={styles.inputLabel}>Labor Rate</Text>
+        <TextInput
+          keyboardType="decimal-pad"
+          onChangeText={(value) => updateFormField("laborRate", value)}
+          placeholder="Hourly rate"
+          placeholderTextColor="#8a9892"
+          style={styles.input}
+          value={editForm.laborRate}
+        />
+      </Section>
+
       <Section title="Job Summary">
-        <Text style={styles.bodyText}>{job.summary || "No summary yet."}</Text>
+        <TextInput
+          multiline
+          onChangeText={(value) => updateFormField("summary", value)}
+          placeholder="Job summary"
+          placeholderTextColor="#8a9892"
+          style={styles.textArea}
+          textAlignVertical="top"
+          value={editForm.summary}
+        />
+
+        <Text style={styles.inputLabel}>Follow-up Note</Text>
+        <TextInput
+          multiline
+          onChangeText={(value) => updateFormField("recommendedFollowUp", value)}
+          placeholder="Follow-up recommendation"
+          placeholderTextColor="#8a9892"
+          style={[styles.textArea, styles.shortTextArea]}
+          textAlignVertical="top"
+          value={editForm.recommendedFollowUp}
+        />
       </Section>
 
       <Section title="Estimate Items">
-        {(job.lineItems || []).length === 0 ? (
+        {editForm.lineItems.length === 0 ? (
           <Text style={styles.bodyText}>No estimate items yet.</Text>
         ) : (
           <View>
-            {job.lineItems.map((item, index) => (
+            {editForm.lineItems.map((item, index) => (
               <View key={`${item.description || "line"}-${index}`} style={styles.lineItemRow}>
-                <Text style={styles.bodyText}>{item.description}</Text>
-                <Text style={styles.bodyTextMuted}>
-                  {item.quantity} x ${Number(item.unitPrice || 0).toFixed(2)} = ${Number(item.total || 0).toFixed(2)}
-                </Text>
+                <TextInput
+                  onChangeText={(value) => updateLineItem(index, "description", value)}
+                  placeholder="Description"
+                  placeholderTextColor="#8a9892"
+                  style={styles.input}
+                  value={item.description}
+                />
+                <View style={styles.lineItemNumberRow}>
+                  <TextInput
+                    keyboardType="decimal-pad"
+                    onChangeText={(value) => updateLineItem(index, "quantity", value)}
+                    placeholder="Qty"
+                    placeholderTextColor="#8a9892"
+                    style={[styles.input, styles.numberInput]}
+                    value={item.quantity}
+                  />
+                  <TextInput
+                    keyboardType="decimal-pad"
+                    onChangeText={(value) => updateLineItem(index, "unitPrice", value)}
+                    placeholder="Price"
+                    placeholderTextColor="#8a9892"
+                    style={[styles.input, styles.numberInput]}
+                    value={item.unitPrice}
+                  />
+                  <Pressable
+                    onPress={() => removeLineItem(index)}
+                    style={({ pressed }) => [styles.removeButton, pressed && styles.buttonPressed]}
+                  >
+                    <Text style={styles.removeButtonText}>Remove</Text>
+                  </Pressable>
+                </View>
               </View>
             ))}
             <Text style={styles.totalText}>Estimated total ${total.toFixed(2)}</Text>
           </View>
         )}
+        <Pressable onPress={addLineItem} style={({ pressed }) => [styles.addButton, pressed && styles.buttonPressed]}>
+          <Text style={styles.addButtonText}>Add Estimate Item</Text>
+        </Pressable>
       </Section>
 
       <Section title="Customer Message">
         <TextInput
           multiline
-          onChangeText={setCustomerMessage}
+          onChangeText={(value) => updateFormField("customerMessage", value)}
           placeholder="Message shown to the customer"
           placeholderTextColor="#8a9892"
           style={styles.textArea}
-          value={customerMessage}
+          value={editForm.customerMessage}
         />
       </Section>
 
@@ -408,22 +589,40 @@ export function JobDetailScreen({
       </Section>
 
       <Pressable
-        disabled={approving || !canApprove}
-        onPress={() => onApprove(job, customerMessage)}
+        disabled={savingJob || approving || processingCapture}
+        onPress={handleSaveChanges}
+        style={({ pressed }) => [
+          styles.secondaryButton,
+          (savingJob || approving || processingCapture) && styles.buttonDisabled,
+          pressed && styles.buttonPressed
+        ]}
+      >
+        <Text style={styles.secondaryButtonText}>{savingJob ? "Saving..." : "Save Changes"}</Text>
+      </Pressable>
+
+      <Pressable
+        disabled={approving || !canSend}
+        onPress={() => onApprove(editableJob, editForm.customerMessage)}
         style={({ pressed }) => [
           styles.primaryButton,
-          (!canApprove || approving) && styles.buttonDisabled,
+          (!canSend || approving) && styles.buttonDisabled,
           pressed && styles.buttonPressed
         ]}
       >
         <Text style={styles.primaryButtonText}>
-          {approving ? "Sending..." : canApprove ? "Send Estimate" : "Complete Details Before Sending"}
+          {approving ? "Sending..." : retryableSend ? "Retry Send" : canSend ? "Send Estimate" : "Complete Details Before Sending"}
         </Text>
       </Pressable>
 
-      {!canApprove ? (
+      {retryableSend ? (
         <Text style={styles.pendingNote}>
-          Finish voice note processing before sending this estimate.
+          Send did not complete. Fix customer contact details if needed, then retry.
+        </Text>
+      ) : null}
+
+      {!canSend ? (
+        <Text style={styles.pendingNote}>
+          {hasSuccessfulDelivery(editableJob) ? "This estimate has already been sent." : "Finish voice note processing before sending this estimate."}
         </Text>
       ) : null}
     </ScrollView>
@@ -456,7 +655,7 @@ function Section({ title, children }) {
   );
 }
 
-function toReadableStatus(status) {
+function toReadableStatus(status, delivery) {
   switch (status) {
     case "draft":
       return "Draft";
@@ -469,7 +668,7 @@ function toReadableStatus(status) {
     case "ready_for_review":
       return "Ready to Send";
     case "approved":
-      return "Sent";
+      return hasSuccessfulDelivery({ delivery }) ? "Sent" : "Send Pending";
     default:
       return "In Progress";
   }
@@ -622,8 +821,86 @@ const styles = StyleSheet.create({
     color: COLORS.muted,
     marginTop: 2
   },
+  inputLabel: {
+    color: COLORS.ink,
+    fontSize: 13,
+    fontWeight: "700",
+    marginBottom: 6,
+    marginTop: 10
+  },
+  input: {
+    minHeight: 44,
+    borderColor: COLORS.line,
+    borderWidth: 1,
+    borderRadius: 8,
+    color: COLORS.ink,
+    backgroundColor: "#fbfdfc",
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+    marginBottom: 8
+  },
+  compactTextArea: {
+    minHeight: 72
+  },
+  choiceRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    marginBottom: 6
+  },
+  choiceChip: {
+    borderWidth: 1,
+    borderColor: COLORS.line,
+    borderRadius: 999,
+    backgroundColor: "#f8fbf9",
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    marginRight: 8,
+    marginBottom: 8
+  },
+  choiceChipSelected: {
+    borderColor: COLORS.accent,
+    backgroundColor: COLORS.accentWash
+  },
+  choiceChipText: {
+    color: COLORS.muted,
+    fontWeight: "600"
+  },
+  choiceChipTextSelected: {
+    color: COLORS.accentDark
+  },
   lineItemRow: {
     marginBottom: 9
+  },
+  lineItemNumberRow: {
+    flexDirection: "row",
+    alignItems: "flex-start"
+  },
+  numberInput: {
+    flex: 1,
+    marginRight: 8
+  },
+  removeButton: {
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: COLORS.line,
+    backgroundColor: "#ffffff",
+    paddingHorizontal: 10,
+    paddingVertical: 11
+  },
+  removeButtonText: {
+    color: COLORS.warnText,
+    fontWeight: "700"
+  },
+  addButton: {
+    marginTop: 8,
+    borderRadius: 8,
+    backgroundColor: COLORS.accentWash,
+    paddingVertical: 10,
+    alignItems: "center"
+  },
+  addButtonText: {
+    color: COLORS.accentDark,
+    fontWeight: "700"
   },
   totalText: {
     color: COLORS.accentDark,
@@ -640,6 +917,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 10,
     textAlignVertical: "top"
+  },
+  shortTextArea: {
+    minHeight: 88
   },
   captureButton: {
     borderRadius: 8,
@@ -691,6 +971,18 @@ const styles = StyleSheet.create({
     marginTop: 14,
     paddingVertical: 13,
     alignItems: "center"
+  },
+  secondaryButton: {
+    backgroundColor: COLORS.accentWash,
+    borderRadius: 10,
+    marginTop: 14,
+    paddingVertical: 12,
+    alignItems: "center"
+  },
+  secondaryButtonText: {
+    color: COLORS.accentDark,
+    fontWeight: "800",
+    fontSize: 15
   },
   primaryButtonText: {
     color: "#ffffff",

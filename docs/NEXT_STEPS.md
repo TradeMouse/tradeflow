@@ -1,6 +1,6 @@
 # NEXT STEPS
 
-Updated: 2026-05-20
+Updated: 2026-05-23
 Project root: `C:\Users\Nick\Documents\tradeflow`
 
 ## Goal
@@ -253,19 +253,23 @@ Step 2 follow-ups from security review (`docs/PHASE5_STEP2_SECURITY_REVIEW.md`):
 - Added (2026-05-20): implementation slices and sequencing for execution in `docs/POST_RELEASE_USER_FLOW_PLAN.md` (Slice A-F).
 - Added (2026-05-20): Android runtime QA evidence for Slice A in `docs/PHASE5_SLICEA_ANDROID_QA_REPORT.md`.
 - Added (2026-05-20): Android runtime QA evidence for Slice B in `docs/PHASE5_SLICEB_ANDROID_QA_REPORT.md`.
-- Added (2026-05-20): Slice C closeout evidence and verification status in `docs/PHASE5_SLICEC_ANDROID_QA_REPORT.md` (automated verification complete; Android runtime QA pending).
+- Added (2026-05-20): Slice C guided-intake evidence in `docs/PHASE5_SLICEC_ANDROID_QA_REPORT.md` is now superseded by the quick-draft rollback.
+- Updated (2026-05-20): Slice C now restores quick draft as the only Create Job path while keeping voice transcription on the work order screen and making customer/job/estimate/message fields editable after transcription.
+- Updated (2026-05-21): revised Slice C Android QA captured contact preservation and failed-send recovery blockers in `docs/PHASE5_SLICEC_ANDROID_QA_REPORT.md`; implementation fixes now have automated regression coverage.
+- Updated (2026-05-23): T-201 Android QA rerun passed for quick draft -> contact edit -> voice capture/process -> Save Changes -> Send Estimate -> visible delivery metadata (`Status Sent`, `Method Text Message`, `To 5554242010`, `Attempts 1`).
 - Focus areas:
   - guided first-run backend onboarding
   - sign-in/session auth in place of manual token entry
-  - structured job creation intake
+  - quick voice-first job drafts with editable review
   - in-app connection diagnostics and recovery guidance
   - offline capture with deferred sync
   - managed backend default with optional enterprise custom endpoint profile
 - Active execution order:
   - Slice A: UX language simplification baseline `Completed (2026-05-20, Android runtime QA complete)`
   - Slice B: guided onboarding + diagnostics `Completed (2026-05-20, Android runtime QA complete)`
-  - Slice C: structured create-job intake `Completed (2026-05-20, automated verification complete; Android runtime QA pending)`
-  - Slice D: account auth/session migration `Active next slice`
+  - Slice C: quick draft customization `Completed (2026-05-23, Android QA rerun passed; contact preservation + approved retry recovery verified)`
+  - Current release gate: Slice C B-001/B-002 Android rerun passed through delivery metadata visibility.
+  - Slice D: account auth/session migration `Next active Android-first slice`
   - Slice E: offline queue + sync conflict handling
   - Slice F: admin deployment profiles
 - Done when:
@@ -294,5 +298,3 @@ Step 2 follow-ups from security review (`docs/PHASE5_STEP2_SECURITY_REVIEW.md`):
 - Stage 6 now enforces SHA-256 verification before install; trusted default hash is pinned for `Exponent-2.31.2.apk`, with explicit override via `-ExpoGoApkSha256` when needed.
 - New fail-closed classifications are active: `EXPO_GO_APK_SOURCE_NOT_ALLOWED`, `EXPO_GO_APK_HASH_UNAVAILABLE`, `EXPO_GO_APK_HASH_MISMATCH`.
 - Elevated negative/positive evidence confirms gate behavior: bad hash fails closed; matching hash proceeds through install and launch path.
-
-
