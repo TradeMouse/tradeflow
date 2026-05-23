@@ -14,7 +14,8 @@ const BASE_JOB = Object.freeze({
   customer: {
     name: "New Customer",
     phone: "",
-    address: ""
+    address: "",
+    email: ""
   },
   tradeType: "general",
   laborRate: 95,
@@ -50,18 +51,21 @@ test("buildEditableJobUpdate preserves backend-valid placeholder name when custo
     ...form,
     customerName: "",
     customerPhone: "555-0101",
+    customerEmail: "customer@example.com",
     customerAddress: "100 Main St"
   });
 
   assert.equal(updated.customer.name, "New Customer");
   assert.equal(updated.customer.phone, "555-0101");
   assert.equal(updated.customer.address, "100 Main St");
+  assert.equal(updated.customer.email, "customer@example.com");
 });
 
 test("buildEditableJobUpdate saves edited core fields and recomputes line totals", () => {
   const updated = buildEditableJobUpdate(BASE_JOB, {
     customerName: "Alex Customer",
     customerPhone: "+15550101",
+    customerEmail: "alex@example.com",
     customerAddress: "42 Service Lane",
     tradeType: "plumbing",
     laborRate: "125.50",
@@ -83,6 +87,7 @@ test("buildEditableJobUpdate saves edited core fields and recomputes line totals
   });
 
   assert.equal(updated.customer.name, "Alex Customer");
+  assert.equal(updated.customer.email, "alex@example.com");
   assert.equal(updated.tradeType, "plumbing");
   assert.equal(updated.laborRate, 125.5);
   assert.equal(updated.summary, "Replace leaking valve");

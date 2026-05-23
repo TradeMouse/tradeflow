@@ -21,6 +21,7 @@ const STATUS_SEQUENCE = Object.freeze([
 const SENSITIVE_JOB_FIELDS = Object.freeze([
   "customer.phone",
   "customer.address",
+  "customer.email",
   "rawTranscript"
 ]);
 const ENCRYPTED_VALUE_PREFIX = "enc_v1:";
@@ -1396,6 +1397,8 @@ function readSensitiveField(job, fieldPath) {
       return job.customer && typeof job.customer === "object" ? job.customer.phone : null;
     case "customer.address":
       return job.customer && typeof job.customer === "object" ? job.customer.address : null;
+    case "customer.email":
+      return job.customer && typeof job.customer === "object" ? job.customer.email : null;
     case "rawTranscript":
       return job.rawTranscript;
     default:
@@ -1417,6 +1420,11 @@ function writeSensitiveField(job, fieldPath, value) {
     case "customer.address":
       if (job.customer && typeof job.customer === "object") {
         job.customer.address = value;
+      }
+      break;
+    case "customer.email":
+      if (job.customer && typeof job.customer === "object") {
+        job.customer.email = value;
       }
       break;
     case "rawTranscript":
@@ -1659,12 +1667,13 @@ function normalizeCustomer(value) {
   const name = sanitizeString(value.name, 256);
   const phone = sanitizeString(value.phone, 128) || "";
   const address = sanitizeString(value.address, 2_000) || "";
+  const email = sanitizeString(value.email, 512) || "";
 
   if (!name) {
     return null;
   }
 
-  return { name, phone, address };
+  return { name, phone, address, email };
 }
 
 function normalizeLineItems(value) {

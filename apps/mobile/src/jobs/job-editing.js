@@ -18,6 +18,7 @@ function createEditableJobForm(job) {
   return {
     customerName: isPlaceholderCustomerName(customerName) ? "" : customerName,
     customerPhone: sanitizeString(customer.phone, ""),
+    customerEmail: sanitizeString(customer.email, ""),
     customerAddress: sanitizeString(customer.address, ""),
     tradeType: sanitizeString(job?.tradeType, "general"),
     laborRate: toEditableNumber(job?.laborRate),
@@ -38,6 +39,7 @@ function buildEditableJobUpdate(job, form) {
       ...(job?.customer || {}),
       name: sanitizeString(source.customerName, PLACEHOLDER_CUSTOMER_NAME),
       phone: sanitizeString(source.customerPhone, ""),
+      email: sanitizeString(source.customerEmail, ""),
       address: sanitizeString(source.customerAddress, "")
     },
     tradeType: sanitizeString(source.tradeType, sanitizeString(job?.tradeType, "general")),

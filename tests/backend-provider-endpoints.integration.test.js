@@ -711,6 +711,40 @@ test("job persistence drops device-local photo URIs and keeps backend-style URLs
   }
 });
 
+test("job PUT preserves customer email in response and persisted record", async () => {
+  const backend = await startBackend();
+  const job = makeJob("job-email-put-preserve", {
+    customer: {
+      name: "Email Preserve Customer",
+      phone: "555-0142",
+      address: "72 Cedar Ave",
+      email: "qa.email@example.com"
+    }
+  });
+
+  try {
+    const saveResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(job.id)}`, {
+      method: "PUT",
+      headers: authHeaders(),
+      body: JSON.stringify(job)
+    });
+
+    assert.equal(saveResponse.status, 200);
+    const saveBody = await saveResponse.json();
+    assert.equal(saveBody.job?.customer?.email, "qa.email@example.com");
+
+    const findResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(job.id)}`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(findResponse.status, 200);
+    const findBody = await findResponse.json();
+    assert.equal(findBody.job?.customer?.email, "qa.email@example.com");
+  } finally {
+    await backend.stop();
+  }
+});
+
 test("/health includes provider readiness metadata", async () => {
   const backend = await startBackend();
 
@@ -1607,7 +1641,8 @@ test("backend persists sensitive fields encrypted at rest when encryption key is
       customer: {
         name: "Encrypted Customer",
         phone: "555-0177",
-        address: "900 Hidden Lane"
+        address: "900 Hidden Lane",
+        email: "encrypted@example.com"
       },
       rawTranscript: "Store this transcript encrypted at rest."
     });
@@ -1625,9 +1660,11 @@ test("backend persists sensitive fields encrypted at rest when encryption key is
     assert.ok(stored);
     assert.equal(stored.job.customer.phone === newJob.customer.phone, false);
     assert.equal(stored.job.customer.address === newJob.customer.address, false);
+    assert.equal(stored.job.customer.email === newJob.customer.email, false);
     assert.equal(stored.job.rawTranscript === newJob.rawTranscript, false);
     assert.equal(stored.job.customer.phone.startsWith("enc_v1:"), true);
     assert.equal(stored.job.customer.address.startsWith("enc_v1:"), true);
+    assert.equal(stored.job.customer.email.startsWith("enc_v1:"), true);
     assert.equal(stored.job.rawTranscript.startsWith("enc_v1:"), true);
     assert.equal(
       decryptSensitiveFieldForTest(stored.job.customer.phone, "integration-test-encryption-key"),
@@ -1636,6 +1673,10 @@ test("backend persists sensitive fields encrypted at rest when encryption key is
     assert.equal(
       decryptSensitiveFieldForTest(stored.job.customer.address, "integration-test-encryption-key"),
       newJob.customer.address
+    );
+    assert.equal(
+      decryptSensitiveFieldForTest(stored.job.customer.email, "integration-test-encryption-key"),
+      newJob.customer.email
     );
     assert.equal(
       decryptSensitiveFieldForTest(stored.job.rawTranscript, "integration-test-encryption-key"),

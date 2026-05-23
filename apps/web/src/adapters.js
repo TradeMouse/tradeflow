@@ -22,7 +22,8 @@ const EXTRACTION_REQUIRED_FIELDS = [
   "recommendedFollowUp",
   "customerMessage"
 ];
-const EXTRACTION_OPTIONAL_FIELDS = ["total"];
+const EXTRACTION_OPTIONAL_FIELDS = ["total", "customer"];
+const CUSTOMER_OPTIONAL_FIELDS = ["name", "phone", "address", "email"];
 const LINE_ITEM_REQUIRED_FIELDS = ["description", "quantity", "unitPrice"];
 const LINE_ITEM_OPTIONAL_FIELDS = ["total"];
 
@@ -169,6 +170,7 @@ export function validateAndNormalizeStructuredExtraction(payload) {
   });
   const customerMessage = normalizeTextField(parsedPayload.customerMessage, "customerMessage");
   const lineItems = normalizeLineItems(parsedPayload.lineItems);
+  const customer = normalizeExtractedCustomer(parsedPayload.customer);
 
   if ("total" in parsedPayload) {
     coerceFiniteNumber(parsedPayload.total, "total");
@@ -178,7 +180,8 @@ export function validateAndNormalizeStructuredExtraction(payload) {
     summary,
     lineItems,
     recommendedFollowUp,
-    customerMessage
+    customerMessage,
+    ...(customer ? { customer } : {})
   };
 }
 
@@ -200,6 +203,37 @@ export function parseStructuredExtractionPayload(payload) {
   }
 
   return payload;
+}
+
+export function normalizeExtractedCustomer(customer) {
+  if (customer === undefined || customer === null) {
+    return null;
+  }
+
+  if (!isObject(customer)) {
+    throw new Error("customer must be an object.");
+  }
+
+  const allowedFields = new Set(CUSTOMER_OPTIONAL_FIELDS);
+  for (const key of Object.keys(customer)) {
+    if (!allowedFields.has(key)) {
+      throw new Error(`Unexpected customer field: ${key}`);
+    }
+  }
+
+  const normalized = {};
+  for (const field of CUSTOMER_OPTIONAL_FIELDS) {
+    if (!(field in customer)) {
+      continue;
+    }
+
+    const value = normalizeOptionalTextField(customer[field], `customer.${field}`);
+    if (value) {
+      normalized[field] = value;
+    }
+  }
+
+  return Object.keys(normalized).length > 0 ? normalized : null;
 }
 
 export function normalizeLineItems(lineItems) {
@@ -300,6 +334,14 @@ function normalizeTextField(value, fieldName, { allowEmpty = false, emptyFallbac
   }
 
   return normalized;
+}
+
+function normalizeOptionalTextField(value, fieldName) {
+  if (typeof value !== "string") {
+    throw new Error(`${fieldName} must be a string.`);
+  }
+
+  return value.trim();
 }
 
 function coerceFiniteNumber(value, fieldName) {

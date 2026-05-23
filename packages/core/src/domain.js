@@ -7,11 +7,12 @@ export const JobStatus = Object.freeze({
   Approved: "approved"
 });
 
-export function createCustomer({ name, phone, address }) {
+export function createCustomer({ name, phone, address, email }) {
   return {
     name: String(name || "").trim(),
     phone: String(phone || "").trim(),
-    address: String(address || "").trim()
+    address: String(address || "").trim(),
+    email: String(email || "").trim()
   };
 }
 

@@ -37,7 +37,17 @@ const EXTRACTION_RESPONSE_SCHEMA = Object.freeze({
       }
     },
     recommendedFollowUp: { type: "string" },
-    customerMessage: { type: "string" }
+    customerMessage: { type: "string" },
+    customer: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        name: { type: "string" },
+        phone: { type: "string" },
+        address: { type: "string" },
+        email: { type: "string" }
+      }
+    }
   }
 });
 
@@ -586,13 +596,20 @@ function unwrapExtractionPayload(payload) {
 }
 
 function buildOpenAiMessages({ job, transcript, orgId }) {
-  const customerName = sanitizeString(job?.customer?.name, 256) || "Customer";
+  const customer = {
+    name: sanitizeString(job?.customer?.name, 256) || "",
+    phone: sanitizeString(job?.customer?.phone, 128) || "",
+    address: sanitizeString(job?.customer?.address, 2_000) || "",
+    email: sanitizeString(job?.customer?.email, 512) || ""
+  };
+  const customerName = customer.name || "Customer";
   const tradeType = sanitizeString(job?.tradeType, 128) || "Service";
   const laborRate = toFiniteNumber(job?.laborRate, 0);
 
   const context = {
     orgId: sanitizeString(orgId, 128) || "",
     customerName,
+    customer,
     tradeType,
     laborRate,
     transcript
@@ -604,7 +621,8 @@ function buildOpenAiMessages({ job, transcript, orgId }) {
       content: [
         "You convert field-service job transcripts into structured estimate/invoice drafts.",
         "Return only JSON that matches the supplied schema.",
-        "Line item totals should be implied by quantity * unitPrice; do not hallucinate fields."
+        "Line item totals should be implied by quantity * unitPrice; do not hallucinate fields.",
+        "If the transcript states a customer name, phone number, email address, or job address, include only those spoken values under optional customer; omit customer fields when not stated."
       ].join(" ")
     },
     {
@@ -664,7 +682,8 @@ function normalizeFallbackJob(job, transcript) {
     customer: {
       name: sanitizeString(job.customer?.name, 256) || "Customer",
       phone: sanitizeString(job.customer?.phone, 128) || "",
-      address: sanitizeString(job.customer?.address, 2_000) || ""
+      address: sanitizeString(job.customer?.address, 2_000) || "",
+      email: sanitizeString(job.customer?.email, 512) || ""
     },
     tradeType: sanitizeString(job.tradeType, 128) || "Service",
     laborRate: toFiniteNumber(job.laborRate, 95),

@@ -309,7 +309,13 @@ test("provider pipeline maps OpenAI structured output into validated extraction"
                   { description: "Parts", quantity: 1, unitPrice: 28.5 }
                 ],
                 recommendedFollowUp: " Check pressure next visit ",
-                customerMessage: "Hi Sarah, this is complete."
+                customerMessage: "Hi Sarah, this is complete.",
+                customer: {
+                  name: "Jordan Lee",
+                  phone: "555-222-3333",
+                  address: "19 Pine Road",
+                  email: "jordan@example.com"
+                }
               })
             }
           }
@@ -330,6 +336,12 @@ test("provider pipeline maps OpenAI structured output into validated extraction"
   assert.equal(result.extraction.lineItems.length, 2);
   assert.equal(result.extraction.lineItems[0].total, 190);
   assert.equal(result.extraction.lineItems[1].total, 28.5);
+  assert.deepEqual(result.extraction.customer, {
+    name: "Jordan Lee",
+    phone: "555-222-3333",
+    address: "19 Pine Road",
+    email: "jordan@example.com"
+  });
 
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, "https://api.openai.com/v1/chat/completions");
@@ -339,6 +351,7 @@ test("provider pipeline maps OpenAI structured output into validated extraction"
   assert.equal(body.model, "gpt-4o-mini");
   assert.equal(body.response_format.type, "json_schema");
   assert.equal(body.response_format.json_schema.strict, true);
+  assert.ok(body.response_format.json_schema.schema.properties.customer);
 });
 
 test("provider pipeline falls back to heuristic extraction when OpenAI output is invalid", async () => {

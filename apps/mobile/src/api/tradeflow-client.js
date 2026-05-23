@@ -170,9 +170,11 @@ export function createTradeflowClient(config) {
       });
 
       const extraction = resolveExtractionDraft(extractionPayload);
+      const customerBeforeExtraction = mergeExtractedCustomer(job.customer, workingJob.customer);
       workingJob = await persistJob(request, workingJob, {
         status: "ready_for_review",
         rawTranscript: transcriptText,
+        customer: mergeExtractedCustomer(customerBeforeExtraction, extraction.customer),
         summary: extraction.summary,
         lineItems: extraction.lineItems,
         recommendedFollowUp: extraction.recommendedFollowUp,
@@ -229,12 +231,60 @@ function resolveExtractionDraft(payload) {
     throw new ApiError("Extraction response did not match expected shape.", 502);
   }
 
+  const customer = normalizeExtractedCustomer(candidate?.customer);
+
   return {
     summary,
     lineItems: candidate.lineItems,
     recommendedFollowUp,
-    customerMessage
+    customerMessage,
+    ...(customer ? { customer } : {})
   };
+}
+
+function normalizeExtractedCustomer(value) {
+  if (value === undefined || value === null) {
+    return null;
+  }
+
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new ApiError("Extraction response did not match expected shape.", 502);
+  }
+
+  const allowedFields = new Set(["name", "phone", "address", "email"]);
+  const normalized = {};
+  for (const key of Object.keys(value)) {
+    if (!allowedFields.has(key)) {
+      throw new ApiError("Extraction response did not match expected shape.", 502);
+    }
+
+    const fieldValue = sanitizeString(value[key], "");
+    if (fieldValue) {
+      normalized[key] = fieldValue;
+    }
+  }
+
+  return Object.keys(normalized).length > 0 ? normalized : null;
+}
+
+function mergeExtractedCustomer(existingCustomer, extractedCustomer) {
+  const base = existingCustomer && typeof existingCustomer === "object" && !Array.isArray(existingCustomer)
+    ? { ...existingCustomer }
+    : {};
+
+  if (!extractedCustomer || typeof extractedCustomer !== "object" || Array.isArray(extractedCustomer)) {
+    return base;
+  }
+
+  const next = { ...base };
+  for (const field of ["name", "phone", "address", "email"]) {
+    const value = sanitizeString(extractedCustomer[field], "");
+    if (value) {
+      next[field] = value;
+    }
+  }
+
+  return next;
 }
 
 function resolveDeliveryTarget(job) {

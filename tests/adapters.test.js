@@ -74,6 +74,36 @@ test("structured extraction validates provider output and normalizes line-item t
   assert.equal(draft.lineItems[1].total, 28.5);
 });
 
+test("structured extraction accepts optional voice-derived customer contact fields", async () => {
+  const adapter = new ProviderReadyStructuredExtractionAdapter({
+    provider: async () => ({
+      summary: "Completed faucet repair",
+      lineItems: [
+        { description: "Labor", quantity: 1, unitPrice: 95 }
+      ],
+      recommendedFollowUp: "No follow-up needed.",
+      customerMessage: "Estimate is ready.",
+      customer: {
+        name: "  Jordan Lee  ",
+        phone: "  555-222-3333  ",
+        address: "  19 Pine Road  ",
+        email: "  jordan@example.com  "
+      }
+    })
+  });
+
+  const draft = await adapter.extract({
+    job: makeJob(),
+    transcript: "Customer is Jordan Lee. Phone is 555-222-3333. Email is jordan@example.com. Address is 19 Pine Road."
+  });
+
+  assert.deepEqual(draft.customer, {
+    name: "Jordan Lee",
+    phone: "555-222-3333",
+    address: "19 Pine Road",
+    email: "jordan@example.com"
+  });
+});
 test("structured extraction falls back to heuristic when provider output shape is invalid", async () => {
   const job = makeJob();
   const transcript = "Replaced kitchen trap. Labor took one hour. Parts were 30 dollars.";

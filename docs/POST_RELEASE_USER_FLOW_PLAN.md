@@ -94,6 +94,16 @@ Scope: User-facing flow improvements after Android rollout/release stabilization
 - Done when:
   - Job creation opens an editable work order immediately and every generated voice-transcription result can be corrected before send.
 
+### Slice C.1 - Voice contact updates (small hardening slice)
+
+- Scope:
+  - Extend structured extraction to return optional customer contact fields when spoken.
+  - Merge voice-derived name, phone, email, and job location into the editable quick draft.
+  - Preserve manual contact edits when extraction omits fields or returns blanks.
+- Dependencies: Slice C.
+- Done when:
+  - Voice can populate customer contact fields and every result remains editable before send.
+
 ### Slice D - Account auth/session migration (2 sprints)
 
 - Scope:
@@ -140,9 +150,10 @@ Scope: User-facing flow improvements after Android rollout/release stabilization
 1. Slice A
 2. Slice B
 3. Slice C
-4. Slice D
-5. Slice E
-6. Slice F
+4. Slice C.1
+5. Slice D
+6. Slice E
+7. Slice F
 
 ## Execution status
 
@@ -161,9 +172,13 @@ Scope: User-facing flow improvements after Android rollout/release stabilization
   - Draft detail now supports editing customer details, trade, labor rate, summary, follow-up, estimate items, and customer message before send.
   - Automated verification passed after quick-draft rollback: `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\node.exe --test tests/*.test.js`.
   - Revised quick-draft Android runtime QA was captured on 2026-05-21 and found contact-field preservation plus failed-send recovery defects. Implementation fixes were applied with automated regression coverage, and the 2026-05-23 Android rerun passed through visible delivery metadata. See `docs/PHASE5_SLICEC_ANDROID_QA_REPORT.md`.
+- Slice C.1: Automated implementation complete (2026-05-23).
+  - Scope: voice-derived updates for customer name, phone, email, and job location/address in the quick-draft work order flow.
+  - Validation passed after email schema addition: `node --test tests\*.test.js` 135/135, `npm run typecheck`, and `npm run lint`.
+  - Android runtime QA rerun passed 2026-05-23 after T-207 fix; email persistence and post-send delivery metadata are both verified (`docs/PHASE5_SLICEC1_ANDROID_QA_REPORT.md`).
 - Slice D-F: Pending.
-- Current release gate before Slice D: cleared on Android for post-voice contact preservation and delivery metadata visibility.
-- Active next slice: Slice D - account auth/session migration (Android-first scope; iOS remains deferred).
+- Current release gate before Slice D: Slice C and Slice C.1 are both cleared on Android runtime QA.
+- Active next slice: Start Slice D - account auth/session migration (Android-first scope; iOS remains deferred).
 
 ## Deferred scope
 

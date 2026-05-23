@@ -34,7 +34,6 @@ const LEGACY_JOB_KEYS = Object.freeze([
   "createdAt"
 ]);
 const STORED_CUSTOMER_KEYS = Object.freeze(["name"]);
-const LEGACY_CUSTOMER_KEYS = Object.freeze(["name", "phone", "address"]);
 const STORED_LINE_ITEM_KEYS = Object.freeze(["description", "quantity", "unitPrice", "total"]);
 const ALLOWED_STATUSES = new Set(Object.values(JobStatus));
 
@@ -375,7 +374,8 @@ function redactForRuntimeRead(job) {
     customer: {
       name: job.customer.name,
       phone: "",
-      address: ""
+      address: "",
+      email: ""
     },
     rawTranscript: "",
     photos: []
@@ -442,18 +442,19 @@ function sanitizeStoredCustomer(value) {
 }
 
 function sanitizeRuntimeCustomer(value) {
-  if (!isPlainObject(value) || !hasExactKeys(value, LEGACY_CUSTOMER_KEYS)) {
+  if (!isPlainObject(value) || !hasRuntimeCustomerKeys(value)) {
     return null;
   }
 
   const name = sanitizeRuntimeString(value.name, TEXT_FIELD_LIMIT);
   const phone = sanitizeRuntimeString(value.phone, TEXT_FIELD_LIMIT);
   const address = sanitizeRuntimeString(value.address, LARGE_TEXT_FIELD_LIMIT);
-  if (name === null || phone === null || address === null) {
+  const email = "email" in value ? sanitizeRuntimeString(value.email, TEXT_FIELD_LIMIT) : "";
+  if (name === null || phone === null || address === null || email === null) {
     return null;
   }
 
-  return { name, phone, address };
+  return { name, phone, address, email };
 }
 
 function sanitizeStoredLineItems(value) {
@@ -609,6 +610,14 @@ function isPlainObject(value) {
   }
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
+}
+
+function hasRuntimeCustomerKeys(value) {
+  const requiredKeys = ["name", "phone", "address"];
+  const allowedKeys = new Set([...requiredKeys, "email"]);
+  const keys = Object.keys(value);
+  return requiredKeys.every((key) => keys.includes(key))
+    && keys.every((key) => allowedKeys.has(key));
 }
 
 function hasExactKeys(value, expectedKeys) {

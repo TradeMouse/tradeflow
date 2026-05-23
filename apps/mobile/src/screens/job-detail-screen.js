@@ -390,6 +390,17 @@ export function JobDetailScreen({
           value={editForm.customerPhone}
         />
 
+        <Text style={styles.inputLabel}>Email</Text>
+        <TextInput
+          autoCapitalize="none"
+          keyboardType="email-address"
+          onChangeText={(value) => updateFormField("customerEmail", value)}
+          placeholder="Email address"
+          placeholderTextColor="#8a9892"
+          style={styles.input}
+          value={editForm.customerEmail}
+        />
+
         <Text style={styles.inputLabel}>Job Location</Text>
         <TextInput
           multiline

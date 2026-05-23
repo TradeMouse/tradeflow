@@ -195,6 +195,66 @@ test("mobile client preserves approved job context when send fails with network 
     globalThis.fetch = originalFetch;
   }
 });
+test("mobile client approveAndSend uses email delivery when phone is blank", async () => {
+  const requests = [];
+  const job = makeJob("job-mobile-email-send", {
+    customer: {
+      name: "Email Customer",
+      phone: "",
+      address: "42 Service Lane",
+      email: "customer@example.com"
+    },
+    customerMessage: "Email estimate."
+  });
+  const approvedJob = {
+    ...job,
+    status: "approved"
+  };
+
+  const client = createTradeflowClient({
+    baseUrl: "https://backend.test",
+    authToken: "token-mobile",
+    orgId: "org-mobile"
+  });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    requests.push({ url, init });
+    if (url.endsWith(`/api/jobs/${encodeURIComponent(job.id)}`)) {
+      return createJsonResponse(200, { job: approvedJob });
+    }
+
+    if (url.endsWith(`/api/jobs/${encodeURIComponent(job.id)}/send`)) {
+      return createJsonResponse(200, {
+        job: approvedJob,
+        delivery: {
+          channel: "email",
+          recipient: "customer@example.com",
+          message: approvedJob.customerMessage,
+          status: "sent",
+          attemptCount: 1,
+          attempts: []
+        }
+      });
+    }
+
+    return createJsonResponse(404, { error: "Not found" });
+  };
+
+  try {
+    const response = await client.approveAndSend(job, approvedJob.customerMessage);
+    assert.equal(response.delivery?.channel, "email");
+    assert.equal(response.delivery?.recipient, "customer@example.com");
+
+    const sendRequest = requests.find((entry) => entry.url.endsWith(`/api/jobs/${encodeURIComponent(job.id)}/send`));
+    const sendBody = JSON.parse(sendRequest.init.body || "{}");
+    assert.equal(sendBody.channel, "email");
+    assert.equal(sendBody.recipient, "customer@example.com");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("mobile client exposes approved job when delivery target validation fails", async () => {
   const requests = [];
   const job = makeJob("job-mobile-send-missing-contact", {
@@ -352,6 +412,176 @@ test("mobile client processCapturedJob runs staged status pipeline and provider 
     assert.equal(extractBody.job?.lineItems?.length, 0);
     assert.equal(Object.prototype.hasOwnProperty.call(extractBody.job, "rawTranscript"), false);
     assert.equal(Object.prototype.hasOwnProperty.call(extractBody.job, "photos"), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("mobile client processCapturedJob applies non-empty voice contact updates", async () => {
+  const requests = [];
+  const job = makeJob("job-mobile-capture-contact", {
+    status: "draft",
+    customer: {
+      name: "New Customer",
+      phone: "",
+      address: ""
+    },
+    summary: "",
+    recommendedFollowUp: "",
+    customerMessage: "",
+    lineItems: [],
+    rawTranscript: ""
+  });
+
+  const client = createTradeflowClient({
+    baseUrl: "https://backend.test",
+    authToken: "token-mobile",
+    orgId: "org-mobile"
+  });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    requests.push({ url, init });
+
+    if (url.endsWith(`/api/jobs/${encodeURIComponent(job.id)}`) && init.method === "PUT") {
+      const payload = JSON.parse(init.body || "{}");
+      return createJsonResponse(200, { job: payload });
+    }
+
+    if (url.endsWith("/api/providers/transcribe")) {
+      return createJsonResponse(200, {
+        transcript: "Customer is Jordan Lee. Phone is 555-222-3333. Email is jordan@example.com. Address is 19 Pine Road.",
+        meta: { source: "provider", usedFallback: false }
+      });
+    }
+
+    if (url.endsWith("/api/providers/extract")) {
+      return createJsonResponse(200, {
+        extraction: {
+          summary: "Customer needs faucet repair",
+          lineItems: [{ description: "Labor", quantity: 1, unitPrice: 95, total: 95 }],
+          recommendedFollowUp: "No follow-up needed.",
+          customerMessage: "Estimate is ready.",
+          customer: {
+            name: "Jordan Lee",
+            phone: "555-222-3333",
+            address: "19 Pine Road",
+            email: "jordan@example.com"
+          }
+        }
+      });
+    }
+
+    return createJsonResponse(404, { error: "Not found" });
+  };
+
+  try {
+    const result = await client.processCapturedJob(job, {
+      transcript: "spoken contact details"
+    });
+
+    assert.equal(result.job.customer.name, "Jordan Lee");
+    assert.equal(result.job.customer.phone, "555-222-3333");
+    assert.equal(result.job.customer.address, "19 Pine Road");
+    assert.equal(result.job.customer.email, "jordan@example.com");
+
+    const finalSave = requests
+      .filter((entry) => entry.url.endsWith(`/api/jobs/${encodeURIComponent(job.id)}`))
+      .map((entry) => JSON.parse(entry.init.body || "{}"))
+      .at(-1);
+
+    assert.equal(finalSave.customer.name, "Jordan Lee");
+    assert.equal(finalSave.customer.phone, "555-222-3333");
+    assert.equal(finalSave.customer.address, "19 Pine Road");
+    assert.equal(finalSave.customer.email, "jordan@example.com");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("mobile client processCapturedJob ignores blank voice contact updates", async () => {
+  const requests = [];
+  const job = makeJob("job-mobile-capture-blank-contact", {
+    status: "draft",
+    customer: {
+      name: "Alex Customer",
+      phone: "+15550007777",
+      address: "42 Service Lane",
+      email: "alex@example.com"
+    },
+    summary: "",
+    recommendedFollowUp: "",
+    customerMessage: "",
+    lineItems: [],
+    rawTranscript: ""
+  });
+
+  const client = createTradeflowClient({
+    baseUrl: "https://backend.test",
+    authToken: "token-mobile",
+    orgId: "org-mobile"
+  });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    requests.push({ url, init });
+
+    if (url.endsWith(`/api/jobs/${encodeURIComponent(job.id)}`) && init.method === "PUT") {
+      const payload = JSON.parse(init.body || "{}");
+      const responseJob = payload.status === "ready_for_review"
+        ? payload
+        : {
+          ...payload,
+          customer: {
+            ...(payload.customer || {}),
+            email: ""
+          }
+        };
+      return createJsonResponse(200, { job: responseJob });
+    }
+
+    if (url.endsWith("/api/providers/transcribe")) {
+      return createJsonResponse(200, {
+        transcript: "Only replace the faucet cartridge.",
+        meta: { source: "provider", usedFallback: false }
+      });
+    }
+
+    if (url.endsWith("/api/providers/extract")) {
+      return createJsonResponse(200, {
+        extraction: {
+          summary: "Replace faucet cartridge",
+          lineItems: [{ description: "Labor", quantity: 1, unitPrice: 95, total: 95 }],
+          recommendedFollowUp: "No follow-up needed.",
+          customerMessage: "Estimate is ready.",
+          customer: {
+            name: "   ",
+            phone: "",
+            address: "   ",
+            email: "   "
+          }
+        }
+      });
+    }
+
+    return createJsonResponse(404, { error: "Not found" });
+  };
+
+  try {
+    const result = await client.processCapturedJob(job, {
+      transcript: "no contact changes"
+    });
+
+    assert.equal(result.job.customer.name, "Alex Customer");
+    assert.equal(result.job.customer.phone, "+15550007777");
+    assert.equal(result.job.customer.address, "42 Service Lane");
+    assert.equal(result.job.customer.email, "alex@example.com");
+
+    const finalSave = requests
+      .filter((entry) => entry.url.endsWith(`/api/jobs/${encodeURIComponent(job.id)}`))
+      .map((entry) => JSON.parse(entry.init.body || "{}"))
+      .at(-1);
+    assert.equal(finalSave.customer.email, "alex@example.com");
   } finally {
     globalThis.fetch = originalFetch;
   }

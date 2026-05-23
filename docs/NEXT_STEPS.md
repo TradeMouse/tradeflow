@@ -257,10 +257,13 @@ Step 2 follow-ups from security review (`docs/PHASE5_STEP2_SECURITY_REVIEW.md`):
 - Updated (2026-05-20): Slice C now restores quick draft as the only Create Job path while keeping voice transcription on the work order screen and making customer/job/estimate/message fields editable after transcription.
 - Updated (2026-05-21): revised Slice C Android QA captured contact preservation and failed-send recovery blockers in `docs/PHASE5_SLICEC_ANDROID_QA_REPORT.md`; implementation fixes now have automated regression coverage.
 - Updated (2026-05-23): T-201 Android QA rerun passed for quick draft -> contact edit -> voice capture/process -> Save Changes -> Send Estimate -> visible delivery metadata (`Status Sent`, `Method Text Message`, `To 5554242010`, `Attempts 1`).
+- Updated (2026-05-23): Slice C.1 email schema support is implemented and automated validation passed (`node --test tests\*.test.js` 135/135, `npm run typecheck`, `npm run lint`)
+- Updated (2026-05-23): Slice C.1 Android runtime QA rerun passed after T-207; email is preserved through voice processing and persisted after send while delivery metadata remains visible. See `docs/PHASE5_SLICEC1_ANDROID_QA_REPORT.md`.
 - Focus areas:
   - guided first-run backend onboarding
   - sign-in/session auth in place of manual token entry
   - quick voice-first job drafts with editable review
+  - voice-driven contact field updates before account/session work
   - in-app connection diagnostics and recovery guidance
   - offline capture with deferred sync
   - managed backend default with optional enterprise custom endpoint profile
@@ -268,12 +271,13 @@ Step 2 follow-ups from security review (`docs/PHASE5_STEP2_SECURITY_REVIEW.md`):
   - Slice A: UX language simplification baseline `Completed (2026-05-20, Android runtime QA complete)`
   - Slice B: guided onboarding + diagnostics `Completed (2026-05-20, Android runtime QA complete)`
   - Slice C: quick draft customization `Completed (2026-05-23, Android QA rerun passed; contact preservation + approved retry recovery verified)`
-  - Current release gate: Slice C B-001/B-002 Android rerun passed through delivery metadata visibility.
-  - Slice D: account auth/session migration `Next active Android-first slice`
+  - Slice C.1: voice contact updates `Completed (2026-05-23; automated + Android runtime QA pass, blocker B-003 closed)`.
+  - Current active slice: Slice D account auth/session migration (Android-first).
   - Slice E: offline queue + sync conflict handling
   - Slice F: admin deployment profiles
 - Done when:
   - standard users can onboard and operate daily flow without raw backend/auth jargon
+  - quick-draft voice capture can update customer name, phone, email, and job location without erasing manual edits
   - managed backend path is the default experience, with admin-only advanced overrides
 
 ## Immediate execution order
