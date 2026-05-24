@@ -22,6 +22,14 @@ This folder now contains a practical Expo + React Native baseline wired to exist
 - Offline-first queueing for mobile writes
 - Full device E2E automation and store-submission evidence capture
 
+## Security hardening continuation (post T-231 kickoff)
+
+- Status: in progress for Android-first rollout; iOS remains deferred.
+- Queue-at-rest change in this slice: persisted queued payloads are minimized (raw transcript and non-allowlisted fields are excluded).
+- Persisted-error change in this slice: queue entries now store sanitized error summaries plus stable error codes.
+- Retention change in this slice: TTL + max-cap queue retention controls are now enforced.
+- Verification status: `.\tools\node-v24.15.0\node.exe --test tests/mobile-offline-sync.test.js` (`13/13`), `.\tools\node-v24.15.0\node.exe --test tests/*.test.js` (`173/173`), `.\tools\node-v24.15.0\npm.cmd run typecheck` (pass), `.\tools\node-v24.15.0\npm.cmd run lint` (pass).
+
 ## Phase 4 Slice 2 status (implementation complete, manual runtime verification pending)
 
 Code-level Slice 2 implementation is complete; remaining verification is simulator/device runtime validation.

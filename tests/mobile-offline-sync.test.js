@@ -46,6 +46,14 @@ function createStatusError(status, message) {
   return error;
 }
 
+async function readPersistedOperations(storage, storageKey) {
+  const raw = await storage.getItem(storageKey);
+  assert.ok(raw, "Expected queue state to be persisted.");
+  const parsed = JSON.parse(raw);
+  const operations = Array.isArray(parsed?.operations) ? parsed.operations : [];
+  return operations;
+}
+
 test("offline queue persists pending operations across rehydration", async () => {
   const storage = createMemoryStorage();
   const now = () => Date.parse("2026-05-24T00:00:00.000Z");
@@ -100,7 +108,138 @@ test("offline queue captures per-job conflict details for UI conflict messaging"
   assert.equal(snapshot.operations[0].jobId, "job-create-conflict");
   assert.equal(snapshot.operations[0].status, "conflict");
   assert.equal(snapshot.operations[0].lastFailureType, "conflict");
-  assert.equal(snapshot.operations[0].lastError, "Version conflict while creating draft");
+  assert.equal(snapshot.operations[0].lastErrorCode, "conflict");
+  assert.equal(snapshot.operations[0].lastError, "Conflict detected. Review the job and retry sync.");
+});
+
+test("offline queue persists sanitized error summaries without raw backend/runtime text leakage", async () => {
+  const storage = createMemoryStorage();
+  const storageKey = "sync-test-error-sanitization";
+  const queue = createOfflineOperationQueue({
+    storage,
+    storageKey,
+    now: () => Date.parse("2026-05-24T00:06:00.000Z"),
+    baseBackoffMs: 1000,
+    maxBackoffMs: 8000
+  });
+
+  await queue.enqueueSave(
+    createJob("job-error-conflict"),
+    { error: createStatusError(409, "Version conflict: backend internal detail") }
+  );
+  await queue.enqueueSave(
+    createJob("job-error-internal"),
+    { error: createStatusError(500, "InternalError: stack trace and database host") }
+  );
+
+  const operations = await readPersistedOperations(storage, storageKey);
+  assert.equal(operations.length, 2);
+  assert.equal(operations[0].lastErrorCode, "conflict");
+  assert.equal(operations[0].lastError, "Conflict detected. Review the job and retry sync.");
+  assert.equal(operations[1].lastErrorCode, "transient");
+  assert.equal(operations[1].lastError, "Temporary sync issue. The app will retry automatically.");
+
+  const persistedRaw = JSON.stringify(operations);
+  assert.equal(persistedRaw.includes("Version conflict: backend internal detail"), false);
+  assert.equal(persistedRaw.includes("InternalError: stack trace and database host"), false);
+});
+
+test("offline queue persists minimized allowlisted job payload only", async () => {
+  const storage = createMemoryStorage();
+  const storageKey = "sync-test-payload-min";
+  const queue = createOfflineOperationQueue({
+    storage,
+    storageKey,
+    now: () => Date.parse("2026-05-24T00:06:30.000Z"),
+    baseBackoffMs: 1000,
+    maxBackoffMs: 8000
+  });
+
+  await queue.enqueueSave(createJob("job-minimized", {
+    rawTranscript: "HIGHLY_SENSITIVE_TRANSCRIPT",
+    localCacheOnly: "should-not-persist",
+    diagnosticBlob: {
+      token: "secret-token"
+    },
+    customer: {
+      name: "Alex Customer",
+      phone: "+15550001111",
+      address: "42 Service Lane",
+      email: "alex@example.com",
+      extraField: "ignore-me"
+    }
+  }));
+
+  const operations = await readPersistedOperations(storage, storageKey);
+  assert.equal(operations.length, 1);
+  const persistedJob = operations[0].job;
+  assert.ok(persistedJob && typeof persistedJob === "object");
+  assert.equal(persistedJob.id, "job-minimized");
+  assert.equal(Object.prototype.hasOwnProperty.call(persistedJob, "rawTranscript"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(persistedJob, "localCacheOnly"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(persistedJob, "diagnosticBlob"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(persistedJob.customer, "extraField"), false);
+
+  const persistedRaw = JSON.stringify(operations);
+  assert.equal(persistedRaw.includes("HIGHLY_SENSITIVE_TRANSCRIPT"), false);
+  assert.equal(persistedRaw.includes("secret-token"), false);
+});
+
+test("offline queue prunes expired operations using TTL controls", async () => {
+  const storage = createMemoryStorage();
+  const storageKey = "sync-test-ttl";
+  let clock = Date.parse("2026-05-24T00:10:00.000Z");
+
+  const queueA = createOfflineOperationQueue({
+    storage,
+    storageKey,
+    now: () => clock,
+    baseBackoffMs: 1000,
+    maxBackoffMs: 8000,
+    operationTtlMs: 60_000
+  });
+
+  await queueA.enqueueSave(createJob("job-ttl-old"));
+
+  clock += 60_001;
+  const queueB = createOfflineOperationQueue({
+    storage,
+    storageKey,
+    now: () => clock,
+    baseBackoffMs: 1000,
+    maxBackoffMs: 8000,
+    operationTtlMs: 60_000
+  });
+
+  const rehydrated = await queueB.hydrate();
+  assert.equal(rehydrated.totalCount, 0);
+  assert.equal(rehydrated.pendingCount, 0);
+  assert.equal(rehydrated.conflictCount, 0);
+});
+
+test("offline queue enforces max-operation cap and preserves FIFO order for retained items", async () => {
+  const storage = createMemoryStorage();
+  let clock = Date.parse("2026-05-24T00:11:00.000Z");
+  const queue = createOfflineOperationQueue({
+    storage,
+    storageKey: "sync-test-max-cap",
+    now: () => clock,
+    baseBackoffMs: 1000,
+    maxBackoffMs: 8000,
+    maxOperations: 2
+  });
+
+  await queue.enqueueSave(createJob("job-cap-a"));
+  clock += 1;
+  await queue.enqueueSave(createJob("job-cap-b"));
+  clock += 1;
+  const snapshot = await queue.enqueueSave(createJob("job-cap-c"));
+
+  assert.equal(snapshot.totalCount, 2);
+  assert.deepEqual(
+    snapshot.operations.map((operation) => operation.jobId),
+    ["job-cap-b", "job-cap-c"]
+  );
 });
 
 test("offline queue clears conflicts for one job id and persists the updated snapshot", async () => {
@@ -390,12 +529,19 @@ test("offline queue classifies 409 as conflict and requires manual retry to repl
 
 test("offline sync error classification keeps conflict separate from transient failures", () => {
   const conflict = classifyOfflineSyncError(createStatusError(409, "Conflict"));
+  const auth = classifyOfflineSyncError(createStatusError(401, "Unauthorized"));
   const transient = classifyOfflineSyncError(createStatusError(503, "Service unavailable"));
   const network = classifyOfflineSyncError(new TypeError("Network request failed"));
   const fatal = classifyOfflineSyncError(createStatusError(422, "Validation error"));
 
   assert.equal(conflict.type, "conflict");
+  assert.equal(conflict.code, "conflict");
+  assert.equal(auth.type, "fatal");
+  assert.equal(auth.code, "auth");
   assert.equal(transient.type, "transient");
+  assert.equal(transient.code, "transient");
   assert.equal(network.type, "transient");
+  assert.equal(network.code, "transient");
   assert.equal(fatal.type, "fatal");
+  assert.equal(fatal.code, "fatal");
 });

@@ -1,6 +1,8 @@
 const DEFAULT_STORAGE_KEY = "tradeflow_mobile_offline_queue_v1";
 const DEFAULT_BASE_BACKOFF_MS = 2000;
 const DEFAULT_MAX_BACKOFF_MS = 120000;
+const DEFAULT_OPERATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const DEFAULT_MAX_OPERATIONS = 200;
 
 const OPERATION_KIND = Object.freeze({
   SAVE: "save",
@@ -19,6 +21,14 @@ const FAILURE_TYPE = Object.freeze({
   FATAL: "fatal"
 });
 
+const FAILURE_CODE = Object.freeze({
+  NONE: "",
+  AUTH: "auth",
+  TRANSIENT: "transient",
+  CONFLICT: "conflict",
+  FATAL: "fatal"
+});
+
 export const OFFLINE_OPERATION_QUEUE_STORAGE_KEY = DEFAULT_STORAGE_KEY;
 
 export function createOfflineOperationQueue({
@@ -26,7 +36,9 @@ export function createOfflineOperationQueue({
   storageKey = DEFAULT_STORAGE_KEY,
   now = () => Date.now(),
   baseBackoffMs = DEFAULT_BASE_BACKOFF_MS,
-  maxBackoffMs = DEFAULT_MAX_BACKOFF_MS
+  maxBackoffMs = DEFAULT_MAX_BACKOFF_MS,
+  operationTtlMs = DEFAULT_OPERATION_TTL_MS,
+  maxOperations = DEFAULT_MAX_OPERATIONS
 } = {}) {
   if (!storage || typeof storage.getItem !== "function" || typeof storage.setItem !== "function") {
     throw new Error("Offline queue storage adapter requires getItem and setItem functions.");
@@ -39,6 +51,8 @@ export function createOfflineOperationQueue({
     resolvedBaseBackoffMs,
     toNumberOrDefault(maxBackoffMs, DEFAULT_MAX_BACKOFF_MS)
   );
+  const resolvedOperationTtlMs = Math.max(60_000, toNumberOrDefault(operationTtlMs, DEFAULT_OPERATION_TTL_MS));
+  const resolvedMaxOperations = Math.max(1, toNumberOrDefault(maxOperations, DEFAULT_MAX_OPERATIONS));
 
   let hydrated = false;
   let state = createEmptyState();
@@ -61,7 +75,22 @@ export function createOfflineOperationQueue({
       return buildSnapshot(state);
     }
 
-    state = await readState(storage, resolvedStorageKey);
+    const restored = await readState(storage, resolvedStorageKey);
+    state = restored.state;
+    const retention = pruneOperationsForRetention(state.operations, {
+      nowMs: toTimestampMs(resolvedNow()),
+      ttlMs: resolvedOperationTtlMs,
+      maxOperations: resolvedMaxOperations
+    });
+    if (retention.changed) {
+      state = {
+        ...state,
+        operations: retention.operations
+      };
+    }
+    if (restored.needsRewrite || retention.changed) {
+      await persistState(storage, resolvedStorageKey, state);
+    }
     hydrated = true;
     return buildSnapshot(state);
   }
@@ -102,6 +131,7 @@ export function createOfflineOperationQueue({
       ? classifyOfflineSyncError(error)
       : {
         type: FAILURE_TYPE.NONE,
+        code: FAILURE_CODE.NONE,
         status: 0,
         message: ""
       };
@@ -114,7 +144,7 @@ export function createOfflineOperationQueue({
       id: buildOperationId(kind, jobId, timestampMs),
       kind,
       jobId,
-      job: cloneValue(job),
+      job: createPersistedJobSnapshot(job, jobId, timestampMs),
       customerMessage: sanitizeString(customerMessage, ""),
       status: failure.type === FAILURE_TYPE.CONFLICT || failure.type === FAILURE_TYPE.FATAL
         ? OPERATION_STATUS.CONFLICT
@@ -124,13 +154,23 @@ export function createOfflineOperationQueue({
       nextAttemptAt: toIso(nextAttemptAtMs),
       lastAttemptAt: error ? toIso(timestampMs) : "",
       lastError: failure.message,
+      lastErrorCode: failure.code,
       lastFailureType: failure.type,
       lastStatus: failure.status
     };
 
-    state = {
+    const nextState = {
       ...state,
       operations: [...state.operations, operation]
+    };
+    const retention = pruneOperationsForRetention(nextState.operations, {
+      nowMs: timestampMs,
+      ttlMs: resolvedOperationTtlMs,
+      maxOperations: resolvedMaxOperations
+    });
+    state = {
+      ...nextState,
+      operations: retention.operations
     };
     await persistState(storage, resolvedStorageKey, state);
     return buildSnapshot(state);
@@ -272,6 +312,18 @@ export function createOfflineOperationQueue({
       [OPERATION_KIND.SEND]: runSend
     };
     const timestampMs = toTimestampMs(resolvedNow());
+    const retention = pruneOperationsForRetention(state.operations, {
+      nowMs: timestampMs,
+      ttlMs: resolvedOperationTtlMs,
+      maxOperations: resolvedMaxOperations
+    });
+    if (retention.changed) {
+      state = {
+        ...state,
+        operations: retention.operations
+      };
+      await persistState(storage, resolvedStorageKey, state);
+    }
     const operations = state.operations.slice();
     const nextOperations = [];
     const appliedJobs = [];
@@ -340,6 +392,7 @@ export function createOfflineOperationQueue({
           nextAttemptAt: toIso(nextAttemptAtMs),
           lastAttemptAt: toIso(timestampMs),
           lastError: failure.message,
+          lastErrorCode: failure.code,
           lastFailureType: failure.type,
           lastStatus: failure.status
         });
@@ -374,28 +427,39 @@ export function createOfflineOperationQueue({
 
 export function classifyOfflineSyncError(error) {
   const status = parseStatus(error?.status);
-  const message = sanitizeString(error?.message, "Sync request failed.");
+
+  if (status === 401 || status === 403) {
+    return {
+      type: FAILURE_TYPE.FATAL,
+      code: FAILURE_CODE.AUTH,
+      status,
+      message: failureCodeToSummary(FAILURE_CODE.AUTH)
+    };
+  }
 
   if (status === 409) {
     return {
       type: FAILURE_TYPE.CONFLICT,
+      code: FAILURE_CODE.CONFLICT,
       status,
-      message
+      message: failureCodeToSummary(FAILURE_CODE.CONFLICT)
     };
   }
 
   if (isTransientStatus(status) || isLikelyTransientError(error)) {
     return {
       type: FAILURE_TYPE.TRANSIENT,
+      code: FAILURE_CODE.TRANSIENT,
       status,
-      message
+      message: failureCodeToSummary(FAILURE_CODE.TRANSIENT)
     };
   }
 
   return {
     type: FAILURE_TYPE.FATAL,
+    code: FAILURE_CODE.FATAL,
     status,
-    message
+    message: failureCodeToSummary(FAILURE_CODE.FATAL)
   };
 }
 
@@ -419,13 +483,24 @@ async function readState(storage, storageKey) {
   try {
     const raw = await storage.getItem(storageKey);
     if (!raw) {
-      return createEmptyState();
+      return {
+        state: createEmptyState(),
+        needsRewrite: false
+      };
     }
 
     const parsed = JSON.parse(raw);
-    return normalizeState(parsed);
+    const state = normalizeState(parsed);
+    const normalizedPayload = JSON.stringify(state);
+    return {
+      state,
+      needsRewrite: sanitizeString(raw, "") !== normalizedPayload
+    };
   } catch {
-    return createEmptyState();
+    return {
+      state: createEmptyState(),
+      needsRewrite: false
+    };
   }
 }
 
@@ -469,21 +544,25 @@ function normalizeOperation(value) {
   const normalizedStatus = status === OPERATION_STATUS.CONFLICT
     ? OPERATION_STATUS.CONFLICT
     : OPERATION_STATUS.PENDING;
+  const lastStatus = parseStatus(value.lastStatus);
+  const lastFailureType = normalizeFailureType(value.lastFailureType, lastStatus);
+  const lastErrorCode = normalizeFailureCode(value.lastErrorCode, lastFailureType, lastStatus);
 
   return {
     id: sanitizeString(value.id, buildOperationId(kind, jobId, toTimestampMs(value.queuedAt))),
     kind,
     jobId,
-    job: cloneValue(value.job) || { id: jobId },
+    job: createPersistedJobSnapshot(value.job, jobId, toTimestampMs(value.queuedAt)),
     customerMessage: sanitizeString(value.customerMessage, ""),
     status: normalizedStatus,
     attemptCount: Math.max(0, Number(value.attemptCount || 0)),
     queuedAt: toIso(toTimestampMs(value.queuedAt)),
     nextAttemptAt: toIso(toTimestampMs(value.nextAttemptAt || value.queuedAt)),
     lastAttemptAt: sanitizeString(value.lastAttemptAt, ""),
-    lastError: sanitizeString(value.lastError, ""),
-    lastFailureType: sanitizeString(value.lastFailureType, FAILURE_TYPE.NONE),
-    lastStatus: parseStatus(value.lastStatus)
+    lastError: lastErrorCode ? failureCodeToSummary(lastErrorCode) : "",
+    lastErrorCode,
+    lastFailureType,
+    lastStatus
   };
 }
 
@@ -498,6 +577,7 @@ function buildSnapshot(state) {
     nextAttemptAt: operation.nextAttemptAt,
     lastAttemptAt: operation.lastAttemptAt,
     lastError: operation.lastError,
+    lastErrorCode: operation.lastErrorCode,
     lastFailureType: operation.lastFailureType,
     lastStatus: operation.lastStatus
   }));
@@ -537,6 +617,175 @@ function computeBackoffDelayMs(attemptCount, baseBackoffMs, maxBackoffMs) {
   const exponent = Math.max(0, Number(attemptCount || 0) - 1);
   const delay = baseBackoffMs * (2 ** exponent);
   return Math.min(maxBackoffMs, delay);
+}
+
+function failureCodeToSummary(code) {
+  if (code === FAILURE_CODE.AUTH) {
+    return "Authentication required. Sign in and retry sync.";
+  }
+  if (code === FAILURE_CODE.CONFLICT) {
+    return "Conflict detected. Review the job and retry sync.";
+  }
+  if (code === FAILURE_CODE.TRANSIENT) {
+    return "Temporary sync issue. The app will retry automatically.";
+  }
+  if (code === FAILURE_CODE.FATAL) {
+    return "Sync failed. Retry after reviewing job data.";
+  }
+  return "";
+}
+
+function normalizeFailureType(value, status) {
+  const type = sanitizeString(value, "");
+  if (
+    type === FAILURE_TYPE.NONE
+    || type === FAILURE_TYPE.TRANSIENT
+    || type === FAILURE_TYPE.CONFLICT
+    || type === FAILURE_TYPE.FATAL
+  ) {
+    return type;
+  }
+
+  if (status === 409) {
+    return FAILURE_TYPE.CONFLICT;
+  }
+
+  if (status === 401 || status === 403) {
+    return FAILURE_TYPE.FATAL;
+  }
+
+  if (isTransientStatus(status)) {
+    return FAILURE_TYPE.TRANSIENT;
+  }
+
+  return status > 0 ? FAILURE_TYPE.FATAL : FAILURE_TYPE.NONE;
+}
+
+function normalizeFailureCode(value, failureType, status) {
+  const code = sanitizeString(value, "");
+  if (
+    code === FAILURE_CODE.NONE
+    || code === FAILURE_CODE.AUTH
+    || code === FAILURE_CODE.TRANSIENT
+    || code === FAILURE_CODE.CONFLICT
+    || code === FAILURE_CODE.FATAL
+  ) {
+    return code;
+  }
+
+  if (status === 401 || status === 403) {
+    return FAILURE_CODE.AUTH;
+  }
+
+  if (failureType === FAILURE_TYPE.CONFLICT) {
+    return FAILURE_CODE.CONFLICT;
+  }
+
+  if (failureType === FAILURE_TYPE.TRANSIENT) {
+    return FAILURE_CODE.TRANSIENT;
+  }
+
+  if (failureType === FAILURE_TYPE.FATAL) {
+    return FAILURE_CODE.FATAL;
+  }
+
+  return FAILURE_CODE.NONE;
+}
+
+function createPersistedJobSnapshot(value, fallbackJobId, timestampMs = Date.now()) {
+  const job = value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  const resolvedJobId = sanitizeString(job.id, sanitizeString(fallbackJobId, ""));
+
+  return {
+    id: resolvedJobId,
+    customer: normalizeQueuedCustomer(job.customer),
+    tradeType: sanitizeString(job.tradeType, ""),
+    laborRate: normalizeQueuedNumber(job.laborRate),
+    status: sanitizeString(job.status, "draft"),
+    summary: sanitizeString(job.summary, ""),
+    lineItems: normalizeQueuedLineItems(job.lineItems),
+    recommendedFollowUp: sanitizeString(job.recommendedFollowUp, ""),
+    customerMessage: sanitizeString(job.customerMessage, ""),
+    createdAt: sanitizeString(job.createdAt, toIso(timestampMs)),
+    photos: normalizeQueuedPhotos(job.photos)
+  };
+}
+
+function normalizeQueuedCustomer(value) {
+  const customer = value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  return {
+    name: sanitizeString(customer.name, ""),
+    phone: sanitizeString(customer.phone, ""),
+    address: sanitizeString(customer.address, ""),
+    email: sanitizeString(customer.email, "")
+  };
+}
+
+function normalizeQueuedLineItems(value) {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value
+    .filter((entry) => entry && typeof entry === "object" && !Array.isArray(entry))
+    .map((entry) => ({
+      description: sanitizeString(entry.description, ""),
+      quantity: normalizeQueuedNumber(entry.quantity),
+      unitPrice: normalizeQueuedNumber(entry.unitPrice)
+    }));
+}
+
+function normalizeQueuedPhotos(value) {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value
+    .filter((entry) => entry && typeof entry === "object" && !Array.isArray(entry))
+    .map((entry) => ({
+      name: sanitizeString(entry.name, ""),
+      url: sanitizeString(entry.url, "")
+    }))
+    .filter((entry) => entry.name || entry.url);
+}
+
+function normalizeQueuedNumber(value) {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) {
+    return 0;
+  }
+
+  return numeric;
+}
+
+function pruneOperationsForRetention(operations, { nowMs, ttlMs, maxOperations }) {
+  const sourceOperations = Array.isArray(operations) ? operations : [];
+  const cutoffMs = nowMs - Math.max(0, Number(ttlMs || 0));
+  const ttlRetained = [];
+  let ttlPrunedCount = 0;
+
+  for (const operation of sourceOperations) {
+    const queuedAtMs = toTimestampMs(operation?.queuedAt);
+    if (queuedAtMs < cutoffMs) {
+      ttlPrunedCount += 1;
+      continue;
+    }
+    ttlRetained.push(operation);
+  }
+
+  let overflowPrunedCount = 0;
+  let retained = ttlRetained;
+  if (retained.length > maxOperations) {
+    overflowPrunedCount = retained.length - maxOperations;
+    retained = retained.slice(overflowPrunedCount);
+  }
+
+  return {
+    operations: retained,
+    changed: ttlPrunedCount > 0 || overflowPrunedCount > 0,
+    ttlPrunedCount,
+    overflowPrunedCount
+  };
 }
 
 function extractJobFromOperationResult(result) {
