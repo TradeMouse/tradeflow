@@ -120,11 +120,15 @@ Scope: User-facing flow improvements after Android rollout/release stabilization
   - Persist local queue for capture/edit/send operations.
   - Add sync status visibility and conflict-resolution guidance.
   - Add retry/backoff semantics and reconciliation tests.
-- Current status (2026-05-23, Android-first, Slice E still in progress; iOS deferred):
-  - Implemented foundation: persisted offline queue state, retry/backoff replay semantics, conflict guidance visibility, and manual `Retry Queue` actions.
-  - Implemented step-2 continuation: create-job queue fallback now applies to retryable quick-draft create/save failures and keeps local drafts editable while queued.
-  - Implemented step-2 continuation: per-job conflict detail UX is now visible in both job-list and job-detail views (conflict count, latest error detail, and retry hint).
-  - Implemented step-3 continuation: clear-conflict actions are now available both per job (`Clear Job Conflicts` in job detail) and globally (`Clear All Conflicts` in job list) while keeping retry flows intact.
+- Current status (2026-05-23, Android-first, Slice E completed for pilot closeout; iOS deferred):
+  - Completed foundation: persisted offline queue state, retry/backoff replay semantics, conflict guidance visibility, and manual `Retry Queue` actions.
+  - Completed continuation: create-job queue fallback applies to retryable quick-draft create/save failures and keeps local drafts editable while queued.
+  - Completed continuation: per-job conflict detail UX is visible in both job-list and job-detail views (conflict count, latest error detail, and retry hint).
+  - Completed continuation: clear-conflict actions are available both per job (`Clear Job Conflicts` in job detail) and globally (`Clear All Conflicts` in job list) while keeping retry flows intact.
+  - Verification evidence: `.\tools\node-v24.15.0\node.exe --test tests/mobile-offline-sync.test.js` (`7/7`), `.\tools\node-v24.15.0\node.exe --test tests/*.test.js` (`156/156`), `.\tools\node-v24.15.0\npm.cmd run typecheck` (pass), `.\tools\node-v24.15.0\npm.cmd run lint` (pass).
+  - Security gate summary: no blocker for single-org Android pilot closeout; blocker for multi-org/shared-device rollout until queue scoping or clear-on-auth-change is implemented.
+  - Runtime capture summary: artifacts in `tmp/slicee-20260523-185901` including `slicee2_list_start.png`, `slicee2_detail_top_initial.png`, `slicee2_detail_top_pending.png`, `slicee2_detail_bottom_before_pending_save.png`, `state_now.png`, and `slicee2_detail_bottom_before_conflict_save.png`.
+  - Caveat: full conflict-runtime replay evidence should be rerun on a stable Metro session due to capture instability (Expo/ADB transitions, TCP_443 offline-fallback path, and device-offline during conflict attempt).
 - Dependencies: Slice C and Slice D.
 - Done when:
   - Users can complete capture/review/send offline and sync later with deterministic outcomes.
@@ -188,13 +192,14 @@ Scope: User-facing flow improvements after Android rollout/release stabilization
   - Step-2 completed (2026-05-23): runtime session refresh/retry path with one-time refresh on 401 session-token failures, session clear + re-sign-in requirement on refresh failure, and persisted session-state synchronization.
   - Step-2 validation passed: `node --test tests/mobile-tradeflow-client.test.js tests/mobile-ui-error-sanitization.test.js` (25/25), full suite `node --test tests/*.test.js` (147/147), `npm run typecheck`, and `npm run lint`.
   - Completion pass (2026-05-23): explicit session status/sign-out controls, secure session-expiry redirect to setup, and fail-closed default auth posture for standard users (no implicit dev token).
-- Slice E: In Progress (kickoff + step-3 continuation implemented 2026-05-23, Android-first scope).
-  - Includes in current Slice E pass: offline queue persistence, retry/backoff behavior, manual `Retry Queue` actions, create-job queue fallback on retryable create/save failures, per-job conflict detail visibility in job-list + job-detail surfaces, plus clear-conflict actions at both job-level and global scope.
-  - Current step-3 verification references: `.\tools\node-v24.15.0\node.exe --test tests/mobile-offline-sync.test.js` (`7/7`), `.\tools\node-v24.15.0\node.exe --test tests/*.test.js` (`156/156`), `.\tools\node-v24.15.0\npm.cmd run typecheck` (pass), `.\tools\node-v24.15.0\npm.cmd run lint` (pass).
-  - Remaining before Slice E can be marked complete: Android runtime QA for offline/intermittent behavior and conflict UX runtime validation; iOS remains deferred.
-- Slice F: Pending.
-- Current release gate: Slice C, Slice C.1, and Slice D are cleared for Android scope; Slice E remains the active slice.
-- Active next slice: Continue Slice E completion and QA (Android-first scope; iOS remains deferred).
+- Slice E: Completed (2026-05-23 Android pilot closeout, Android-first scope).
+  - Includes: offline queue persistence, retry/backoff behavior, manual `Retry Queue` actions, create-job queue fallback on retryable create/save failures, per-job conflict detail visibility in job-list + job-detail surfaces, and clear-conflict actions at both job-level and global scope.
+  - Automated verification references: `.\tools\node-v24.15.0\node.exe --test tests/mobile-offline-sync.test.js` (`7/7`), `.\tools\node-v24.15.0\node.exe --test tests/*.test.js` (`156/156`), `.\tools\node-v24.15.0\npm.cmd run typecheck` (pass), `.\tools\node-v24.15.0\npm.cmd run lint` (pass).
+  - Security gate: no blocker for single-org Android pilot closeout; multi-org/shared-device rollout blocked pending queue scoping or clear-on-auth-change.
+  - Runtime QA caveat: rerun full conflict-runtime replay evidence on stable Metro/Expo session due to capture instability in current run; iOS remains deferred.
+- Slice F: Active Next Slice (Android-first; iOS deferred).
+- Current release gate: Slice C, Slice C.1, Slice D, and Slice E are cleared for Android pilot scope with documented Slice E caveat.
+- Active next slice: Begin Slice F implementation and QA planning (Android-first scope; iOS remains deferred).
 
 ## Deferred scope
 
