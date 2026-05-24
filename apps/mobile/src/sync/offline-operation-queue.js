@@ -49,6 +49,8 @@ export function createOfflineOperationQueue({
     enqueueSave,
     enqueueSend,
     retryNow,
+    clearJobConflicts,
+    clearAllConflicts,
     flush
   };
 
@@ -163,6 +165,55 @@ export function createOfflineOperationQueue({
     }
 
     return buildSnapshot(state);
+  }
+
+  async function clearJobConflicts(jobId) {
+    const filterJobId = sanitizeString(jobId, "");
+    if (!filterJobId) {
+      const snapshot = await getSnapshot();
+      return {
+        ...snapshot,
+        removedCount: 0
+      };
+    }
+
+    return clearConflicts((operation) => (
+      operation.status === OPERATION_STATUS.CONFLICT
+      && operation.jobId === filterJobId
+    ));
+  }
+
+  async function clearAllConflicts() {
+    return clearConflicts((operation) => operation.status === OPERATION_STATUS.CONFLICT);
+  }
+
+  async function clearConflicts(shouldRemoveOperation) {
+    await hydrate();
+
+    const nextOperations = [];
+    let removedCount = 0;
+
+    for (const operation of state.operations) {
+      if (shouldRemoveOperation(operation)) {
+        removedCount += 1;
+        continue;
+      }
+      nextOperations.push(operation);
+    }
+
+    if (removedCount > 0) {
+      state = {
+        ...state,
+        operations: nextOperations
+      };
+    }
+
+    await persistState(storage, resolvedStorageKey, state);
+    const snapshot = buildSnapshot(state);
+    return {
+      ...snapshot,
+      removedCount
+    };
   }
 
   async function flush({

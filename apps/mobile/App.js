@@ -198,6 +198,33 @@ export default function App() {
     await flushOfflineQueue({ force: true });
   }, [flushOfflineQueue, offlineQueue]);
 
+  const handleClearJobConflicts = useCallback(async (jobId) => {
+    const normalizedJobId = sanitizeString(jobId, "");
+    if (!normalizedJobId) {
+      return 0;
+    }
+
+    try {
+      const result = await offlineQueue.clearJobConflicts(normalizedJobId);
+      setOfflineQueueSnapshot(toQueueSnapshot(result));
+      return Math.max(0, Number(result?.removedCount || 0));
+    } catch (error) {
+      logUiError("offline_queue_clear_job_conflicts", error);
+      return 0;
+    }
+  }, [offlineQueue]);
+
+  const handleClearAllConflicts = useCallback(async () => {
+    try {
+      const result = await offlineQueue.clearAllConflicts();
+      setOfflineQueueSnapshot(toQueueSnapshot(result));
+      return Math.max(0, Number(result?.removedCount || 0));
+    } catch (error) {
+      logUiError("offline_queue_clear_all_conflicts", error);
+      return 0;
+    }
+  }, [offlineQueue]);
+
   useEffect(() => {
     let active = true;
 
@@ -719,6 +746,7 @@ export default function App() {
         onOpenConfig={() => setScreen(SCREEN.CONFIG)}
         onProcessVoiceCapture={handleProcessVoiceCapture}
         onRefresh={refreshSelectedJob}
+        onClearJobConflicts={handleClearJobConflicts}
         onRetryOfflineQueue={handleRetryOfflineQueue}
         onSaveJob={handleSaveJobChanges}
         processingCapture={captureProcessing}
@@ -743,6 +771,7 @@ export default function App() {
         jobs={jobs}
         loading={jobsLoading}
         onCreateJob={handleStartCreateJob}
+        onClearAllConflicts={handleClearAllConflicts}
         onOpenConfig={() => setScreen(SCREEN.CONFIG)}
         onRefresh={refreshJobs}
         onRetryOfflineQueue={handleRetryOfflineQueue}

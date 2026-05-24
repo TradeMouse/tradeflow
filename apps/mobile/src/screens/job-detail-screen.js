@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Alert,
   ActivityIndicator,
   Image,
   Pressable,
@@ -49,6 +50,7 @@ export function JobDetailScreen({
   onBack,
   onRefresh,
   onApprove,
+  onClearJobConflicts,
   onRetryOfflineQueue,
   onSaveJob,
   onOpenConfig,
@@ -64,6 +66,7 @@ export function JobDetailScreen({
   const [captureBusy, setCaptureBusy] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [captureErrorText, setCaptureErrorText] = useState("");
+  const [clearingJobConflicts, setClearingJobConflicts] = useState(false);
   const recordingRef = useRef(null);
 
   useEffect(() => {
@@ -159,6 +162,26 @@ export function JobDetailScreen({
     }
 
     await onSaveJob(editableJob);
+  }
+
+  async function handleClearConflicts() {
+    if (!onClearJobConflicts || !job?.id) {
+      return;
+    }
+
+    setClearingJobConflicts(true);
+    try {
+      const removedCount = await onClearJobConflicts(job.id);
+      if (removedCount > 0) {
+        const label = removedCount === 1 ? "1 conflict" : `${removedCount} conflicts`;
+        Alert.alert("Queue Updated", `Cleared ${label} for this job.`);
+        return;
+      }
+
+      Alert.alert("Queue Updated", "No conflict entries were found for this job.");
+    } finally {
+      setClearingJobConflicts(false);
+    }
   }
 
   async function handleToggleRecording() {
@@ -399,19 +422,36 @@ export function JobDetailScreen({
               </Text>
             )}
           </View>
-          <Pressable
-            disabled={retryingOfflineQueue}
-            onPress={() => onRetryOfflineQueue?.(job.id)}
-            style={({ pressed }) => [
-              styles.queueRetryButton,
-              retryingOfflineQueue && styles.buttonDisabled,
-              pressed && styles.buttonPressed
-            ]}
-          >
-            <Text style={styles.queueRetryText}>
-              {retryingOfflineQueue ? "Retrying..." : "Retry Queue"}
-            </Text>
-          </Pressable>
+          <View style={styles.queueBannerActions}>
+            {conflictQueueCount > 0 ? (
+              <Pressable
+                disabled={retryingOfflineQueue || clearingJobConflicts}
+                onPress={handleClearConflicts}
+                style={({ pressed }) => [
+                  styles.queueClearButton,
+                  (retryingOfflineQueue || clearingJobConflicts) && styles.buttonDisabled,
+                  pressed && styles.buttonPressed
+                ]}
+              >
+                <Text style={styles.queueClearText}>
+                  {clearingJobConflicts ? "Clearing..." : "Clear Conflicts"}
+                </Text>
+              </Pressable>
+            ) : null}
+            <Pressable
+              disabled={retryingOfflineQueue || clearingJobConflicts}
+              onPress={() => onRetryOfflineQueue?.(job.id)}
+              style={({ pressed }) => [
+                styles.queueRetryButton,
+                (retryingOfflineQueue || clearingJobConflicts) && styles.buttonDisabled,
+                pressed && styles.buttonPressed
+              ]}
+            >
+              <Text style={styles.queueRetryText}>
+                {retryingOfflineQueue ? "Retrying..." : "Retry Queue"}
+              </Text>
+            </Pressable>
+          </View>
         </View>
       ) : null}
 
@@ -880,6 +920,10 @@ const styles = StyleSheet.create({
     flex: 1,
     marginRight: 12
   },
+  queueBannerActions: {
+    minWidth: 120,
+    alignItems: "stretch"
+  },
   queueBannerTitle: {
     color: COLORS.accentDark,
     fontWeight: "700"
@@ -908,8 +952,19 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 8
   },
+  queueClearButton: {
+    borderRadius: 8,
+    backgroundColor: "rgba(200, 117, 42, 0.2)",
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    marginBottom: 8
+  },
   queueRetryText: {
     color: COLORS.accentDark,
+    fontWeight: "700"
+  },
+  queueClearText: {
+    color: COLORS.warnText,
     fontWeight: "700"
   },
   section: {

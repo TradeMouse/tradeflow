@@ -103,6 +103,97 @@ test("offline queue captures per-job conflict details for UI conflict messaging"
   assert.equal(snapshot.operations[0].lastError, "Version conflict while creating draft");
 });
 
+test("offline queue clears conflicts for one job id and persists the updated snapshot", async () => {
+  const storage = createMemoryStorage();
+  const queue = createOfflineOperationQueue({
+    storage,
+    storageKey: "sync-test-clear-job",
+    now: () => Date.parse("2026-05-24T00:07:00.000Z"),
+    baseBackoffMs: 1000,
+    maxBackoffMs: 8000
+  });
+
+  await queue.enqueueSave(
+    createJob("job-clear-a"),
+    { error: createStatusError(409, "Version conflict on job A") }
+  );
+  await queue.enqueueSend(createJob("job-clear-a"), "Pending follow-up");
+  await queue.enqueueSave(
+    createJob("job-clear-b"),
+    { error: createStatusError(409, "Version conflict on job B") }
+  );
+
+  const cleared = await queue.clearJobConflicts("job-clear-a");
+  assert.equal(cleared.removedCount, 1);
+  assert.equal(cleared.totalCount, 2);
+  assert.equal(cleared.pendingCount, 1);
+  assert.equal(cleared.conflictCount, 1);
+  assert.equal(
+    cleared.operations.some((operation) => operation.jobId === "job-clear-a" && operation.status === "conflict"),
+    false
+  );
+
+  const queueRehydrated = createOfflineOperationQueue({
+    storage,
+    storageKey: "sync-test-clear-job",
+    now: () => Date.parse("2026-05-24T00:07:30.000Z"),
+    baseBackoffMs: 1000,
+    maxBackoffMs: 8000
+  });
+  const rehydrated = await queueRehydrated.hydrate();
+  assert.equal(rehydrated.totalCount, 2);
+  assert.equal(rehydrated.pendingCount, 1);
+  assert.equal(rehydrated.conflictCount, 1);
+});
+
+test("offline queue clears conflicts globally and preserves pending operations", async () => {
+  const storage = createMemoryStorage();
+  const queue = createOfflineOperationQueue({
+    storage,
+    storageKey: "sync-test-clear-all",
+    now: () => Date.parse("2026-05-24T00:08:00.000Z"),
+    baseBackoffMs: 1000,
+    maxBackoffMs: 8000
+  });
+
+  await queue.enqueueSave(
+    createJob("job-clear-all-a"),
+    { error: createStatusError(409, "Version conflict A") }
+  );
+  await queue.enqueueSend(
+    createJob("job-clear-all-b"),
+    "Pending customer message",
+    { error: createStatusError(503, "Service unavailable") }
+  );
+  await queue.enqueueSave(
+    createJob("job-clear-all-c"),
+    { error: createStatusError(409, "Version conflict C") }
+  );
+
+  const cleared = await queue.clearAllConflicts();
+  assert.equal(cleared.removedCount, 2);
+  assert.equal(cleared.totalCount, 1);
+  assert.equal(cleared.pendingCount, 1);
+  assert.equal(cleared.conflictCount, 0);
+  assert.equal(cleared.operations[0].jobId, "job-clear-all-b");
+  assert.equal(cleared.operations[0].status, "pending");
+
+  const persisted = await storage.getItem("sync-test-clear-all");
+  assert.ok(persisted && persisted.includes("job-clear-all-b"));
+
+  const queueRehydrated = createOfflineOperationQueue({
+    storage,
+    storageKey: "sync-test-clear-all",
+    now: () => Date.parse("2026-05-24T00:08:30.000Z"),
+    baseBackoffMs: 1000,
+    maxBackoffMs: 8000
+  });
+  const rehydrated = await queueRehydrated.hydrate();
+  assert.equal(rehydrated.totalCount, 1);
+  assert.equal(rehydrated.pendingCount, 1);
+  assert.equal(rehydrated.conflictCount, 0);
+});
+
 test("offline queue flush is in-order and uses exponential backoff after transient failure", async () => {
   const storage = createMemoryStorage();
   let clock = Date.parse("2026-05-24T00:00:00.000Z");

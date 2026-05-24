@@ -1,5 +1,6 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import {
+  Alert,
   FlatList,
   Pressable,
   RefreshControl,
@@ -32,11 +33,13 @@ export function JobListScreen({
   queueStatus,
   retryingOfflineQueue,
   onRefresh,
+  onClearAllConflicts,
   onRetryOfflineQueue,
   onSelectJob,
   onOpenConfig,
   onCreateJob
 }) {
+  const [clearingAllConflicts, setClearingAllConflicts] = useState(false);
   const readyCount = useMemo(
     () => jobs.filter((item) => item?.status === "ready_for_review").length,
     [jobs]
@@ -48,6 +51,26 @@ export function JobListScreen({
     () => buildQueueConflictByJobId(queueStatus?.operations),
     [queueStatus?.operations]
   );
+
+  async function handleClearAllConflicts() {
+    if (!onClearAllConflicts) {
+      return;
+    }
+
+    setClearingAllConflicts(true);
+    try {
+      const removedCount = await onClearAllConflicts();
+      if (removedCount > 0) {
+        const label = removedCount === 1 ? "1 conflict" : `${removedCount} conflicts`;
+        Alert.alert("Queue Updated", `Cleared ${label} from the offline queue.`);
+        return;
+      }
+
+      Alert.alert("Queue Updated", "No conflict entries were found.");
+    } finally {
+      setClearingAllConflicts(false);
+    }
+  }
 
   return (
     <View style={styles.screen}>
@@ -116,19 +139,36 @@ export function JobListScreen({
               Pending {pendingQueueCount} | Conflict {conflictQueueCount}
             </Text>
           </View>
-          <Pressable
-            disabled={retryingOfflineQueue}
-            onPress={() => onRetryOfflineQueue?.()}
-            style={({ pressed }) => [
-              styles.queueRetryButton,
-              retryingOfflineQueue && styles.buttonDisabled,
-              pressed && styles.buttonPressed
-            ]}
-          >
-            <Text style={styles.queueRetryText}>
-              {retryingOfflineQueue ? "Retrying..." : "Retry Queue"}
-            </Text>
-          </Pressable>
+          <View style={styles.queueBannerActions}>
+            {conflictQueueCount > 0 ? (
+              <Pressable
+                disabled={retryingOfflineQueue || clearingAllConflicts}
+                onPress={handleClearAllConflicts}
+                style={({ pressed }) => [
+                  styles.queueClearButton,
+                  (retryingOfflineQueue || clearingAllConflicts) && styles.buttonDisabled,
+                  pressed && styles.buttonPressed
+                ]}
+              >
+                <Text style={styles.queueClearText}>
+                  {clearingAllConflicts ? "Clearing..." : "Clear Conflicts"}
+                </Text>
+              </Pressable>
+            ) : null}
+            <Pressable
+              disabled={retryingOfflineQueue || clearingAllConflicts}
+              onPress={() => onRetryOfflineQueue?.()}
+              style={({ pressed }) => [
+                styles.queueRetryButton,
+                (retryingOfflineQueue || clearingAllConflicts) && styles.buttonDisabled,
+                pressed && styles.buttonPressed
+              ]}
+            >
+              <Text style={styles.queueRetryText}>
+                {retryingOfflineQueue ? "Retrying..." : "Retry Queue"}
+              </Text>
+            </Pressable>
+          </View>
         </View>
       ) : null}
 
@@ -318,6 +358,10 @@ const styles = StyleSheet.create({
     flex: 1,
     marginRight: 12
   },
+  queueBannerActions: {
+    minWidth: 120,
+    alignItems: "stretch"
+  },
   queueBannerTitle: {
     color: COLORS.accentDark,
     fontWeight: "700"
@@ -332,8 +376,19 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 8
   },
+  queueClearButton: {
+    borderRadius: 8,
+    backgroundColor: "rgba(200, 117, 42, 0.2)",
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    marginBottom: 8
+  },
   queueRetryText: {
     color: COLORS.accentDark,
+    fontWeight: "700"
+  },
+  queueClearText: {
+    color: COLORS.warningText,
     fontWeight: "700"
   },
   listContent: {
