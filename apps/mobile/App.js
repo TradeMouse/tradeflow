@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Alert, SafeAreaView, StyleSheet, Text, View } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { createTradeflowClient } from "./src/api/tradeflow-client";
@@ -45,38 +45,62 @@ export default function App() {
     ...EMPTY_QUEUE_SNAPSHOT
   }));
   const [offlineQueueFlushing, setOfflineQueueFlushing] = useState(false);
+  const [offlineQueueContextSyncing, setOfflineQueueContextSyncing] = useState(false);
+  const backendConfigRef = useRef(null);
 
   const offlineQueue = useMemo(
     () => createOfflineOperationQueue({ storage: AsyncStorage }),
     []
   );
-  const handleSessionAuthChanged = useCallback((nextSessionAuth) => {
-    const normalizedSessionAuth = normalizeSessionAuth(nextSessionAuth);
-    setBackendConfig((current) => {
-      if (!current) {
-        return current;
-      }
-
-      if (sessionAuthEquals(current.sessionAuth, normalizedSessionAuth)) {
-        return current;
-      }
-
-      const nextConfig = {
-        ...current,
-        sessionAuth: normalizedSessionAuth
+  const syncOfflineQueueContext = useCallback(async (config) => {
+    setOfflineQueueContextSyncing(true);
+    try {
+      const contextFingerprint = buildOfflineQueueContextFingerprint(config);
+      const result = await offlineQueue.syncContext(contextFingerprint);
+      const snapshot = toQueueSnapshot(result);
+      setOfflineQueueSnapshot(snapshot);
+      return {
+        ...result,
+        ...snapshot,
+        removedCount: Math.max(0, Number(result?.removedCount || 0)),
+        contextChanged: Boolean(result?.contextChanged)
       };
+    } catch (error) {
+      logUiError("offline_queue_sync_context", error);
+      return null;
+    } finally {
+      setOfflineQueueContextSyncing(false);
+    }
+  }, [offlineQueue]);
 
-      void saveBackendConfig(nextConfig).catch((error) => {
-        logUiError("session_sync", error);
-      });
+  useEffect(() => {
+    backendConfigRef.current = backendConfig;
+  }, [backendConfig]);
 
-      return nextConfig;
-    });
+  const handleSessionAuthChanged = useCallback(async (nextSessionAuth) => {
+    const normalizedSessionAuth = normalizeSessionAuth(nextSessionAuth);
+    const currentConfig = backendConfigRef.current;
+    if (currentConfig) {
+      if (!sessionAuthEquals(currentConfig.sessionAuth, normalizedSessionAuth)) {
+        const nextConfig = {
+          ...currentConfig,
+          sessionAuth: normalizedSessionAuth
+        };
+
+        await syncOfflineQueueContext(nextConfig);
+        backendConfigRef.current = nextConfig;
+        setBackendConfig(nextConfig);
+
+        void saveBackendConfig(nextConfig).catch((error) => {
+          logUiError("session_sync", error);
+        });
+      }
+    }
 
     if (!normalizedSessionAuth) {
       setScreen(SCREEN.CONFIG);
     }
-  }, []);
+  }, [syncOfflineQueueContext]);
 
   const client = useMemo(
     () => (backendConfig
@@ -97,6 +121,12 @@ export default function App() {
         return;
       }
 
+      await syncOfflineQueueContext(config);
+      if (!active) {
+        return;
+      }
+
+      backendConfigRef.current = config;
       setBackendConfig(config);
       if (!hasUsableAuth(config)) {
         setScreen(SCREEN.CONFIG);
@@ -107,7 +137,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [syncOfflineQueueContext]);
 
   const upsertJobInState = useCallback((job) => {
     if (!job || !job.id) {
@@ -226,23 +256,10 @@ export default function App() {
   }, [offlineQueue]);
 
   useEffect(() => {
-    let active = true;
-
-    (async () => {
-      const snapshot = await offlineQueue.hydrate();
-      if (!active) {
-        return;
-      }
-      setOfflineQueueSnapshot(snapshot);
-    })();
-
-    return () => {
-      active = false;
-    };
-  }, [offlineQueue]);
-
-  useEffect(() => {
     if (!client) {
+      return;
+    }
+    if (offlineQueueContextSyncing) {
       return;
     }
     if (!shouldAutoFlushQueue(offlineQueueSnapshot)) {
@@ -255,7 +272,7 @@ export default function App() {
     }, delayMs);
 
     return () => clearTimeout(timeoutId);
-  }, [client, flushOfflineQueue, offlineQueueSnapshot]);
+  }, [client, flushOfflineQueue, offlineQueueContextSyncing, offlineQueueSnapshot]);
 
   const refreshJobs = useCallback(async () => {
     if (!client) {
@@ -551,12 +568,14 @@ export default function App() {
 
     try {
       const saved = await saveBackendConfig(value);
+      await syncOfflineQueueContext(saved);
+      backendConfigRef.current = saved;
       setBackendConfig(saved);
       setScreen(SCREEN.JOBS);
     } finally {
       setSavingConfig(false);
     }
-  }, []);
+  }, [syncOfflineQueueContext]);
 
   const handleValidateConnection = useCallback(async (value) => {
     try {
@@ -616,10 +635,12 @@ export default function App() {
       sessionAuth: null
     };
 
+    await syncOfflineQueueContext(nextConfig);
     await saveBackendConfig(nextConfig);
+    backendConfigRef.current = nextConfig;
     setBackendConfig(nextConfig);
     return { ok: true };
-  }, [backendConfig]);
+  }, [backendConfig, syncOfflineQueueContext]);
 
   const createDraftJob = useCallback(async (jobDraft, context = "create_job") => {
     if (!client) {
@@ -910,6 +931,17 @@ function sessionAuthEquals(left, right) {
 
 function hasUsableAuth(config) {
   return sanitizeString(resolveAuthToken(config), "").length > 0;
+}
+
+function buildOfflineQueueContextFingerprint(config) {
+  const normalizedSession = normalizeSessionAuth(config?.sessionAuth);
+  return JSON.stringify({
+    baseUrl: sanitizeString(config?.baseUrl, ""),
+    orgId: sanitizeString(config?.orgId, ""),
+    sessionAccessToken: sanitizeString(normalizedSession?.accessToken, ""),
+    sessionSubject: sanitizeString(normalizedSession?.subject, ""),
+    fallbackAuthToken: normalizedSession ? "" : sanitizeString(config?.authToken, "")
+  });
 }
 
 function maybeRedirectToConfigForSession(error, setScreen) {

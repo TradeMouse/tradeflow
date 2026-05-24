@@ -51,6 +51,8 @@ export function createOfflineOperationQueue({
     retryNow,
     clearJobConflicts,
     clearAllConflicts,
+    clearAllOperations,
+    syncContext,
     flush
   };
 
@@ -187,7 +189,45 @@ export function createOfflineOperationQueue({
     return clearConflicts((operation) => operation.status === OPERATION_STATUS.CONFLICT);
   }
 
+  async function clearAllOperations() {
+    return clearOperations(() => true);
+  }
+
+  async function syncContext(contextFingerprint) {
+    await hydrate();
+
+    const nextContextFingerprint = normalizeContextFingerprint(contextFingerprint);
+    const currentContextFingerprint = normalizeContextFingerprint(state.contextFingerprint);
+    if (currentContextFingerprint === nextContextFingerprint) {
+      const snapshot = buildSnapshot(state);
+      return {
+        ...snapshot,
+        removedCount: 0,
+        contextChanged: false
+      };
+    }
+
+    const removedCount = state.operations.length;
+    state = {
+      ...state,
+      contextFingerprint: nextContextFingerprint,
+      operations: []
+    };
+    await persistState(storage, resolvedStorageKey, state);
+
+    const snapshot = buildSnapshot(state);
+    return {
+      ...snapshot,
+      removedCount,
+      contextChanged: true
+    };
+  }
+
   async function clearConflicts(shouldRemoveOperation) {
+    return clearOperations(shouldRemoveOperation);
+  }
+
+  async function clearOperations(shouldRemoveOperation) {
     await hydrate();
 
     const nextOperations = [];
@@ -206,9 +246,9 @@ export function createOfflineOperationQueue({
         ...state,
         operations: nextOperations
       };
+      await persistState(storage, resolvedStorageKey, state);
     }
 
-    await persistState(storage, resolvedStorageKey, state);
     const snapshot = buildSnapshot(state);
     return {
       ...snapshot,
@@ -370,6 +410,7 @@ export function isConflictSyncError(error) {
 function createEmptyState() {
   return {
     version: 1,
+    contextFingerprint: "",
     operations: []
   };
 }
@@ -400,8 +441,13 @@ function normalizeState(value) {
 
   return {
     version: 1,
+    contextFingerprint: normalizeContextFingerprint(value?.contextFingerprint),
     operations
   };
+}
+
+function normalizeContextFingerprint(value) {
+  return sanitizeString(value, "");
 }
 
 function normalizeOperation(value) {

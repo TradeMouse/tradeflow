@@ -9,6 +9,14 @@ import {
   View
 } from "react-native";
 import { DEFAULT_BACKEND_CONFIG } from "../storage/backend-config-store";
+import {
+  DEFAULT_BACKEND_POLICY,
+  DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM,
+  DEPLOYMENT_PROFILE_MANAGED,
+  normalizeDeploymentProfile,
+  resolveManagedBackendConfig,
+  validateDeploymentProfileConfig
+} from "../storage/backend-config-policy";
 
 const COLORS = Object.freeze({
   wash: "#eef3ef",
@@ -38,16 +46,27 @@ const LOCALHOST_PRESET = Object.freeze({
   orgId: DEFAULT_BACKEND_CONFIG.orgId
 });
 
+const MANAGED_DEPLOYMENT = resolveManagedBackendConfig(DEFAULT_BACKEND_POLICY);
+
 function createConnectionStatus(state = "idle", message = "", validatedKey = "") {
   return { state, message, validatedKey };
 }
 
-function toConfigKey({ baseUrl, authToken, orgId, sessionAuth }) {
+function toConfigKey({
+  deploymentProfile,
+  baseUrl,
+  authToken,
+  orgId,
+  sessionAuth,
+  allowCustomLocalDev
+}) {
   return [
+    String(deploymentProfile || "").trim(),
     String(baseUrl || "").trim(),
     String(authToken || "").trim(),
     String(orgId || "").trim(),
-    resolveSessionToken(sessionAuth)
+    resolveSessionToken(sessionAuth),
+    allowCustomLocalDev ? "local-dev:on" : "local-dev:off"
   ].join("|");
 }
 
@@ -59,18 +78,57 @@ export function BackendConfigScreen({
   onSignIn,
   onSignOut
 }) {
-  const [baseUrl, setBaseUrl] = useState(initialConfig?.baseUrl || DEFAULT_BACKEND_CONFIG.baseUrl);
+  const [deploymentProfile, setDeploymentProfile] = useState(
+    normalizeDeploymentProfile(initialConfig?.deploymentProfile)
+  );
+  const [customBaseUrl, setCustomBaseUrl] = useState(
+    initialConfig?.customBaseUrl || initialConfig?.baseUrl || MANAGED_DEPLOYMENT.baseUrl
+  );
+  const [customOrgId, setCustomOrgId] = useState(
+    initialConfig?.customOrgId || initialConfig?.orgId || MANAGED_DEPLOYMENT.orgId
+  );
+  const [allowCustomLocalDev, setAllowCustomLocalDev] = useState(
+    Boolean(initialConfig?.allowCustomLocalDev)
+  );
+  const [adminMode, setAdminMode] = useState(false);
   const [authToken, setAuthToken] = useState(initialConfig?.authToken || DEFAULT_BACKEND_CONFIG.authToken);
-  const [orgId, setOrgId] = useState(initialConfig?.orgId || DEFAULT_BACKEND_CONFIG.orgId);
   const [sessionAuth, setSessionAuth] = useState(() => normalizeSessionAuth(initialConfig?.sessionAuth));
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
   const [signInStatus, setSignInStatus] = useState(() => createConnectionStatus());
   const [connectionStatus, setConnectionStatus] = useState(() => createConnectionStatus());
 
+  const activeBaseUrl = deploymentProfile === DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM
+    ? customBaseUrl
+    : MANAGED_DEPLOYMENT.baseUrl;
+  const activeOrgId = deploymentProfile === DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM
+    ? customOrgId
+    : MANAGED_DEPLOYMENT.orgId;
+
+  const profileValidation = useMemo(() => {
+    return validateDeploymentProfileConfig({
+      deploymentProfile,
+      customBaseUrl,
+      customOrgId,
+      allowCustomLocalDev
+    }, {
+      policy: {
+        ...DEFAULT_BACKEND_POLICY,
+        allowCustomLocalDev
+      }
+    });
+  }, [allowCustomLocalDev, customBaseUrl, customOrgId, deploymentProfile]);
+
   const currentConfigKey = useMemo(
-    () => toConfigKey({ baseUrl, authToken, orgId, sessionAuth }),
-    [authToken, baseUrl, orgId, sessionAuth]
+    () => toConfigKey({
+      deploymentProfile,
+      baseUrl: activeBaseUrl,
+      authToken,
+      orgId: activeOrgId,
+      sessionAuth,
+      allowCustomLocalDev
+    }),
+    [activeBaseUrl, activeOrgId, allowCustomLocalDev, authToken, deploymentProfile, sessionAuth]
   );
 
   useEffect(() => {
@@ -98,20 +156,12 @@ export function BackendConfigScreen({
       return "Access code is required.";
     }
 
-    if (!showAdvanced) {
-      return "";
-    }
-
-    if (!baseUrl.trim()) {
-      return "Server address is required.";
-    }
-
-    if (!orgId.trim()) {
-      return "Company workspace is required.";
+    if (!profileValidation.ok) {
+      return profileValidation.error;
     }
 
     return "";
-  }, [authToken, baseUrl, orgId, sessionAuth, showAdvanced]);
+  }, [authToken, profileValidation.error, profileValidation.ok, sessionAuth]);
 
   const requiresConnectionCheck = typeof onValidateConnection === "function";
   const hasValidConnection = connectionStatus.state === "success" && connectionStatus.validatedKey === currentConfigKey;
@@ -122,7 +172,7 @@ export function BackendConfigScreen({
     && typeof onSignIn === "function"
     && authToken.trim().length > 0;
   const canRunSignOut = !saving && !signingIn && hasSession && typeof onSignOut === "function";
-  const requiresSessionForStandardFlow = !showAdvanced;
+  const requiresSessionForStandardFlow = deploymentProfile === DEPLOYMENT_PROFILE_MANAGED;
   const hasSignInPrereq = !requiresSessionForStandardFlow || hasSession;
   const canSave = !saving
     && !validationError
@@ -140,9 +190,25 @@ export function BackendConfigScreen({
     setConnectionStatus(createConnectionStatus());
   }
 
+  function buildConfigPayload(nextSessionAuth = sessionAuth) {
+    return {
+      deploymentProfile,
+      baseUrl: activeBaseUrl,
+      orgId: activeOrgId,
+      customBaseUrl,
+      customOrgId,
+      allowCustomLocalDev,
+      authToken,
+      sessionAuth: nextSessionAuth
+    };
+  }
+
   function applyPreset(preset, { resetAccessCode = false } = {}) {
-    setBaseUrl(preset.baseUrl);
-    setOrgId(preset.orgId);
+    setDeploymentProfile(DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM);
+    setCustomBaseUrl(preset.baseUrl);
+    setCustomOrgId(preset.orgId);
+    setAllowCustomLocalDev(true);
+    setAdminMode(true);
     if (resetAccessCode) {
       setAuthToken(DEFAULT_BACKEND_CONFIG.authToken);
       setSessionAuth(null);
@@ -160,7 +226,7 @@ export function BackendConfigScreen({
     setConnectionStatus(createConnectionStatus("checking", "Checking connection..."));
 
     try {
-      const result = await onValidateConnection({ baseUrl, authToken, orgId, sessionAuth });
+      const result = await onValidateConnection(buildConfigPayload());
       if (result?.ok) {
         setConnectionStatus(
           createConnectionStatus(
@@ -194,7 +260,7 @@ export function BackendConfigScreen({
     setSignInStatus(createConnectionStatus("checking", "Signing in..."));
 
     try {
-      const result = await onSignIn({ baseUrl, authToken, orgId, sessionAuth });
+      const result = await onSignIn(buildConfigPayload());
       if (result?.ok && result?.sessionAuth) {
         const nextSessionAuth = normalizeSessionAuth(result.sessionAuth);
         setSessionAuth(nextSessionAuth);
@@ -203,10 +269,12 @@ export function BackendConfigScreen({
             "success",
             result.message || "Session sign-in succeeded.",
             toConfigKey({
-              baseUrl,
+              deploymentProfile,
+              baseUrl: activeBaseUrl,
               authToken,
-              orgId,
-              sessionAuth: nextSessionAuth
+              orgId: activeOrgId,
+              sessionAuth: nextSessionAuth,
+              allowCustomLocalDev
             })
           )
         );
@@ -236,7 +304,7 @@ export function BackendConfigScreen({
     setSigningIn(true);
     try {
       if (typeof onSignOut === "function") {
-        await onSignOut({ baseUrl, authToken, orgId, sessionAuth });
+        await onSignOut(buildConfigPayload());
       }
       setSessionAuth(null);
       setSignInStatus(createConnectionStatus("success", "Signed out. Sign in again to continue."));
@@ -329,23 +397,67 @@ export function BackendConfigScreen({
           </View>
         ) : null}
 
-        <Text style={styles.subLabel}>Recommended Setup</Text>
-        <View style={styles.presetRow}>
+        <Text style={styles.subLabel}>Deployment Profile</Text>
+        <View style={styles.profileRow}>
           <Pressable
-            disabled={saving}
-            onPress={() => applyPreset(EMULATOR_PRESET)}
-            style={({ pressed }) => [styles.presetButton, saving && styles.buttonDisabled, pressed && styles.buttonPressed]}
+            disabled={saving || deploymentProfile === DEPLOYMENT_PROFILE_MANAGED}
+            onPress={() => setDeploymentProfile(DEPLOYMENT_PROFILE_MANAGED)}
+            style={({ pressed }) => [
+              styles.profileButton,
+              deploymentProfile === DEPLOYMENT_PROFILE_MANAGED && styles.profileButtonActive,
+              (saving || deploymentProfile === DEPLOYMENT_PROFILE_MANAGED) && styles.buttonDisabled,
+              pressed && styles.buttonPressed
+            ]}
           >
-            <Text style={styles.presetButtonText}>Use Emulator Setup</Text>
+            <Text
+              style={[
+                styles.profileButtonText,
+                deploymentProfile === DEPLOYMENT_PROFILE_MANAGED && styles.profileButtonTextActive
+              ]}
+            >
+              Managed
+            </Text>
           </Pressable>
           <Pressable
-            disabled={saving}
-            onPress={() => applyPreset(LOCALHOST_PRESET)}
-            style={({ pressed }) => [styles.presetButton, saving && styles.buttonDisabled, pressed && styles.buttonPressed]}
+            disabled={saving || (!adminMode && deploymentProfile !== DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM)}
+            onPress={() => setDeploymentProfile(DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM)}
+            style={({ pressed }) => [
+              styles.profileButton,
+              deploymentProfile === DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM && styles.profileButtonActive,
+              (saving || (!adminMode && deploymentProfile !== DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM)) && styles.buttonDisabled,
+              pressed && styles.buttonPressed
+            ]}
           >
-            <Text style={styles.presetButtonText}>Use Localhost Setup</Text>
+            <Text
+              style={[
+                styles.profileButtonText,
+                deploymentProfile === DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM && styles.profileButtonTextActive
+              ]}
+            >
+              Enterprise Custom
+            </Text>
           </Pressable>
         </View>
+        <Text style={styles.note}>
+          {deploymentProfile === DEPLOYMENT_PROFILE_MANAGED
+            ? "Managed profile keeps server details controlled and simple for standard crews."
+            : "Enterprise custom profile is intended for admin-managed deployments."}
+        </Text>
+
+        <Pressable
+          disabled={saving}
+          onPress={() => setAdminMode((value) => !value)}
+          style={({ pressed }) => [
+            styles.adminToggle,
+            adminMode && styles.adminToggleActive,
+            saving && styles.buttonDisabled,
+            pressed && styles.buttonPressed
+          ]}
+        >
+          <Text style={styles.adminToggleText}>
+            {adminMode ? "Admin Mode: Unlocked" : "Unlock Admin Mode"}
+          </Text>
+        </Pressable>
 
         <Pressable
           disabled={saving}
@@ -353,43 +465,100 @@ export function BackendConfigScreen({
           style={({ pressed }) => [styles.advancedToggle, pressed && styles.buttonPressed]}
         >
           <Text style={styles.advancedToggleText}>
-            {showAdvanced ? "Hide Advanced Setup" : "Show Advanced Setup"}
+            {showAdvanced ? "Hide Deployment Settings" : "Show Deployment Settings"}
           </Text>
         </Pressable>
 
         {showAdvanced ? (
           <View style={styles.advancedPanel}>
-            <Text style={styles.label}>Server Address</Text>
-            <TextInput
-              autoCapitalize="none"
-              autoCorrect={false}
-              editable={!saving}
-              onChangeText={setBaseUrl}
-              placeholder="https://api.tradeflow.example"
-              placeholderTextColor="#8a9892"
-              style={styles.input}
-              value={baseUrl}
-            />
+            {deploymentProfile === DEPLOYMENT_PROFILE_MANAGED ? (
+              <View style={styles.readOnlyPanel}>
+                <Text style={styles.readOnlyLabel}>Managed Server</Text>
+                <Text style={styles.readOnlyValue}>{MANAGED_DEPLOYMENT.baseUrl}</Text>
+                <Text style={styles.readOnlyLabel}>Managed Workspace</Text>
+                <Text style={styles.readOnlyValue}>{MANAGED_DEPLOYMENT.orgId}</Text>
+                <Text style={styles.note}>
+                  Standard setup uses access code + sign-in only. No custom endpoint editing is required.
+                </Text>
+              </View>
+            ) : (
+              <View>
+                {!adminMode ? (
+                  <View style={styles.warningBanner}>
+                    <Text style={styles.warningText}>
+                      Admin mode is required to edit enterprise custom endpoints.
+                    </Text>
+                  </View>
+                ) : null}
 
-            <Text style={styles.label}>Company Workspace</Text>
-            <TextInput
-              autoCapitalize="none"
-              autoCorrect={false}
-              editable={!saving}
-              onChangeText={setOrgId}
-              placeholder="workspace code"
-              placeholderTextColor="#8a9892"
-              style={styles.input}
-              value={orgId}
-            />
+                <Text style={styles.label}>Custom Server Address</Text>
+                <TextInput
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  editable={!saving && adminMode}
+                  onChangeText={setCustomBaseUrl}
+                  placeholder="https://api.tradeflow.example"
+                  placeholderTextColor="#8a9892"
+                  style={styles.input}
+                  value={customBaseUrl}
+                />
 
-            <Text style={styles.note}>
-              Android emulator uses `10.0.2.2`. Physical device uses your computer LAN IP.
-            </Text>
+                <Text style={styles.label}>Custom Workspace</Text>
+                <TextInput
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  editable={!saving && adminMode}
+                  onChangeText={setCustomOrgId}
+                  placeholder="workspace code"
+                  placeholderTextColor="#8a9892"
+                  style={styles.input}
+                  value={customOrgId}
+                />
+
+                <Pressable
+                  disabled={saving || !adminMode}
+                  onPress={() => setAllowCustomLocalDev((value) => !value)}
+                  style={({ pressed }) => [
+                    styles.localDevToggle,
+                    allowCustomLocalDev && styles.localDevToggleActive,
+                    (saving || !adminMode) && styles.buttonDisabled,
+                    pressed && styles.buttonPressed
+                  ]}
+                >
+                  <Text style={styles.localDevToggleText}>
+                    {allowCustomLocalDev
+                      ? "Local Dev Loopback: Allowed"
+                      : "Local Dev Loopback: Blocked"}
+                  </Text>
+                </Pressable>
+
+                <Text style={styles.subLabel}>Custom Endpoint Presets</Text>
+                <View style={styles.presetRow}>
+                  <Pressable
+                    disabled={saving || !adminMode}
+                    onPress={() => applyPreset(EMULATOR_PRESET)}
+                    style={({ pressed }) => [styles.presetButton, (saving || !adminMode) && styles.buttonDisabled, pressed && styles.buttonPressed]}
+                  >
+                    <Text style={styles.presetButtonText}>Use Emulator Setup</Text>
+                  </Pressable>
+                  <Pressable
+                    disabled={saving || !adminMode}
+                    onPress={() => applyPreset(LOCALHOST_PRESET)}
+                    style={({ pressed }) => [styles.presetButton, (saving || !adminMode) && styles.buttonDisabled, pressed && styles.buttonPressed]}
+                  >
+                    <Text style={styles.presetButtonText}>Use Localhost Setup</Text>
+                  </Pressable>
+                </View>
+
+                <Text style={styles.note}>
+                  Non-local custom endpoints must use https and a domain hostname.
+                </Text>
+              </View>
+            )}
           </View>
         ) : (
           <Text style={styles.note}>
-            Most users only need an access code. Ask your admin for advanced setup details.
+            Most crews only need an access code and sign-in. Ask your admin before changing deployment settings.
           </Text>
         )}
 
@@ -451,7 +620,7 @@ export function BackendConfigScreen({
 
         <Pressable
           disabled={!canSave}
-          onPress={() => onSave({ baseUrl, authToken, orgId, sessionAuth })}
+          onPress={() => onSave(buildConfigPayload())}
           style={({ pressed }) => [
             styles.primaryButton,
             !canSave && styles.buttonDisabled,
@@ -552,6 +721,51 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10
   },
+  profileRow: {
+    flexDirection: "row",
+    marginBottom: 6
+  },
+  profileButton: {
+    flex: 1,
+    borderWidth: 1,
+    borderColor: COLORS.line,
+    borderRadius: 8,
+    paddingVertical: 9,
+    paddingHorizontal: 10,
+    marginRight: 8,
+    backgroundColor: "#ffffff",
+    alignItems: "center"
+  },
+  profileButtonActive: {
+    backgroundColor: COLORS.accentWash,
+    borderColor: "#9dc9c2"
+  },
+  profileButtonText: {
+    color: COLORS.ink,
+    fontWeight: "700",
+    fontSize: 12
+  },
+  profileButtonTextActive: {
+    color: COLORS.accentDark
+  },
+  adminToggle: {
+    marginTop: 8,
+    alignSelf: "flex-start",
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: COLORS.line,
+    backgroundColor: "#ffffff",
+    paddingHorizontal: 10,
+    paddingVertical: 8
+  },
+  adminToggleActive: {
+    backgroundColor: COLORS.accentWash,
+    borderColor: "#9dc9c2"
+  },
+  adminToggleText: {
+    color: COLORS.ink,
+    fontWeight: "700"
+  },
   presetRow: {
     flexDirection: "row",
     marginBottom: 8
@@ -587,6 +801,40 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: COLORS.line,
     paddingTop: 2
+  },
+  readOnlyPanel: {
+    marginTop: 8
+  },
+  readOnlyLabel: {
+    color: COLORS.muted,
+    fontSize: 12,
+    textTransform: "uppercase",
+    fontWeight: "700",
+    marginTop: 8
+  },
+  readOnlyValue: {
+    color: COLORS.ink,
+    fontSize: 13,
+    fontWeight: "600",
+    marginTop: 3
+  },
+  localDevToggle: {
+    marginTop: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: COLORS.line,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+    backgroundColor: "#ffffff"
+  },
+  localDevToggleActive: {
+    backgroundColor: COLORS.accentWash,
+    borderColor: "#9dc9c2"
+  },
+  localDevToggleText: {
+    color: COLORS.ink,
+    fontWeight: "700",
+    fontSize: 12
   },
   note: {
     color: COLORS.muted,

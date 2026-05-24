@@ -194,6 +194,94 @@ test("offline queue clears conflicts globally and preserves pending operations",
   assert.equal(rehydrated.conflictCount, 0);
 });
 
+test("offline queue clearAllOperations removes pending and conflict entries", async () => {
+  const storage = createMemoryStorage();
+  const queue = createOfflineOperationQueue({
+    storage,
+    storageKey: "sync-test-clear-all-operations",
+    now: () => Date.parse("2026-05-24T00:09:00.000Z"),
+    baseBackoffMs: 1000,
+    maxBackoffMs: 8000
+  });
+
+  await queue.enqueueSave(
+    createJob("job-clear-ops-a"),
+    { error: createStatusError(503, "Service unavailable") }
+  );
+  await queue.enqueueSend(
+    createJob("job-clear-ops-b"),
+    "Pending customer message",
+    { error: createStatusError(409, "Version conflict B") }
+  );
+
+  const cleared = await queue.clearAllOperations();
+  assert.equal(cleared.removedCount, 2);
+  assert.equal(cleared.totalCount, 0);
+  assert.equal(cleared.pendingCount, 0);
+  assert.equal(cleared.conflictCount, 0);
+
+  const queueRehydrated = createOfflineOperationQueue({
+    storage,
+    storageKey: "sync-test-clear-all-operations",
+    now: () => Date.parse("2026-05-24T00:09:30.000Z"),
+    baseBackoffMs: 1000,
+    maxBackoffMs: 8000
+  });
+  const rehydrated = await queueRehydrated.hydrate();
+  assert.equal(rehydrated.totalCount, 0);
+  assert.equal(rehydrated.pendingCount, 0);
+  assert.equal(rehydrated.conflictCount, 0);
+});
+
+test("offline queue syncContext preserves retries when unchanged and clears on auth-context change", async () => {
+  const storage = createMemoryStorage();
+  const queue = createOfflineOperationQueue({
+    storage,
+    storageKey: "sync-test-auth-context",
+    now: () => Date.parse("2026-05-24T00:09:45.000Z"),
+    baseBackoffMs: 1000,
+    maxBackoffMs: 8000
+  });
+
+  const initialSync = await queue.syncContext("https://api-a|org-a|token-a");
+  assert.equal(initialSync.contextChanged, true);
+  assert.equal(initialSync.removedCount, 0);
+  assert.equal(initialSync.totalCount, 0);
+
+  await queue.enqueueSave(
+    createJob("job-context-a"),
+    { error: createStatusError(503, "Transient sync issue") }
+  );
+  await queue.enqueueSend(
+    createJob("job-context-b"),
+    "Pending customer message",
+    { error: createStatusError(409, "Version conflict before switch") }
+  );
+
+  const sameContextSync = await queue.syncContext("https://api-a|org-a|token-a");
+  assert.equal(sameContextSync.contextChanged, false);
+  assert.equal(sameContextSync.removedCount, 0);
+  assert.equal(sameContextSync.totalCount, 2);
+  assert.equal(sameContextSync.pendingCount, 1);
+  assert.equal(sameContextSync.conflictCount, 1);
+
+  const switchedContext = await queue.syncContext("https://api-b|org-b|token-b");
+  assert.equal(switchedContext.contextChanged, true);
+  assert.equal(switchedContext.removedCount, 2);
+  assert.equal(switchedContext.totalCount, 0);
+  assert.equal(switchedContext.pendingCount, 0);
+  assert.equal(switchedContext.conflictCount, 0);
+
+  await queue.enqueueSave(
+    createJob("job-context-c"),
+    { error: createStatusError(503, "Transient sync issue after switch") }
+  );
+  const signOutContext = await queue.syncContext("");
+  assert.equal(signOutContext.contextChanged, true);
+  assert.equal(signOutContext.removedCount, 1);
+  assert.equal(signOutContext.totalCount, 0);
+});
+
 test("offline queue flush is in-order and uses exponential backoff after transient failure", async () => {
   const storage = createMemoryStorage();
   let clock = Date.parse("2026-05-24T00:00:00.000Z");

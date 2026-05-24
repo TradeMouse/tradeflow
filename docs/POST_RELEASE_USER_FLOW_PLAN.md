@@ -139,6 +139,13 @@ Scope: User-facing flow improvements after Android rollout/release stabilization
   - Add managed-default + enterprise-custom profile switcher.
   - Gate custom endpoint editing behind admin mode.
   - Enforce HTTPS/domain guardrails in config policy.
+- Current status (2026-05-23, Android-first, Slice F completed for implementation + automated closeout; iOS deferred):
+  - Completed foundation: managed-default + enterprise-custom deployment profile model is in place for mobile backend configuration.
+  - Completed continuation: enterprise custom endpoint editing is explicitly admin-gated in setup UX.
+  - Completed continuation: config policy guardrails enforce HTTPS + domain-host rules for non-local custom endpoints and keep loopback custom endpoints opt-in only.
+  - Security mitigation kickoff (from T-231): offline queue now supports context sync/clear to prevent cross-session replay across auth/org changes; broader security hardening follow-ups remain active.
+  - Verification references: `.\tools\node-v24.15.0\node.exe --test tests/mobile-backend-config-policy.test.js` (`11/11`), `.\tools\node-v24.15.0\node.exe --test tests/mobile-offline-sync.test.js` (`9/9`), `.\tools\node-v24.15.0\node.exe --test tests/*.test.js` (`169/169`), `.\tools\node-v24.15.0\npm.cmd run typecheck` (pass), `.\tools\node-v24.15.0\npm.cmd run lint` (pass).
+  - Runtime/manual Android evidence is not attached in this closeout report and should be captured in a follow-up evidence pass.
 - Dependencies: Slice B and Slice D.
 - Done when:
   - Managed path remains default and enterprise overrides are controlled/auditable.
@@ -197,9 +204,9 @@ Scope: User-facing flow improvements after Android rollout/release stabilization
   - Automated verification references: `.\tools\node-v24.15.0\node.exe --test tests/mobile-offline-sync.test.js` (`7/7`), `.\tools\node-v24.15.0\node.exe --test tests/*.test.js` (`156/156`), `.\tools\node-v24.15.0\npm.cmd run typecheck` (pass), `.\tools\node-v24.15.0\npm.cmd run lint` (pass).
   - Security gate: no blocker for single-org Android pilot closeout; multi-org/shared-device rollout blocked pending queue scoping or clear-on-auth-change.
   - Runtime QA caveat: rerun full conflict-runtime replay evidence on stable Metro/Expo session due to capture instability in current run; iOS remains deferred.
-- Slice F: Active Next Slice (Android-first; iOS deferred).
-- Current release gate: Slice C, Slice C.1, Slice D, and Slice E are cleared for Android pilot scope with documented Slice E caveat.
-- Active next slice: Begin Slice F implementation and QA planning (Android-first scope; iOS remains deferred).
+- Slice F: Completed (2026-05-23 Android-first implementation closeout; runtime/manual Android evidence follow-up pending; iOS deferred).
+- Current release gate: Slice C, Slice C.1, Slice D, Slice E, and Slice F are cleared for Android-first implementation closeout, with remaining evidence/security follow-ups explicitly tracked.
+- Active next workstream: Security hardening follow-ups from T-231 (queue context-bound replay protection completion and queue-data risk reduction) for Android-first scope; iOS remains deferred.
 
 ## Deferred scope
 
