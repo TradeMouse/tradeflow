@@ -44,6 +44,10 @@ export function JobListScreen({
   const pendingQueueCount = Math.max(0, Number(queueStatus?.pendingCount || 0));
   const conflictQueueCount = Math.max(0, Number(queueStatus?.conflictCount || 0));
   const hasQueuedOperations = pendingQueueCount > 0 || conflictQueueCount > 0;
+  const queueConflictByJobId = useMemo(
+    () => buildQueueConflictByJobId(queueStatus?.operations),
+    [queueStatus?.operations]
+  );
 
   return (
     <View style={styles.screen}>
@@ -133,20 +137,36 @@ export function JobListScreen({
         data={jobs}
         keyExtractor={(item) => item.id}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={onRefresh} tintColor={COLORS.accent} />}
-        renderItem={({ item }) => (
-          <Pressable
-            onPress={() => onSelectJob(item.id)}
-            style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
-          >
-            <View style={styles.cardTop}>
-              <Text style={styles.cardTitle}>{item.customer?.name || "Unnamed customer"}</Text>
-              <View style={styles.stagePill}>
-                <Text style={styles.stagePillText}>{toReadableStatus(item.status)}</Text>
+        renderItem={({ item }) => {
+          const conflictDetail = queueConflictByJobId[sanitizeString(item?.id, "")];
+          const hasConflictDetail = Number(conflictDetail?.conflictCount || 0) > 0;
+
+          return (
+            <Pressable
+              onPress={() => onSelectJob(item.id)}
+              style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
+            >
+              <View style={styles.cardTop}>
+                <Text style={styles.cardTitle}>{item.customer?.name || "Unnamed customer"}</Text>
+                <View style={styles.stagePill}>
+                  <Text style={styles.stagePillText}>{toReadableStatus(item.status)}</Text>
+                </View>
               </View>
-            </View>
-            <Text style={styles.cardMeta}>{item.tradeType || "General service"}</Text>
-          </Pressable>
-        )}
+              <Text style={styles.cardMeta}>{item.tradeType || "General service"}</Text>
+              {hasConflictDetail ? (
+                <View style={styles.cardConflictBanner}>
+                  <Text style={styles.cardConflictTitle}>
+                    Sync conflict on this job ({conflictDetail.conflictCount})
+                  </Text>
+                  {conflictDetail.lastError ? (
+                    <Text style={styles.cardConflictText}>Last error: {conflictDetail.lastError}</Text>
+                  ) : null}
+                  <Text style={styles.cardConflictHint}>Open this job, refresh, then tap Retry Queue.</Text>
+                </View>
+              ) : null}
+            </Pressable>
+          );
+        }}
         ListEmptyComponent={
           <View style={styles.emptyState}>
             <Text style={styles.emptyTitle}>No jobs yet</Text>
@@ -347,6 +367,28 @@ const styles = StyleSheet.create({
   cardMeta: {
     color: COLORS.muted
   },
+  cardConflictBanner: {
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "#d59b5f",
+    backgroundColor: COLORS.warningBg,
+    marginTop: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 7
+  },
+  cardConflictTitle: {
+    color: COLORS.warningText,
+    fontWeight: "700"
+  },
+  cardConflictText: {
+    color: COLORS.warningText,
+    marginTop: 2
+  },
+  cardConflictHint: {
+    color: COLORS.warningText,
+    marginTop: 4,
+    fontSize: 12
+  },
   stagePill: {
     borderRadius: 999,
     backgroundColor: COLORS.accentDark,
@@ -408,4 +450,74 @@ function toReadableStatus(status) {
     default:
       return "In Progress";
   }
+}
+
+function buildQueueConflictByJobId(operations) {
+  const items = Array.isArray(operations) ? operations : [];
+  const byJobId = Object.create(null);
+
+  for (const operation of items) {
+    if (sanitizeString(operation?.status, "") !== "conflict") {
+      continue;
+    }
+
+    const jobId = sanitizeString(operation?.jobId, "");
+    if (!jobId) {
+      continue;
+    }
+
+    if (!byJobId[jobId]) {
+      byJobId[jobId] = {
+        conflictCount: 0,
+        lastError: "",
+        _latestTimestamp: 0
+      };
+    }
+
+    const entry = byJobId[jobId];
+    entry.conflictCount += 1;
+
+    const timestamp = resolveQueueTimestamp(operation);
+    if (timestamp >= entry._latestTimestamp) {
+      entry._latestTimestamp = timestamp;
+      entry.lastError = normalizeErrorMessage(operation?.lastError);
+    }
+  }
+
+  for (const jobId of Object.keys(byJobId)) {
+    delete byJobId[jobId]._latestTimestamp;
+  }
+
+  return byJobId;
+}
+
+function resolveQueueTimestamp(operation) {
+  const attempted = Date.parse(sanitizeString(operation?.lastAttemptAt, ""));
+  if (Number.isFinite(attempted)) {
+    return attempted;
+  }
+  const queued = Date.parse(sanitizeString(operation?.queuedAt, ""));
+  if (Number.isFinite(queued)) {
+    return queued;
+  }
+  return 0;
+}
+
+function normalizeErrorMessage(value) {
+  const text = sanitizeString(value, "").replace(/\s+/g, " ");
+  if (!text) {
+    return "";
+  }
+  if (text.length <= 140) {
+    return text;
+  }
+  return `${text.slice(0, 137)}...`;
+}
+
+function sanitizeString(value, fallback = "") {
+  if (typeof value !== "string") {
+    return fallback;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : fallback;
 }

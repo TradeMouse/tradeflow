@@ -617,6 +617,38 @@ export default function App() {
       return true;
     } catch (error) {
       logUiError(context, error);
+      const queued = await queueOperationFromFailure({
+        kind: "save",
+        job: jobDraft,
+        error
+      });
+
+      if (queued.classification?.type === "transient") {
+        const queueMessage = "Draft queued for retry. You can keep editing and it will sync when connectivity stabilizes.";
+        upsertJobInState(jobDraft);
+        setSelectedJob(jobDraft);
+        setDetailError("");
+        setCaptureStatusText("");
+        setCaptureResultText(queueMessage);
+        setJobsError(queueMessage);
+        setScreen(SCREEN.DETAIL);
+        Alert.alert("Create Job", queueMessage);
+        return true;
+      }
+
+      if (queued.classification?.type === "conflict") {
+        const queueMessage = "Draft save conflict detected. Refresh this job, then tap Retry Queue after resolving differences.";
+        upsertJobInState(jobDraft);
+        setSelectedJob(jobDraft);
+        setCaptureStatusText("");
+        setCaptureResultText("");
+        setDetailError(queueMessage);
+        setJobsError(queueMessage);
+        setScreen(SCREEN.DETAIL);
+        Alert.alert("Create Job", queueMessage);
+        return true;
+      }
+
       const message = toUserFacingErrorMessage(error, { context });
       setJobsError(message);
       Alert.alert("Create Job", message);
@@ -624,7 +656,7 @@ export default function App() {
     } finally {
       setCreatingJob(false);
     }
-  }, [client, upsertJobInState]);
+  }, [client, queueOperationFromFailure, upsertJobInState]);
 
   const handleCreateQuickDraft = useCallback(() => {
     const draft = buildQuickDraftJob();
@@ -905,17 +937,14 @@ function resolveQueueRetryDelayMs(nextRetryAt) {
 function buildJobQueueStatus(queueSnapshot, jobId) {
   const resolvedJobId = sanitizeString(jobId, "");
   if (!resolvedJobId) {
-    return {
-      totalCount: 0,
-      pendingCount: 0,
-      conflictCount: 0
-    };
+    return buildEmptyJobQueueStatus();
   }
 
   const snapshot = toQueueSnapshot(queueSnapshot);
   let totalCount = 0;
   let pendingCount = 0;
   let conflictCount = 0;
+  let latestConflictOperation = null;
 
   for (const operation of snapshot.operations) {
     if (sanitizeString(operation?.jobId, "") !== resolvedJobId) {
@@ -925,17 +954,85 @@ function buildJobQueueStatus(queueSnapshot, jobId) {
     totalCount += 1;
     if (operation?.status === "conflict") {
       conflictCount += 1;
+      latestConflictOperation = chooseLatestQueueOperation(latestConflictOperation, operation);
       continue;
     }
 
     pendingCount += 1;
   }
 
+  const latestConflictError = normalizeQueueErrorMessage(latestConflictOperation?.lastError);
   return {
     totalCount,
     pendingCount,
-    conflictCount
+    conflictCount,
+    latestConflictError,
+    latestConflictStatus: Number.isFinite(Number(latestConflictOperation?.lastStatus))
+      ? Number(latestConflictOperation.lastStatus)
+      : 0,
+    latestConflictKind: sanitizeString(latestConflictOperation?.kind, ""),
+    retryHint: buildQueueRetryHint({ conflictCount, pendingCount })
   };
+}
+
+function buildEmptyJobQueueStatus() {
+  return {
+    totalCount: 0,
+    pendingCount: 0,
+    conflictCount: 0,
+    latestConflictError: "",
+    latestConflictStatus: 0,
+    latestConflictKind: "",
+    retryHint: ""
+  };
+}
+
+function chooseLatestQueueOperation(left, right) {
+  if (!left) {
+    return right || null;
+  }
+  if (!right) {
+    return left;
+  }
+
+  const leftTimestamp = resolveQueueOperationTimestamp(left);
+  const rightTimestamp = resolveQueueOperationTimestamp(right);
+  return rightTimestamp >= leftTimestamp ? right : left;
+}
+
+function resolveQueueOperationTimestamp(operation) {
+  const lastAttemptAt = Date.parse(sanitizeString(operation?.lastAttemptAt, ""));
+  if (Number.isFinite(lastAttemptAt)) {
+    return lastAttemptAt;
+  }
+
+  const queuedAt = Date.parse(sanitizeString(operation?.queuedAt, ""));
+  if (Number.isFinite(queuedAt)) {
+    return queuedAt;
+  }
+
+  return 0;
+}
+
+function normalizeQueueErrorMessage(value) {
+  const text = sanitizeString(value, "").replace(/\s+/g, " ");
+  if (!text) {
+    return "";
+  }
+  if (text.length <= 160) {
+    return text;
+  }
+  return `${text.slice(0, 157)}...`;
+}
+
+function buildQueueRetryHint({ conflictCount, pendingCount }) {
+  if (Number(conflictCount) > 0) {
+    return "Refresh this job, confirm the latest state, then tap Retry Queue.";
+  }
+  if (Number(pendingCount) > 0) {
+    return "Pending updates will retry automatically when the backend is reachable.";
+  }
+  return "";
 }
 
 const styles = StyleSheet.create({

@@ -79,6 +79,30 @@ test("offline queue persists pending operations across rehydration", async () =>
   assert.equal(snapshot.operations[0].lastFailureType, "transient");
 });
 
+test("offline queue captures per-job conflict details for UI conflict messaging", async () => {
+  const storage = createMemoryStorage();
+  const queue = createOfflineOperationQueue({
+    storage,
+    storageKey: "sync-test-conflict-details",
+    now: () => Date.parse("2026-05-24T00:05:00.000Z"),
+    baseBackoffMs: 1000,
+    maxBackoffMs: 8000
+  });
+
+  const snapshot = await queue.enqueueSave(
+    createJob("job-create-conflict"),
+    { error: createStatusError(409, "Version conflict while creating draft") }
+  );
+
+  assert.equal(snapshot.totalCount, 1);
+  assert.equal(snapshot.pendingCount, 0);
+  assert.equal(snapshot.conflictCount, 1);
+  assert.equal(snapshot.operations[0].jobId, "job-create-conflict");
+  assert.equal(snapshot.operations[0].status, "conflict");
+  assert.equal(snapshot.operations[0].lastFailureType, "conflict");
+  assert.equal(snapshot.operations[0].lastError, "Version conflict while creating draft");
+});
+
 test("offline queue flush is in-order and uses exponential backoff after transient failure", async () => {
   const storage = createMemoryStorage();
   let clock = Date.parse("2026-05-24T00:00:00.000Z");

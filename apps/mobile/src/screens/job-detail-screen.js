@@ -113,6 +113,8 @@ export function JobDetailScreen({
   const pendingQueueCount = Math.max(0, Number(queueStatus?.pendingCount || 0));
   const conflictQueueCount = Math.max(0, Number(queueStatus?.conflictCount || 0));
   const hasQueuedOperations = pendingQueueCount > 0 || conflictQueueCount > 0;
+  const conflictErrorText = sanitizeString(queueStatus?.latestConflictError, "");
+  const queueRetryHint = sanitizeString(queueStatus?.retryHint, "");
 
   function updateFormField(field, value) {
     setEditForm((current) => ({
@@ -381,6 +383,21 @@ export function JobDetailScreen({
             <Text style={styles.queueBannerText}>
               Pending {pendingQueueCount} | Conflict {conflictQueueCount}
             </Text>
+            {conflictQueueCount > 0 ? (
+              <>
+                <Text style={styles.queueConflictTitle}>This job needs conflict resolution.</Text>
+                {conflictErrorText ? (
+                  <Text style={styles.queueConflictText}>Last error: {conflictErrorText}</Text>
+                ) : null}
+                <Text style={styles.queueHintText}>
+                  {queueRetryHint || "Refresh this job, then tap Retry Queue."}
+                </Text>
+              </>
+            ) : (
+              <Text style={styles.queueHintText}>
+                {queueRetryHint || "Pending updates retry automatically when connectivity stabilizes."}
+              </Text>
+            )}
           </View>
           <Pressable
             disabled={retryingOfflineQueue}
@@ -736,6 +753,14 @@ function toReadableChannel(channel) {
   }
 }
 
+function sanitizeString(value, fallback = "") {
+  if (typeof value !== "string") {
+    return fallback;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : fallback;
+}
+
 const styles = StyleSheet.create({
   screen: {
     backgroundColor: COLORS.wash,
@@ -862,6 +887,20 @@ const styles = StyleSheet.create({
   queueBannerText: {
     color: COLORS.accentDark,
     marginTop: 2
+  },
+  queueConflictTitle: {
+    color: COLORS.warnText,
+    marginTop: 4,
+    fontWeight: "700"
+  },
+  queueConflictText: {
+    color: COLORS.warnText,
+    marginTop: 2
+  },
+  queueHintText: {
+    color: COLORS.accentDark,
+    marginTop: 4,
+    fontSize: 12
   },
   queueRetryButton: {
     borderRadius: 8,
