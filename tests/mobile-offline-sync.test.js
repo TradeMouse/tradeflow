@@ -1,0 +1,198 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  classifyOfflineSyncError,
+  createOfflineOperationQueue
+} from "../apps/mobile/src/sync/offline-operation-queue.js";
+
+function createMemoryStorage(seed = {}) {
+  const map = new Map(Object.entries(seed));
+  return {
+    async getItem(key) {
+      return map.has(key) ? map.get(key) : null;
+    },
+    async setItem(key, value) {
+      map.set(key, String(value));
+    }
+  };
+}
+
+function createJob(id, overrides = {}) {
+  return {
+    id,
+    customer: {
+      name: "Alex Customer",
+      phone: "+15550001111",
+      address: "42 Service Lane",
+      email: "alex@example.com"
+    },
+    status: "ready_for_review",
+    tradeType: "plumbing",
+    laborRate: 125,
+    summary: "Summary",
+    lineItems: [],
+    recommendedFollowUp: "",
+    customerMessage: "Estimate ready.",
+    rawTranscript: "",
+    photos: [],
+    createdAt: "2026-05-23T23:00:00.000Z",
+    ...overrides
+  };
+}
+
+function createStatusError(status, message) {
+  const error = new Error(message);
+  error.status = status;
+  return error;
+}
+
+test("offline queue persists pending operations across rehydration", async () => {
+  const storage = createMemoryStorage();
+  const now = () => Date.parse("2026-05-24T00:00:00.000Z");
+
+  const queueA = createOfflineOperationQueue({
+    storage,
+    storageKey: "sync-test-persist",
+    now,
+    baseBackoffMs: 1000,
+    maxBackoffMs: 8000
+  });
+
+  await queueA.enqueueSave(
+    createJob("job-persist-1"),
+    { error: createStatusError(503, "Backend unavailable") }
+  );
+
+  const queueB = createOfflineOperationQueue({
+    storage,
+    storageKey: "sync-test-persist",
+    now,
+    baseBackoffMs: 1000,
+    maxBackoffMs: 8000
+  });
+
+  const snapshot = await queueB.hydrate();
+  assert.equal(snapshot.totalCount, 1);
+  assert.equal(snapshot.pendingCount, 1);
+  assert.equal(snapshot.conflictCount, 0);
+  assert.equal(snapshot.operations[0].kind, "save");
+  assert.equal(snapshot.operations[0].lastFailureType, "transient");
+});
+
+test("offline queue flush is in-order and uses exponential backoff after transient failure", async () => {
+  const storage = createMemoryStorage();
+  let clock = Date.parse("2026-05-24T00:00:00.000Z");
+  const queue = createOfflineOperationQueue({
+    storage,
+    storageKey: "sync-test-backoff",
+    now: () => clock,
+    baseBackoffMs: 1000,
+    maxBackoffMs: 8000
+  });
+
+  await queue.enqueueSave(createJob("job-save-1"));
+  await queue.enqueueSend(createJob("job-send-1"), "Customer message");
+
+  const callOrder = [];
+  const firstFlush = await queue.flush({
+    runSave: async () => {
+      callOrder.push("save");
+      throw createStatusError(503, "Temporary outage");
+    },
+    runSend: async () => {
+      callOrder.push("send");
+      return { job: createJob("job-send-1", { status: "approved" }) };
+    }
+  });
+
+  assert.deepEqual(callOrder, ["save"]);
+  assert.equal(firstFlush.attemptedCount, 1);
+  assert.equal(firstFlush.blockedReason, "backoff");
+  assert.equal(firstFlush.pendingCount, 2);
+  assert.equal(firstFlush.conflictCount, 0);
+
+  clock += 999;
+  const secondFlush = await queue.flush({
+    runSave: async () => ({ job: createJob("job-save-1") }),
+    runSend: async () => ({ job: createJob("job-send-1", { status: "approved" }) })
+  });
+  assert.equal(secondFlush.attemptedCount, 0);
+  assert.equal(secondFlush.blockedReason, "backoff");
+
+  clock += 1;
+  const successOrder = [];
+  const thirdFlush = await queue.flush({
+    runSave: async ({ job }) => {
+      successOrder.push(`save:${job.id}`);
+      return { job: createJob(job.id, { summary: "saved" }) };
+    },
+    runSend: async ({ job }) => {
+      successOrder.push(`send:${job.id}`);
+      return { job: createJob(job.id, { status: "approved" }) };
+    }
+  });
+
+  assert.deepEqual(successOrder, ["save:job-save-1", "send:job-send-1"]);
+  assert.equal(thirdFlush.totalCount, 0);
+  assert.equal(thirdFlush.pendingCount, 0);
+  assert.equal(thirdFlush.conflictCount, 0);
+  assert.equal(thirdFlush.appliedJobs.length, 2);
+});
+
+test("offline queue classifies 409 as conflict and requires manual retry to replay", async () => {
+  const storage = createMemoryStorage();
+  let clock = Date.parse("2026-05-24T00:10:00.000Z");
+  const queue = createOfflineOperationQueue({
+    storage,
+    storageKey: "sync-test-conflict",
+    now: () => clock,
+    baseBackoffMs: 1000,
+    maxBackoffMs: 8000
+  });
+
+  await queue.enqueueSend(createJob("job-conflict-1"), "Customer message");
+
+  const conflictFlush = await queue.flush({
+    runSave: async ({ job }) => ({ job }),
+    runSend: async () => {
+      throw createStatusError(409, "Version conflict");
+    }
+  });
+
+  assert.equal(conflictFlush.pendingCount, 0);
+  assert.equal(conflictFlush.conflictCount, 1);
+  assert.equal(conflictFlush.blockedReason, "conflict");
+  assert.equal(conflictFlush.operations[0].status, "conflict");
+  assert.equal(conflictFlush.operations[0].lastFailureType, "conflict");
+
+  const blockedFlush = await queue.flush({
+    runSave: async ({ job }) => ({ job }),
+    runSend: async ({ job }) => ({ job })
+  });
+  assert.equal(blockedFlush.attemptedCount, 0);
+  assert.equal(blockedFlush.blockedReason, "conflict");
+
+  await queue.retryNow();
+  const replayFlush = await queue.flush({
+    force: true,
+    runSave: async ({ job }) => ({ job }),
+    runSend: async ({ job }) => ({ job: createJob(job.id, { status: "approved" }) })
+  });
+
+  assert.equal(replayFlush.totalCount, 0);
+  assert.equal(replayFlush.pendingCount, 0);
+  assert.equal(replayFlush.conflictCount, 0);
+  assert.equal(replayFlush.appliedJobs.length, 1);
+});
+
+test("offline sync error classification keeps conflict separate from transient failures", () => {
+  const conflict = classifyOfflineSyncError(createStatusError(409, "Conflict"));
+  const transient = classifyOfflineSyncError(createStatusError(503, "Service unavailable"));
+  const network = classifyOfflineSyncError(new TypeError("Network request failed"));
+  const fatal = classifyOfflineSyncError(createStatusError(422, "Validation error"));
+
+  assert.equal(conflict.type, "conflict");
+  assert.equal(transient.type, "transient");
+  assert.equal(network.type, "transient");
+  assert.equal(fatal.type, "fatal");
+});

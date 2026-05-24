@@ -1,0 +1,547 @@
+const DEFAULT_STORAGE_KEY = "tradeflow_mobile_offline_queue_v1";
+const DEFAULT_BASE_BACKOFF_MS = 2000;
+const DEFAULT_MAX_BACKOFF_MS = 120000;
+
+const OPERATION_KIND = Object.freeze({
+  SAVE: "save",
+  SEND: "send"
+});
+
+const OPERATION_STATUS = Object.freeze({
+  PENDING: "pending",
+  CONFLICT: "conflict"
+});
+
+const FAILURE_TYPE = Object.freeze({
+  NONE: "",
+  TRANSIENT: "transient",
+  CONFLICT: "conflict",
+  FATAL: "fatal"
+});
+
+export const OFFLINE_OPERATION_QUEUE_STORAGE_KEY = DEFAULT_STORAGE_KEY;
+
+export function createOfflineOperationQueue({
+  storage,
+  storageKey = DEFAULT_STORAGE_KEY,
+  now = () => Date.now(),
+  baseBackoffMs = DEFAULT_BASE_BACKOFF_MS,
+  maxBackoffMs = DEFAULT_MAX_BACKOFF_MS
+} = {}) {
+  if (!storage || typeof storage.getItem !== "function" || typeof storage.setItem !== "function") {
+    throw new Error("Offline queue storage adapter requires getItem and setItem functions.");
+  }
+
+  const resolvedStorageKey = sanitizeString(storageKey, DEFAULT_STORAGE_KEY);
+  const resolvedNow = typeof now === "function" ? now : () => Date.now();
+  const resolvedBaseBackoffMs = Math.max(250, toNumberOrDefault(baseBackoffMs, DEFAULT_BASE_BACKOFF_MS));
+  const resolvedMaxBackoffMs = Math.max(
+    resolvedBaseBackoffMs,
+    toNumberOrDefault(maxBackoffMs, DEFAULT_MAX_BACKOFF_MS)
+  );
+
+  let hydrated = false;
+  let state = createEmptyState();
+
+  return {
+    hydrate,
+    getSnapshot,
+    enqueueSave,
+    enqueueSend,
+    retryNow,
+    flush
+  };
+
+  async function hydrate() {
+    if (hydrated) {
+      return buildSnapshot(state);
+    }
+
+    state = await readState(storage, resolvedStorageKey);
+    hydrated = true;
+    return buildSnapshot(state);
+  }
+
+  async function getSnapshot() {
+    await hydrate();
+    return buildSnapshot(state);
+  }
+
+  async function enqueueSave(job, { error } = {}) {
+    return enqueueOperation({
+      kind: OPERATION_KIND.SAVE,
+      job,
+      customerMessage: "",
+      error
+    });
+  }
+
+  async function enqueueSend(job, customerMessage, { error } = {}) {
+    return enqueueOperation({
+      kind: OPERATION_KIND.SEND,
+      job,
+      customerMessage,
+      error
+    });
+  }
+
+  async function enqueueOperation({ kind, job, customerMessage, error }) {
+    await hydrate();
+
+    const jobId = sanitizeString(job?.id, "");
+    if (!jobId) {
+      throw new Error("Offline queue operations require a job with a valid id.");
+    }
+
+    const timestampMs = toTimestampMs(resolvedNow());
+    const failure = error
+      ? classifyOfflineSyncError(error)
+      : {
+        type: FAILURE_TYPE.NONE,
+        status: 0,
+        message: ""
+      };
+    const attemptCount = error ? 1 : 0;
+    const nextAttemptAtMs = failure.type === FAILURE_TYPE.TRANSIENT
+      ? timestampMs + computeBackoffDelayMs(attemptCount, resolvedBaseBackoffMs, resolvedMaxBackoffMs)
+      : timestampMs;
+
+    const operation = {
+      id: buildOperationId(kind, jobId, timestampMs),
+      kind,
+      jobId,
+      job: cloneValue(job),
+      customerMessage: sanitizeString(customerMessage, ""),
+      status: failure.type === FAILURE_TYPE.CONFLICT || failure.type === FAILURE_TYPE.FATAL
+        ? OPERATION_STATUS.CONFLICT
+        : OPERATION_STATUS.PENDING,
+      attemptCount,
+      queuedAt: toIso(timestampMs),
+      nextAttemptAt: toIso(nextAttemptAtMs),
+      lastAttemptAt: error ? toIso(timestampMs) : "",
+      lastError: failure.message,
+      lastFailureType: failure.type,
+      lastStatus: failure.status
+    };
+
+    state = {
+      ...state,
+      operations: [...state.operations, operation]
+    };
+    await persistState(storage, resolvedStorageKey, state);
+    return buildSnapshot(state);
+  }
+
+  async function retryNow({ jobId } = {}) {
+    await hydrate();
+
+    const filterJobId = sanitizeString(jobId, "");
+    const timestamp = toIso(toTimestampMs(resolvedNow()));
+    let changed = false;
+
+    const nextOperations = state.operations.map((operation) => {
+      if (filterJobId && operation.jobId !== filterJobId) {
+        return operation;
+      }
+
+      changed = true;
+      return {
+        ...operation,
+        status: OPERATION_STATUS.PENDING,
+        nextAttemptAt: timestamp,
+        lastError: operation.lastError,
+        lastFailureType: operation.lastFailureType
+      };
+    });
+
+    if (changed) {
+      state = {
+        ...state,
+        operations: nextOperations
+      };
+      await persistState(storage, resolvedStorageKey, state);
+    }
+
+    return buildSnapshot(state);
+  }
+
+  async function flush({
+    runSave,
+    runSend,
+    force = false
+  } = {}) {
+    await hydrate();
+
+    if (typeof runSave !== "function" || typeof runSend !== "function") {
+      throw new Error("Offline queue flush requires runSave and runSend handlers.");
+    }
+
+    const handlers = {
+      [OPERATION_KIND.SAVE]: runSave,
+      [OPERATION_KIND.SEND]: runSend
+    };
+    const timestampMs = toTimestampMs(resolvedNow());
+    const operations = state.operations.slice();
+    const nextOperations = [];
+    const appliedJobs = [];
+
+    let attemptedCount = 0;
+    let blockedReason = "";
+    let changed = false;
+    let index = 0;
+
+    while (index < operations.length) {
+      const operation = operations[index];
+      const dueAtMs = toTimestampMs(operation.nextAttemptAt);
+      const isConflict = operation.status === OPERATION_STATUS.CONFLICT;
+      const shouldDeferForBackoff = !force && dueAtMs > timestampMs;
+
+      if (isConflict && !force) {
+        blockedReason = "conflict";
+        nextOperations.push(operation, ...operations.slice(index + 1));
+        break;
+      }
+
+      if (shouldDeferForBackoff) {
+        blockedReason = "backoff";
+        nextOperations.push(operation, ...operations.slice(index + 1));
+        break;
+      }
+
+      const executeOperation = force && isConflict
+        ? {
+          ...operation,
+          status: OPERATION_STATUS.PENDING,
+          nextAttemptAt: toIso(timestampMs)
+        }
+        : operation;
+
+      attemptedCount += 1;
+
+      try {
+        const handler = handlers[executeOperation.kind];
+        const result = await handler({
+          id: executeOperation.id,
+          kind: executeOperation.kind,
+          jobId: executeOperation.jobId,
+          job: cloneValue(executeOperation.job),
+          customerMessage: sanitizeString(executeOperation.customerMessage, "")
+        });
+        const nextJob = extractJobFromOperationResult(result);
+        if (nextJob) {
+          appliedJobs.push(nextJob);
+        }
+        changed = true;
+        index += 1;
+      } catch (error) {
+        changed = true;
+        const failure = classifyOfflineSyncError(error);
+        const nextAttemptCount = Math.max(0, Number(executeOperation.attemptCount || 0)) + 1;
+        const shouldMarkConflict = failure.type === FAILURE_TYPE.CONFLICT || failure.type === FAILURE_TYPE.FATAL;
+        const nextAttemptAtMs = failure.type === FAILURE_TYPE.TRANSIENT
+          ? timestampMs + computeBackoffDelayMs(nextAttemptCount, resolvedBaseBackoffMs, resolvedMaxBackoffMs)
+          : timestampMs;
+
+        nextOperations.push({
+          ...executeOperation,
+          status: shouldMarkConflict ? OPERATION_STATUS.CONFLICT : OPERATION_STATUS.PENDING,
+          attemptCount: nextAttemptCount,
+          nextAttemptAt: toIso(nextAttemptAtMs),
+          lastAttemptAt: toIso(timestampMs),
+          lastError: failure.message,
+          lastFailureType: failure.type,
+          lastStatus: failure.status
+        });
+
+        blockedReason = shouldMarkConflict ? "conflict" : "backoff";
+        nextOperations.push(...operations.slice(index + 1));
+        break;
+      }
+    }
+
+    if (index >= operations.length) {
+      blockedReason = "";
+    }
+
+    if (changed) {
+      state = {
+        ...state,
+        operations: nextOperations
+      };
+      await persistState(storage, resolvedStorageKey, state);
+    }
+
+    const snapshot = buildSnapshot(state);
+    return {
+      ...snapshot,
+      attemptedCount,
+      blockedReason,
+      appliedJobs
+    };
+  }
+}
+
+export function classifyOfflineSyncError(error) {
+  const status = parseStatus(error?.status);
+  const message = sanitizeString(error?.message, "Sync request failed.");
+
+  if (status === 409) {
+    return {
+      type: FAILURE_TYPE.CONFLICT,
+      status,
+      message
+    };
+  }
+
+  if (isTransientStatus(status) || isLikelyTransientError(error)) {
+    return {
+      type: FAILURE_TYPE.TRANSIENT,
+      status,
+      message
+    };
+  }
+
+  return {
+    type: FAILURE_TYPE.FATAL,
+    status,
+    message
+  };
+}
+
+export function isRetryableSyncError(error) {
+  return classifyOfflineSyncError(error).type === FAILURE_TYPE.TRANSIENT;
+}
+
+export function isConflictSyncError(error) {
+  return classifyOfflineSyncError(error).type === FAILURE_TYPE.CONFLICT;
+}
+
+function createEmptyState() {
+  return {
+    version: 1,
+    operations: []
+  };
+}
+
+async function readState(storage, storageKey) {
+  try {
+    const raw = await storage.getItem(storageKey);
+    if (!raw) {
+      return createEmptyState();
+    }
+
+    const parsed = JSON.parse(raw);
+    return normalizeState(parsed);
+  } catch {
+    return createEmptyState();
+  }
+}
+
+async function persistState(storage, storageKey, state) {
+  const payload = JSON.stringify(normalizeState(state));
+  await storage.setItem(storageKey, payload);
+}
+
+function normalizeState(value) {
+  const operations = Array.isArray(value?.operations)
+    ? value.operations.map(normalizeOperation).filter(Boolean)
+    : [];
+
+  return {
+    version: 1,
+    operations
+  };
+}
+
+function normalizeOperation(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return null;
+  }
+
+  const kind = sanitizeString(value.kind, "");
+  if (kind !== OPERATION_KIND.SAVE && kind !== OPERATION_KIND.SEND) {
+    return null;
+  }
+
+  const jobId = sanitizeString(value.jobId, "");
+  if (!jobId) {
+    return null;
+  }
+
+  const status = sanitizeString(value.status, OPERATION_STATUS.PENDING);
+  const normalizedStatus = status === OPERATION_STATUS.CONFLICT
+    ? OPERATION_STATUS.CONFLICT
+    : OPERATION_STATUS.PENDING;
+
+  return {
+    id: sanitizeString(value.id, buildOperationId(kind, jobId, toTimestampMs(value.queuedAt))),
+    kind,
+    jobId,
+    job: cloneValue(value.job) || { id: jobId },
+    customerMessage: sanitizeString(value.customerMessage, ""),
+    status: normalizedStatus,
+    attemptCount: Math.max(0, Number(value.attemptCount || 0)),
+    queuedAt: toIso(toTimestampMs(value.queuedAt)),
+    nextAttemptAt: toIso(toTimestampMs(value.nextAttemptAt || value.queuedAt)),
+    lastAttemptAt: sanitizeString(value.lastAttemptAt, ""),
+    lastError: sanitizeString(value.lastError, ""),
+    lastFailureType: sanitizeString(value.lastFailureType, FAILURE_TYPE.NONE),
+    lastStatus: parseStatus(value.lastStatus)
+  };
+}
+
+function buildSnapshot(state) {
+  const operations = state.operations.map((operation) => ({
+    id: operation.id,
+    kind: operation.kind,
+    jobId: operation.jobId,
+    status: operation.status,
+    attemptCount: operation.attemptCount,
+    queuedAt: operation.queuedAt,
+    nextAttemptAt: operation.nextAttemptAt,
+    lastAttemptAt: operation.lastAttemptAt,
+    lastError: operation.lastError,
+    lastFailureType: operation.lastFailureType,
+    lastStatus: operation.lastStatus
+  }));
+
+  let pendingCount = 0;
+  let conflictCount = 0;
+  let nextRetryAt = "";
+
+  for (const operation of operations) {
+    if (operation.status === OPERATION_STATUS.PENDING) {
+      pendingCount += 1;
+      if (!nextRetryAt || operation.nextAttemptAt < nextRetryAt) {
+        nextRetryAt = operation.nextAttemptAt;
+      }
+      continue;
+    }
+
+    if (operation.status === OPERATION_STATUS.CONFLICT) {
+      conflictCount += 1;
+    }
+  }
+
+  return {
+    totalCount: operations.length,
+    pendingCount,
+    conflictCount,
+    nextRetryAt,
+    operations
+  };
+}
+
+function buildOperationId(kind, jobId, timestampMs) {
+  return `${kind}-${jobId}-${timestampMs}`;
+}
+
+function computeBackoffDelayMs(attemptCount, baseBackoffMs, maxBackoffMs) {
+  const exponent = Math.max(0, Number(attemptCount || 0) - 1);
+  const delay = baseBackoffMs * (2 ** exponent);
+  return Math.min(maxBackoffMs, delay);
+}
+
+function extractJobFromOperationResult(result) {
+  const job = result && typeof result === "object" ? result.job : null;
+  if (!job || typeof job !== "object" || Array.isArray(job)) {
+    return null;
+  }
+
+  const jobId = sanitizeString(job.id, "");
+  if (!jobId) {
+    return null;
+  }
+
+  return cloneValue(job);
+}
+
+function isTransientStatus(status) {
+  if (!status) {
+    return false;
+  }
+
+  if (status === 408 || status === 425 || status === 429) {
+    return true;
+  }
+
+  return status >= 500 && status <= 599;
+}
+
+function isLikelyTransientError(error) {
+  if (!error) {
+    return true;
+  }
+
+  if (error.name === "TypeError") {
+    return true;
+  }
+
+  const message = sanitizeString(error?.message, "").toLowerCase();
+  if (!message) {
+    return true;
+  }
+
+  return message.includes("network")
+    || message.includes("timeout")
+    || message.includes("timed out")
+    || message.includes("temporar")
+    || message.includes("offline")
+    || message.includes("failed to fetch");
+}
+
+function parseStatus(value) {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) {
+    return 0;
+  }
+
+  return Math.max(0, Math.round(numeric));
+}
+
+function toIso(value) {
+  return new Date(toTimestampMs(value)).toISOString();
+}
+
+function toTimestampMs(value) {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return Math.round(value);
+  }
+
+  const parsed = Date.parse(String(value || ""));
+  if (Number.isFinite(parsed)) {
+    return parsed;
+  }
+
+  return Date.now();
+}
+
+function sanitizeString(value, fallback) {
+  if (typeof value !== "string") {
+    return fallback;
+  }
+
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : fallback;
+}
+
+function cloneValue(value) {
+  if (value === undefined) {
+    return undefined;
+  }
+
+  try {
+    return JSON.parse(JSON.stringify(value));
+  } catch {
+    return undefined;
+  }
+}
+
+function toNumberOrDefault(value, fallback) {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) {
+    return fallback;
+  }
+
+  return Math.max(0, Math.round(numeric));
+}

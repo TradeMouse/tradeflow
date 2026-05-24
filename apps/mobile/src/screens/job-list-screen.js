@@ -29,7 +29,10 @@ export function JobListScreen({
   loading,
   creatingJob,
   errorText,
+  queueStatus,
+  retryingOfflineQueue,
   onRefresh,
+  onRetryOfflineQueue,
   onSelectJob,
   onOpenConfig,
   onCreateJob
@@ -38,6 +41,9 @@ export function JobListScreen({
     () => jobs.filter((item) => item?.status === "ready_for_review").length,
     [jobs]
   );
+  const pendingQueueCount = Math.max(0, Number(queueStatus?.pendingCount || 0));
+  const conflictQueueCount = Math.max(0, Number(queueStatus?.conflictCount || 0));
+  const hasQueuedOperations = pendingQueueCount > 0 || conflictQueueCount > 0;
 
   return (
     <View style={styles.screen}>
@@ -96,6 +102,29 @@ export function JobListScreen({
       {errorText ? (
         <View style={styles.errorBanner}>
           <Text style={styles.errorText}>{errorText}</Text>
+        </View>
+      ) : null}
+      {hasQueuedOperations ? (
+        <View style={styles.queueBanner}>
+          <View style={styles.queueBannerContent}>
+            <Text style={styles.queueBannerTitle}>Offline queue active</Text>
+            <Text style={styles.queueBannerText}>
+              Pending {pendingQueueCount} | Conflict {conflictQueueCount}
+            </Text>
+          </View>
+          <Pressable
+            disabled={retryingOfflineQueue}
+            onPress={() => onRetryOfflineQueue?.()}
+            style={({ pressed }) => [
+              styles.queueRetryButton,
+              retryingOfflineQueue && styles.buttonDisabled,
+              pressed && styles.buttonPressed
+            ]}
+          >
+            <Text style={styles.queueRetryText}>
+              {retryingOfflineQueue ? "Retrying..." : "Retry Queue"}
+            </Text>
+          </Pressable>
         </View>
       ) : null}
 
@@ -252,6 +281,40 @@ const styles = StyleSheet.create({
   },
   errorText: {
     color: COLORS.warningText
+  },
+  queueBanner: {
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "#8bb8b1",
+    backgroundColor: "rgba(15, 118, 110, 0.11)",
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    marginBottom: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between"
+  },
+  queueBannerContent: {
+    flex: 1,
+    marginRight: 12
+  },
+  queueBannerTitle: {
+    color: COLORS.accentDark,
+    fontWeight: "700"
+  },
+  queueBannerText: {
+    color: COLORS.accentDark,
+    marginTop: 2
+  },
+  queueRetryButton: {
+    borderRadius: 8,
+    backgroundColor: COLORS.accentWash,
+    paddingHorizontal: 10,
+    paddingVertical: 8
+  },
+  queueRetryText: {
+    color: COLORS.accentDark,
+    fontWeight: "700"
   },
   listContent: {
     paddingBottom: 24

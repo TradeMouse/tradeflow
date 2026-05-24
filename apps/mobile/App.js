@@ -1,17 +1,27 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Alert, SafeAreaView, StyleSheet, Text, View } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { createTradeflowClient } from "./src/api/tradeflow-client";
 import { buildQuickDraftJob } from "./src/jobs/create-job-draft";
 import { BackendConfigScreen } from "./src/screens/backend-config-screen";
 import { JobDetailScreen } from "./src/screens/job-detail-screen";
 import { JobListScreen } from "./src/screens/job-list-screen";
 import { loadBackendConfig, resolveAuthToken, saveBackendConfig } from "./src/storage/backend-config-store";
+import { classifyOfflineSyncError, createOfflineOperationQueue } from "./src/sync/offline-operation-queue";
 import { logUiError, toUserFacingErrorMessage } from "./src/ui/user-facing-error";
 
 const SCREEN = Object.freeze({
   CONFIG: "config",
   JOBS: "jobs",
   DETAIL: "detail"
+});
+
+const EMPTY_QUEUE_SNAPSHOT = Object.freeze({
+  totalCount: 0,
+  pendingCount: 0,
+  conflictCount: 0,
+  nextRetryAt: "",
+  operations: []
 });
 
 export default function App() {
@@ -31,6 +41,15 @@ export default function App() {
   const [captureResultText, setCaptureResultText] = useState("");
   const [creatingJob, setCreatingJob] = useState(false);
   const [savingJobDetails, setSavingJobDetails] = useState(false);
+  const [offlineQueueSnapshot, setOfflineQueueSnapshot] = useState(() => ({
+    ...EMPTY_QUEUE_SNAPSHOT
+  }));
+  const [offlineQueueFlushing, setOfflineQueueFlushing] = useState(false);
+
+  const offlineQueue = useMemo(
+    () => createOfflineOperationQueue({ storage: AsyncStorage }),
+    []
+  );
   const handleSessionAuthChanged = useCallback((nextSessionAuth) => {
     const normalizedSessionAuth = normalizeSessionAuth(nextSessionAuth);
     setBackendConfig((current) => {
@@ -107,6 +126,109 @@ export default function App() {
         .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
     });
   }, []);
+
+  const refreshOfflineQueueSnapshot = useCallback(async () => {
+    const snapshot = await offlineQueue.getSnapshot();
+    setOfflineQueueSnapshot(snapshot);
+    return snapshot;
+  }, [offlineQueue]);
+
+  const flushOfflineQueue = useCallback(async ({ force = false } = {}) => {
+    if (!client) {
+      return refreshOfflineQueueSnapshot();
+    }
+
+    setOfflineQueueFlushing(true);
+
+    try {
+      const result = await offlineQueue.flush({
+        force,
+        runSave: ({ job }) => client.saveJob(job),
+        runSend: ({ job, customerMessage }) => client.approveAndSend(job, customerMessage)
+      });
+
+      for (const job of result.appliedJobs || []) {
+        upsertJobInState(job);
+      }
+
+      const snapshot = toQueueSnapshot(result);
+      setOfflineQueueSnapshot(snapshot);
+      return {
+        ...result,
+        ...snapshot
+      };
+    } catch (error) {
+      logUiError("offline_queue_flush", error);
+      return refreshOfflineQueueSnapshot();
+    } finally {
+      setOfflineQueueFlushing(false);
+    }
+  }, [client, offlineQueue, refreshOfflineQueueSnapshot, upsertJobInState]);
+
+  const queueOperationFromFailure = useCallback(async ({
+    kind,
+    job,
+    customerMessage,
+    error
+  }) => {
+    const classification = classifyOfflineSyncError(error);
+    if (classification.type !== "transient" && classification.type !== "conflict") {
+      return {
+        classification,
+        snapshot: null
+      };
+    }
+
+    const snapshot = kind === "send"
+      ? await offlineQueue.enqueueSend(job, customerMessage, { error })
+      : await offlineQueue.enqueueSave(job, { error });
+    setOfflineQueueSnapshot(snapshot);
+    return {
+      classification,
+      snapshot
+    };
+  }, [offlineQueue]);
+
+  const handleRetryOfflineQueue = useCallback(async (jobId) => {
+    const normalizedJobId = sanitizeString(jobId, "");
+    await offlineQueue.retryNow({
+      ...(normalizedJobId ? { jobId: normalizedJobId } : {})
+    });
+    setOfflineQueueSnapshot(await offlineQueue.getSnapshot());
+    await flushOfflineQueue({ force: true });
+  }, [flushOfflineQueue, offlineQueue]);
+
+  useEffect(() => {
+    let active = true;
+
+    (async () => {
+      const snapshot = await offlineQueue.hydrate();
+      if (!active) {
+        return;
+      }
+      setOfflineQueueSnapshot(snapshot);
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [offlineQueue]);
+
+  useEffect(() => {
+    if (!client) {
+      return;
+    }
+    if (!shouldAutoFlushQueue(offlineQueueSnapshot)) {
+      return;
+    }
+
+    const delayMs = resolveQueueRetryDelayMs(offlineQueueSnapshot.nextRetryAt);
+    const timeoutId = setTimeout(() => {
+      void flushOfflineQueue();
+    }, delayMs);
+
+    return () => clearTimeout(timeoutId);
+  }, [client, flushOfflineQueue, offlineQueueSnapshot]);
 
   const refreshJobs = useCallback(async () => {
     if (!client) {
@@ -305,11 +427,36 @@ export default function App() {
       Alert.alert("Job Sent", "Estimate sent and recorded.");
     } catch (error) {
       logUiError("approve_send", error);
+      const jobForQueue = error?.approvedJob || job;
       if (error?.approvedJob) {
         setSelectedJob(error.approvedJob);
         setJobs((previous) =>
           previous.map((item) => (item.id === error.approvedJob.id ? error.approvedJob : item))
         );
+      }
+
+      if (jobForQueue?.id) {
+        const queued = await queueOperationFromFailure({
+          kind: "send",
+          job: jobForQueue,
+          customerMessage,
+          error
+        });
+
+        if (queued.classification?.type === "transient") {
+          const queueMessage = "Send queued for retry. It will replay automatically when connectivity stabilizes.";
+          setDetailError(queueMessage);
+          setCaptureResultText(queueMessage);
+          Alert.alert("Send Job", queueMessage);
+          return;
+        }
+
+        if (queued.classification?.type === "conflict") {
+          const queueMessage = "Send conflict detected. Review the latest job state, then tap Retry Queue.";
+          setDetailError(queueMessage);
+          Alert.alert("Send Job", queueMessage);
+          return;
+        }
       }
 
       const message = toUserFacingErrorMessage(error, { context: "approve_send" });
@@ -319,7 +466,7 @@ export default function App() {
     } finally {
       setApproveLoading(false);
     }
-  }, [client]);
+  }, [client, queueOperationFromFailure]);
 
   const handleSaveJobChanges = useCallback(async (job) => {
     if (!client || !job?.id) {
@@ -341,6 +488,27 @@ export default function App() {
       return true;
     } catch (error) {
       logUiError("job_save", error);
+      const queued = await queueOperationFromFailure({
+        kind: "save",
+        job,
+        error
+      });
+
+      if (queued.classification?.type === "transient") {
+        const queueMessage = "Changes queued for retry. They will sync automatically when the backend is reachable.";
+        setCaptureResultText(queueMessage);
+        setDetailError("");
+        Alert.alert("Save Job", queueMessage);
+        return true;
+      }
+
+      if (queued.classification?.type === "conflict") {
+        const queueMessage = "Save conflict detected. Refresh the job and resolve differences, then tap Retry Queue.";
+        setDetailError(queueMessage);
+        Alert.alert("Save Job", queueMessage);
+        return true;
+      }
+
       const message = toUserFacingErrorMessage(error, { context: "job_save" });
       setDetailError(message);
       Alert.alert("Save Job", message);
@@ -349,7 +517,7 @@ export default function App() {
     } finally {
       setSavingJobDetails(false);
     }
-  }, [client, upsertJobInState]);
+  }, [client, queueOperationFromFailure, upsertJobInState]);
 
   const handleSaveConfig = useCallback(async (value) => {
     setSavingConfig(true);
@@ -468,6 +636,11 @@ export default function App() {
     return handleCreateQuickDraft();
   }, [handleCreateQuickDraft]);
 
+  const selectedJobQueueStatus = useMemo(
+    () => buildJobQueueStatus(offlineQueueSnapshot, selectedJob?.id),
+    [offlineQueueSnapshot, selectedJob?.id]
+  );
+
   if (bootstrapping || !backendConfig) {
     return (
       <SafeAreaView style={styles.loadingScreen}>
@@ -514,8 +687,11 @@ export default function App() {
         onOpenConfig={() => setScreen(SCREEN.CONFIG)}
         onProcessVoiceCapture={handleProcessVoiceCapture}
         onRefresh={refreshSelectedJob}
+        onRetryOfflineQueue={handleRetryOfflineQueue}
         onSaveJob={handleSaveJobChanges}
         processingCapture={captureProcessing}
+        queueStatus={selectedJobQueueStatus}
+        retryingOfflineQueue={offlineQueueFlushing}
         savingJob={savingJobDetails}
       />
     );
@@ -537,7 +713,10 @@ export default function App() {
         onCreateJob={handleStartCreateJob}
         onOpenConfig={() => setScreen(SCREEN.CONFIG)}
         onRefresh={refreshJobs}
+        onRetryOfflineQueue={handleRetryOfflineQueue}
         onSelectJob={openJobDetail}
+        queueStatus={offlineQueueSnapshot}
+        retryingOfflineQueue={offlineQueueFlushing}
       />
     </View>
   );
@@ -686,6 +865,77 @@ function maybeRedirectToConfigForSession(error, setScreen) {
   ) {
     setScreen(SCREEN.CONFIG);
   }
+}
+
+function toQueueSnapshot(value) {
+  const operations = Array.isArray(value?.operations) ? value.operations : [];
+  return {
+    totalCount: Number.isFinite(Number(value?.totalCount)) ? Number(value.totalCount) : operations.length,
+    pendingCount: Number.isFinite(Number(value?.pendingCount)) ? Number(value.pendingCount) : 0,
+    conflictCount: Number.isFinite(Number(value?.conflictCount)) ? Number(value.conflictCount) : 0,
+    nextRetryAt: sanitizeString(value?.nextRetryAt, ""),
+    operations
+  };
+}
+
+function shouldAutoFlushQueue(queueSnapshot) {
+  const snapshot = toQueueSnapshot(queueSnapshot);
+  if (snapshot.totalCount <= 0 || snapshot.pendingCount <= 0) {
+    return false;
+  }
+
+  const first = snapshot.operations[0];
+  return first?.status === "pending";
+}
+
+function resolveQueueRetryDelayMs(nextRetryAt) {
+  const parsed = Date.parse(sanitizeString(nextRetryAt, ""));
+  if (!Number.isFinite(parsed)) {
+    return 500;
+  }
+
+  const remaining = parsed - Date.now();
+  if (remaining <= 0) {
+    return 250;
+  }
+
+  return Math.min(remaining, 10000);
+}
+
+function buildJobQueueStatus(queueSnapshot, jobId) {
+  const resolvedJobId = sanitizeString(jobId, "");
+  if (!resolvedJobId) {
+    return {
+      totalCount: 0,
+      pendingCount: 0,
+      conflictCount: 0
+    };
+  }
+
+  const snapshot = toQueueSnapshot(queueSnapshot);
+  let totalCount = 0;
+  let pendingCount = 0;
+  let conflictCount = 0;
+
+  for (const operation of snapshot.operations) {
+    if (sanitizeString(operation?.jobId, "") !== resolvedJobId) {
+      continue;
+    }
+
+    totalCount += 1;
+    if (operation?.status === "conflict") {
+      conflictCount += 1;
+      continue;
+    }
+
+    pendingCount += 1;
+  }
+
+  return {
+    totalCount,
+    pendingCount,
+    conflictCount
+  };
 }
 
 const styles = StyleSheet.create({

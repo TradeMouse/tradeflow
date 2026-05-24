@@ -120,6 +120,8 @@ Scope: User-facing flow improvements after Android rollout/release stabilization
   - Persist local queue for capture/edit/send operations.
   - Add sync status visibility and conflict-resolution guidance.
   - Add retry/backoff semantics and reconciliation tests.
+- Kickoff status (2026-05-23, Android-first):
+  - Implemented foundation: persisted offline queue state, retry/backoff replay semantics, conflict guidance visibility, and manual `Retry Queue` actions.
 - Dependencies: Slice C and Slice D.
 - Done when:
   - Users can complete capture/review/send offline and sync later with deterministic outcomes.
@@ -183,9 +185,13 @@ Scope: User-facing flow improvements after Android rollout/release stabilization
   - Step-2 completed (2026-05-23): runtime session refresh/retry path with one-time refresh on 401 session-token failures, session clear + re-sign-in requirement on refresh failure, and persisted session-state synchronization.
   - Step-2 validation passed: `node --test tests/mobile-tradeflow-client.test.js tests/mobile-ui-error-sanitization.test.js` (25/25), full suite `node --test tests/*.test.js` (147/147), `npm run typecheck`, and `npm run lint`.
   - Completion pass (2026-05-23): explicit session status/sign-out controls, secure session-expiry redirect to setup, and fail-closed default auth posture for standard users (no implicit dev token).
-- Slice E-F: Pending.
-- Current release gate before Slice E: Slice C, Slice C.1, and Slice D are all cleared for Android scope.
-- Active next slice: Start Slice E - offline queue + sync conflict handling (Android-first scope; iOS remains deferred).
+- Slice E: In Progress (kickoff implemented 2026-05-23, Android-first scope).
+  - Includes in this kickoff pass: offline queue persistence, retry/backoff behavior, conflict guidance visibility, and manual `Retry Queue` actions (job-list + job-detail surfaces).
+  - Current-run validation references: `.\tools\node-v24.15.0\node.exe --test tests/mobile-offline-sync.test.js` (`4/4`), `.\tools\node-v24.15.0\node.exe --test tests/mobile-tradeflow-client.test.js tests/mobile-ui-error-sanitization.test.js` (`27/27`), `.\tools\node-v24.15.0\node.exe --test tests/*.test.js` (`153/153`), `.\tools\node-v24.15.0\npm.cmd run typecheck` (pass), `.\tools\node-v24.15.0\npm.cmd run lint` (pass).
+  - Remaining before Slice E can be marked complete: Android runtime QA for offline/intermittent behavior and conflict-resolution UX verification.
+- Slice F: Pending.
+- Current release gate: Slice C, Slice C.1, and Slice D are cleared for Android scope; Slice E remains the active slice.
+- Active next slice: Continue Slice E completion and QA (Android-first scope; iOS remains deferred).
 
 ## Deferred scope
 

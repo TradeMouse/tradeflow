@@ -43,10 +43,13 @@ export function JobDetailScreen({
   job,
   approving,
   errorText,
+  queueStatus,
+  retryingOfflineQueue,
   mediaHeaders,
   onBack,
   onRefresh,
   onApprove,
+  onRetryOfflineQueue,
   onSaveJob,
   onOpenConfig,
   onProcessVoiceCapture,
@@ -107,6 +110,9 @@ export function JobDetailScreen({
   const canSend = canSendEstimate(editableJob);
   const captureDisabled = approving || processingCapture || recordingBusy || captureBusy || savingJob;
   const deliveryMetadata = useMemo(() => buildDeliveryMetadataView(job.delivery), [job.delivery]);
+  const pendingQueueCount = Math.max(0, Number(queueStatus?.pendingCount || 0));
+  const conflictQueueCount = Math.max(0, Number(queueStatus?.conflictCount || 0));
+  const hasQueuedOperations = pendingQueueCount > 0 || conflictQueueCount > 0;
 
   function updateFormField(field, value) {
     setEditForm((current) => ({
@@ -366,6 +372,29 @@ export function JobDetailScreen({
       {captureResultText ? (
         <View style={styles.successBanner}>
           <Text style={styles.successText}>{captureResultText}</Text>
+        </View>
+      ) : null}
+      {hasQueuedOperations ? (
+        <View style={styles.queueBanner}>
+          <View style={styles.queueBannerContent}>
+            <Text style={styles.queueBannerTitle}>Job sync queue</Text>
+            <Text style={styles.queueBannerText}>
+              Pending {pendingQueueCount} | Conflict {conflictQueueCount}
+            </Text>
+          </View>
+          <Pressable
+            disabled={retryingOfflineQueue}
+            onPress={() => onRetryOfflineQueue?.(job.id)}
+            style={({ pressed }) => [
+              styles.queueRetryButton,
+              retryingOfflineQueue && styles.buttonDisabled,
+              pressed && styles.buttonPressed
+            ]}
+          >
+            <Text style={styles.queueRetryText}>
+              {retryingOfflineQueue ? "Retrying..." : "Retry Queue"}
+            </Text>
+          </Pressable>
         </View>
       ) : null}
 
@@ -809,6 +838,40 @@ const styles = StyleSheet.create({
   },
   successText: {
     color: COLORS.goodText
+  },
+  queueBanner: {
+    marginTop: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "#8bb8b1",
+    backgroundColor: "rgba(15, 118, 110, 0.11)",
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between"
+  },
+  queueBannerContent: {
+    flex: 1,
+    marginRight: 12
+  },
+  queueBannerTitle: {
+    color: COLORS.accentDark,
+    fontWeight: "700"
+  },
+  queueBannerText: {
+    color: COLORS.accentDark,
+    marginTop: 2
+  },
+  queueRetryButton: {
+    borderRadius: 8,
+    backgroundColor: COLORS.accentWash,
+    paddingHorizontal: 10,
+    paddingVertical: 8
+  },
+  queueRetryText: {
+    color: COLORS.accentDark,
+    fontWeight: "700"
   },
   section: {
     backgroundColor: COLORS.panel,
