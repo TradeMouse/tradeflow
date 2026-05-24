@@ -176,14 +176,16 @@ Scope: User-facing flow improvements after Android rollout/release stabilization
   - Scope: voice-derived updates for customer name, phone, email, and job location/address in the quick-draft work order flow.
   - Validation passed after email schema addition: `node --test tests\*.test.js` 135/135, `npm run typecheck`, and `npm run lint`.
   - Android runtime QA rerun passed 2026-05-23 after T-207 fix; email persistence and post-send delivery metadata are both verified (`docs/PHASE5_SLICEC1_ANDROID_QA_REPORT.md`).
-- Slice D: In Progress (kickoff, 2026-05-23).
+- Slice D: Completed (2026-05-23, Android-first scope).
   - Backend session foundation implemented: `POST /api/auth/sign-in`, `POST /api/auth/refresh`, plus session-token acceptance on protected routes (legacy bearer tokens still supported).
-  - Mobile session foundation implemented: persisted `sessionAuth`, beta session sign-in action in setup flow, and session token preference with static token fallback.
+  - Mobile session foundation implemented: persisted `sessionAuth`, session sign-in action in setup flow, and session token preference with static token fallback for advanced/admin mode.
   - Kickoff validation passed: `node --test tests/backend-provider-endpoints.integration.test.js tests/mobile-tradeflow-client.test.js` (66/66), full suite `node --test tests/*.test.js` (143/143), `npm run typecheck`, and `npm run lint`.
-  - Remaining for Slice D completion: runtime refresh/re-auth handling, secure session-expiry UX, and removing static-token dependency for standard users.
+  - Step-2 completed (2026-05-23): runtime session refresh/retry path with one-time refresh on 401 session-token failures, session clear + re-sign-in requirement on refresh failure, and persisted session-state synchronization.
+  - Step-2 validation passed: `node --test tests/mobile-tradeflow-client.test.js tests/mobile-ui-error-sanitization.test.js` (25/25), full suite `node --test tests/*.test.js` (147/147), `npm run typecheck`, and `npm run lint`.
+  - Completion pass (2026-05-23): explicit session status/sign-out controls, secure session-expiry redirect to setup, and fail-closed default auth posture for standard users (no implicit dev token).
 - Slice E-F: Pending.
-- Current release gate before Slice D: Slice C and Slice C.1 are both cleared on Android runtime QA.
-- Active next slice: Start Slice D - account auth/session migration (Android-first scope; iOS remains deferred).
+- Current release gate before Slice E: Slice C, Slice C.1, and Slice D are all cleared for Android scope.
+- Active next slice: Start Slice E - offline queue + sync conflict handling (Android-first scope; iOS remains deferred).
 
 ## Deferred scope
 

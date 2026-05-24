@@ -31,10 +31,42 @@ export default function App() {
   const [captureResultText, setCaptureResultText] = useState("");
   const [creatingJob, setCreatingJob] = useState(false);
   const [savingJobDetails, setSavingJobDetails] = useState(false);
+  const handleSessionAuthChanged = useCallback((nextSessionAuth) => {
+    const normalizedSessionAuth = normalizeSessionAuth(nextSessionAuth);
+    setBackendConfig((current) => {
+      if (!current) {
+        return current;
+      }
+
+      if (sessionAuthEquals(current.sessionAuth, normalizedSessionAuth)) {
+        return current;
+      }
+
+      const nextConfig = {
+        ...current,
+        sessionAuth: normalizedSessionAuth
+      };
+
+      void saveBackendConfig(nextConfig).catch((error) => {
+        logUiError("session_sync", error);
+      });
+
+      return nextConfig;
+    });
+
+    if (!normalizedSessionAuth) {
+      setScreen(SCREEN.CONFIG);
+    }
+  }, []);
 
   const client = useMemo(
-    () => (backendConfig ? createTradeflowClient(backendConfig) : null),
-    [backendConfig]
+    () => (backendConfig
+      ? createTradeflowClient({
+        ...backendConfig,
+        onSessionAuthChanged: handleSessionAuthChanged
+      })
+      : null),
+    [backendConfig, handleSessionAuthChanged]
   );
 
   useEffect(() => {
@@ -47,6 +79,9 @@ export default function App() {
       }
 
       setBackendConfig(config);
+      if (!hasUsableAuth(config)) {
+        setScreen(SCREEN.CONFIG);
+      }
       setBootstrapping(false);
     })();
 
@@ -88,6 +123,7 @@ export default function App() {
     } catch (error) {
       logUiError("jobs_list", error);
       setJobsError(toUserFacingErrorMessage(error, { context: "jobs_list" }));
+      maybeRedirectToConfigForSession(error, setScreen);
     } finally {
       setJobsLoading(false);
     }
@@ -124,6 +160,7 @@ export default function App() {
       const message = toUserFacingErrorMessage(error, { context: "job_detail" });
       setDetailError(message);
       Alert.alert("Can't Open Job", message);
+      maybeRedirectToConfigForSession(error, setScreen);
     } finally {
       setDetailLoading(false);
     }
@@ -148,6 +185,7 @@ export default function App() {
     } catch (error) {
       logUiError("job_refresh", error);
       setDetailError(toUserFacingErrorMessage(error, { context: "job_refresh" }));
+      maybeRedirectToConfigForSession(error, setScreen);
     } finally {
       setDetailLoading(false);
     }
@@ -185,6 +223,7 @@ export default function App() {
       setCaptureStatusText("");
       setDetailError(message);
       Alert.alert("Voice Note", message);
+      maybeRedirectToConfigForSession(error, setScreen);
     } finally {
       setCaptureProcessing(false);
     }
@@ -241,6 +280,7 @@ export default function App() {
       setCaptureStatusText("");
       setDetailError(message);
       Alert.alert("Photo", message);
+      maybeRedirectToConfigForSession(error, setScreen);
     } finally {
       setCaptureProcessing(false);
     }
@@ -275,6 +315,7 @@ export default function App() {
       const message = toUserFacingErrorMessage(error, { context: "approve_send" });
       setDetailError(message);
       Alert.alert("Send Job", message);
+      maybeRedirectToConfigForSession(error, setScreen);
     } finally {
       setApproveLoading(false);
     }
@@ -303,6 +344,7 @@ export default function App() {
       const message = toUserFacingErrorMessage(error, { context: "job_save" });
       setDetailError(message);
       Alert.alert("Save Job", message);
+      maybeRedirectToConfigForSession(error, setScreen);
       return false;
     } finally {
       setSavingJobDetails(false);
@@ -373,6 +415,17 @@ export default function App() {
     }
   }, []);
 
+  const handleSessionSignOut = useCallback(async (value) => {
+    const nextConfig = {
+      ...(value || backendConfig || {}),
+      sessionAuth: null
+    };
+
+    await saveBackendConfig(nextConfig);
+    setBackendConfig(nextConfig);
+    return { ok: true };
+  }, [backendConfig]);
+
   const createDraftJob = useCallback(async (jobDraft, context = "create_job") => {
     if (!client) {
       return false;
@@ -429,6 +482,7 @@ export default function App() {
       <BackendConfigScreen
         initialConfig={backendConfig}
         onSignIn={handleSessionSignIn}
+        onSignOut={handleSessionSignOut}
         onValidateConnection={handleValidateConnection}
         onSave={handleSaveConfig}
         saving={savingConfig}
@@ -567,6 +621,71 @@ function buildMediaRequestHeaders(config) {
     Authorization: `Bearer ${authToken}`,
     "x-tradeflow-org": orgId
   };
+}
+
+function normalizeSessionAuth(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return null;
+  }
+
+  const accessToken = sanitizeString(value.accessToken, "");
+  if (!accessToken) {
+    return null;
+  }
+
+  const normalized = {
+    accessToken
+  };
+
+  for (const field of ["refreshToken", "expiresAt", "issuedAt", "subject", "tokenType"]) {
+    const fieldValue = sanitizeString(value[field], "");
+    if (fieldValue) {
+      normalized[field] = fieldValue;
+    }
+  }
+
+  return normalized;
+}
+
+function sessionAuthEquals(left, right) {
+  const leftSession = normalizeSessionAuth(left);
+  const rightSession = normalizeSessionAuth(right);
+
+  if (!leftSession && !rightSession) {
+    return true;
+  }
+  if (!leftSession || !rightSession) {
+    return false;
+  }
+
+  const fields = ["accessToken", "refreshToken", "expiresAt", "issuedAt", "subject", "tokenType"];
+  for (const field of fields) {
+    if (sanitizeString(leftSession[field], "") !== sanitizeString(rightSession[field], "")) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function hasUsableAuth(config) {
+  return sanitizeString(resolveAuthToken(config), "").length > 0;
+}
+
+function maybeRedirectToConfigForSession(error, setScreen) {
+  const status = Number(error?.status);
+  const message = sanitizeString(error?.message, "").toLowerCase();
+  if (status !== 401) {
+    return;
+  }
+
+  if (
+    message.includes("session")
+    || message.includes("sign in again")
+    || message.includes("sign-in")
+  ) {
+    setScreen(SCREEN.CONFIG);
+  }
 }
 
 const styles = StyleSheet.create({

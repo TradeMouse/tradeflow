@@ -30,6 +30,13 @@ export function toUserFacingErrorMessage(error, { context = "default" } = {}) {
   }
 
   if (status === 401 || status === 403) {
+    if (
+      rawMessage.includes("session")
+      || rawMessage.includes("sign in again")
+      || rawMessage.includes("sign-in again")
+    ) {
+      return "Your session expired. Sign in again to continue.";
+    }
     return "You don't have access for this action. Check your app access settings and try again.";
   }
 

@@ -866,7 +866,7 @@ test("mobile client signInWithAccessCode stores session and uses it on subsequen
     assert.equal(requests.length, 2);
     assert.equal(requests[0].url, "https://backend.test/api/auth/session/sign-in");
     assert.equal(requests[0].init.method, "POST");
-    assert.equal(requests[0].init.headers.Authorization, "Bearer token-mobile");
+    assert.equal(Object.prototype.hasOwnProperty.call(requests[0].init.headers, "Authorization"), false);
     const signInBody = JSON.parse(requests[0].init.body || "{}");
     assert.equal(signInBody.accessCode, "access-code-123");
     assert.equal(signInBody.orgId, "org-mobile");
@@ -876,6 +876,24 @@ test("mobile client signInWithAccessCode stores session and uses it on subsequen
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("mobile client signInWithAccessCode requires explicit access code", async () => {
+  const client = createTradeflowClient({
+    baseUrl: "https://backend.test",
+    authToken: "",
+    orgId: "org-mobile"
+  });
+
+  await assert.rejects(
+    async () => client.signInWithAccessCode({ accessCode: "" }),
+    (error) => {
+      assert.equal(error.name, "ApiError");
+      assert.equal(error.status, 422);
+      assert.match(error.message, /access code/i);
+      return true;
+    }
+  );
 });
 
 test("mobile client signInWithAccessCode rejects invalid session payloads", async () => {
@@ -910,4 +928,176 @@ test("mobile client signInWithAccessCode rejects invalid session payloads", asyn
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("mobile client refreshes session token once on 401 and retries request", async () => {
+  const requests = [];
+  const sessionUpdates = [];
+  const client = createTradeflowClient({
+    baseUrl: "https://backend.test",
+    authToken: "token-mobile",
+    orgId: "org-mobile",
+    sessionAuth: {
+      accessToken: "session-token-old",
+      refreshToken: "refresh-token-old"
+    },
+    onSessionAuthChanged(nextSessionAuth) {
+      sessionUpdates.push(nextSessionAuth);
+    }
+  });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    requests.push({ url, init });
+
+    if (url.endsWith("/api/jobs") && init.headers?.Authorization === "Bearer session-token-old") {
+      return createJsonResponse(401, { error: "Session token expired" });
+    }
+
+    if (url.endsWith("/api/auth/session/refresh")) {
+      return createJsonResponse(200, {
+        session: {
+          accessToken: "session-token-new",
+          refreshToken: "refresh-token-new",
+          expiresAt: "2099-01-01T00:00:00.000Z"
+        }
+      });
+    }
+
+    if (url.endsWith("/api/jobs") && init.headers?.Authorization === "Bearer session-token-new") {
+      return createJsonResponse(200, { jobs: [{ id: "job-refreshed" }] });
+    }
+
+    return createJsonResponse(404, { error: "Not found" });
+  };
+
+  try {
+    const jobs = await client.listJobs();
+    assert.deepEqual(jobs, [{ id: "job-refreshed" }]);
+    assert.equal(requests.length, 3);
+    assert.equal(requests[0].url, "https://backend.test/api/jobs");
+    assert.equal(requests[1].url, "https://backend.test/api/auth/session/refresh");
+    assert.equal(requests[2].url, "https://backend.test/api/jobs");
+    assert.equal(requests[2].init.headers.Authorization, "Bearer session-token-new");
+    assert.equal(client.getSessionAuth()?.accessToken, "session-token-new");
+    assert.equal(sessionUpdates.length, 1);
+    assert.equal(sessionUpdates[0]?.accessToken, "session-token-new");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("mobile client clears session and surfaces re-sign-in error when refresh fails", async () => {
+  const requests = [];
+  const sessionUpdates = [];
+  const client = createTradeflowClient({
+    baseUrl: "https://backend.test",
+    authToken: "token-mobile",
+    orgId: "org-mobile",
+    sessionAuth: {
+      accessToken: "session-token-old",
+      refreshToken: "refresh-token-old"
+    },
+    onSessionAuthChanged(nextSessionAuth) {
+      sessionUpdates.push(nextSessionAuth);
+    }
+  });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    requests.push({ url, init });
+
+    if (url.endsWith("/api/jobs") && init.headers?.Authorization === "Bearer session-token-old") {
+      return createJsonResponse(401, { error: "Invalid session token" });
+    }
+
+    if (url.endsWith("/api/auth/session/refresh")) {
+      return createJsonResponse(401, { error: "Refresh token expired" });
+    }
+
+    return createJsonResponse(404, { error: "Not found" });
+  };
+
+  try {
+    await assert.rejects(
+      async () => client.listJobs(),
+      (error) => {
+        assert.equal(error.name, "ApiError");
+        assert.equal(error.status, 401);
+        assert.match(error.message, /sign in again/i);
+        return true;
+      }
+    );
+
+    assert.equal(requests.length, 2);
+    assert.equal(requests[0].url, "https://backend.test/api/jobs");
+    assert.equal(requests[1].url, "https://backend.test/api/auth/session/refresh");
+    assert.equal(client.getSessionAuth(), null);
+    assert.equal(sessionUpdates.length, 1);
+    assert.equal(sessionUpdates[0], null);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("mobile client does not attempt refresh when static token auth fails", async () => {
+  const requests = [];
+  const client = createTradeflowClient({
+    baseUrl: "https://backend.test",
+    authToken: "token-mobile",
+    orgId: "org-mobile"
+  });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    requests.push({ url, init });
+    if (url.endsWith("/api/jobs")) {
+      return createJsonResponse(401, { error: "Invalid bearer token" });
+    }
+    if (url.endsWith("/api/auth/session/refresh")) {
+      return createJsonResponse(200, {
+        session: {
+          accessToken: "unexpected",
+          refreshToken: "unexpected"
+        }
+      });
+    }
+    return createJsonResponse(404, { error: "Not found" });
+  };
+
+  try {
+    await assert.rejects(
+      async () => client.listJobs(),
+      (error) => {
+        assert.equal(error.name, "ApiError");
+        assert.equal(error.status, 401);
+        assert.match(error.message, /invalid bearer token/i);
+        return true;
+      }
+    );
+
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].url, "https://backend.test/api/jobs");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("mobile client fails closed when no session/static token is available", async () => {
+  const client = createTradeflowClient({
+    baseUrl: "https://backend.test",
+    authToken: "",
+    orgId: "org-mobile",
+    sessionAuth: null
+  });
+
+  await assert.rejects(
+    async () => client.listJobs(),
+    (error) => {
+      assert.equal(error.name, "ApiError");
+      assert.equal(error.status, 401);
+      assert.match(error.message, /sign in again/i);
+      return true;
+    }
+  );
 });

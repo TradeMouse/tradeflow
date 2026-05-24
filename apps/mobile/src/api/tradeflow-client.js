@@ -9,39 +9,54 @@ class ApiError extends Error {
 
 export function createTradeflowClient(config) {
   const baseUrl = normalizeBaseUrl(config?.baseUrl || "http://localhost:4180");
-  const fallbackAuthToken = sanitizeToken(config?.authToken || "dev-local-token");
+  const fallbackAuthToken = sanitizeString(config?.authToken, "");
   const orgId = sanitizeString(config?.orgId || "org-demo", "org-demo");
   const transportGuard = resolveTransportGuard(baseUrl);
+  const onSessionAuthChanged = typeof config?.onSessionAuthChanged === "function"
+    ? config.onSessionAuthChanged
+    : null;
   let sessionAuth = normalizeSessionAuth(config?.sessionAuth);
+  let refreshInFlight = null;
 
   async function request(path, options = {}) {
     if (!transportGuard.ok) {
       throw new ApiError(transportGuard.error, 400);
     }
 
-    const bearerToken = sanitizeString(options.authTokenOverride, "") || resolveAuthToken();
     const includeAuth = options.includeAuth !== false;
     const resolvedOrgId = sanitizeString(options.orgIdOverride, "") || orgId;
-    const headers = {
-      "Content-Type": "application/json",
-      "Accept": "application/json",
-      ...(options.headers || {})
-    };
-    if (includeAuth) {
-      headers.Authorization = `Bearer ${bearerToken}`;
-    }
-    if (resolvedOrgId) {
-      headers["x-tradeflow-org"] = resolvedOrgId;
+    const bearerToken = sanitizeString(options.authTokenOverride, "") || resolveAuthToken();
+    const usingSessionToken = includeAuth && isCurrentSessionAccessToken(bearerToken);
+    if (includeAuth && !bearerToken) {
+      throw new ApiError("Session expired. Please sign in again.", 401);
     }
 
-    const response = await fetch(`${baseUrl}${path}`, {
+    const { response, payload } = await sendRequest(path, {
       method: options.method || "GET",
-      headers,
-      body: options.body ? JSON.stringify(options.body) : undefined
+      body: options.body,
+      headers: options.headers || {},
+      includeAuth,
+      bearerToken,
+      resolvedOrgId
     });
-
-    const payload = await safeJson(response);
     if (!response.ok) {
+      if (
+        shouldAttemptSessionRefresh({
+          path,
+          options,
+          includeAuth,
+          usingSessionToken,
+          response,
+          payload
+        })
+      ) {
+        await refreshSessionAuth(resolvedOrgId);
+        return request(path, {
+          ...options,
+          _sessionRefreshRetried: true,
+          authTokenOverride: sanitizeString(sessionAuth?.accessToken, "")
+        });
+      }
       throw new ApiError(resolveErrorMessage(payload, response.status), response.status);
     }
 
@@ -51,19 +66,23 @@ export function createTradeflowClient(config) {
   return {
     getSessionAuth: () => (sessionAuth ? { ...sessionAuth } : null),
     setSessionAuth: (nextSessionAuth) => {
-      sessionAuth = normalizeSessionAuth(nextSessionAuth);
-      return sessionAuth ? { ...sessionAuth } : null;
+      return applySessionAuth(nextSessionAuth);
     },
     clearSessionAuth: () => {
-      sessionAuth = null;
-      return null;
+      return clearSessionAuthState();
     },
     signInWithAccessCode: async ({ accessCode, orgId: signInOrgId } = {}) => {
+      const normalizedAccessCode = sanitizeString(accessCode, "");
+      if (!normalizedAccessCode) {
+        throw new ApiError("Sign-in requires access code.", 422);
+      }
+
       const sessionPayload = await request("/api/auth/session/sign-in", {
         method: "POST",
+        includeAuth: false,
         orgIdOverride: sanitizeString(signInOrgId, orgId),
         body: {
-          accessCode: sanitizeToken(accessCode || fallbackAuthToken),
+          accessCode: normalizedAccessCode,
           orgId: sanitizeString(signInOrgId, orgId)
         }
       });
@@ -78,9 +97,9 @@ export function createTradeflowClient(config) {
         throw new ApiError("Session sign-in response did not include access token.", 502);
       }
 
-      sessionAuth = nextSessionAuth;
+      applySessionAuth(nextSessionAuth);
       return {
-        sessionAuth: { ...sessionAuth }
+        sessionAuth: { ...nextSessionAuth }
       };
     },
     listJobs: async () => {
@@ -240,6 +259,161 @@ export function createTradeflowClient(config) {
     }
 
     return fallbackAuthToken;
+  }
+
+  async function sendRequest(path, {
+    method = "GET",
+    body = undefined,
+    headers = {},
+    includeAuth = true,
+    bearerToken = "",
+    resolvedOrgId = orgId
+  } = {}) {
+    const requestHeaders = {
+      "Content-Type": "application/json",
+      "Accept": "application/json",
+      ...(headers || {})
+    };
+    if (includeAuth) {
+      requestHeaders.Authorization = `Bearer ${bearerToken}`;
+    }
+    if (resolvedOrgId) {
+      requestHeaders["x-tradeflow-org"] = resolvedOrgId;
+    }
+
+    const response = await fetch(`${baseUrl}${path}`, {
+      method,
+      headers: requestHeaders,
+      body: body ? JSON.stringify(body) : undefined
+    });
+    const payload = await safeJson(response);
+    return { response, payload };
+  }
+
+  async function refreshSessionAuth(resolvedOrgId) {
+    if (refreshInFlight) {
+      return refreshInFlight;
+    }
+
+    const refreshToken = sanitizeString(sessionAuth?.refreshToken, "");
+    if (!refreshToken) {
+      clearSessionAuthState();
+      throw new ApiError("Session expired. Please sign in again.", 401);
+    }
+
+    refreshInFlight = (async () => {
+      const { response, payload } = await sendRequest("/api/auth/session/refresh", {
+        method: "POST",
+        includeAuth: false,
+        resolvedOrgId,
+        body: {
+          refreshToken,
+          orgId: resolvedOrgId
+        }
+      });
+
+      if (!response.ok) {
+        clearSessionAuthState();
+        throw new ApiError("Session expired. Please sign in again.", response.status || 401);
+      }
+
+      const nextSessionAuth = normalizeSessionAuth(
+        payload?.sessionAuth
+        || payload?.session
+        || payload?.auth?.session
+      );
+      if (!nextSessionAuth) {
+        clearSessionAuthState();
+        throw new ApiError("Session expired. Please sign in again.", 401);
+      }
+
+      applySessionAuth(nextSessionAuth);
+      return nextSessionAuth;
+    })();
+
+    try {
+      return await refreshInFlight;
+    } finally {
+      refreshInFlight = null;
+    }
+  }
+
+  function shouldAttemptSessionRefresh({
+    path,
+    options,
+    includeAuth,
+    usingSessionToken,
+    response,
+    payload
+  }) {
+    if (!includeAuth || !usingSessionToken) {
+      return false;
+    }
+    if (options?._sessionRefreshRetried) {
+      return false;
+    }
+    if (response?.status !== 401) {
+      return false;
+    }
+    if (isAuthPath(path)) {
+      return false;
+    }
+
+    const refreshToken = sanitizeString(sessionAuth?.refreshToken, "");
+    if (!refreshToken) {
+      return false;
+    }
+
+    const errorText = sanitizeString(payload?.error, "").toLowerCase();
+    if (!errorText) {
+      return true;
+    }
+
+    return errorText.includes("session")
+      || errorText.includes("expired")
+      || errorText.includes("token")
+      || errorText.includes("unauthorized");
+  }
+
+  function isCurrentSessionAccessToken(token) {
+    const sessionToken = sanitizeString(sessionAuth?.accessToken, "");
+    if (!sessionToken) {
+      return false;
+    }
+    return sessionToken === sanitizeString(token, "");
+  }
+
+  function applySessionAuth(nextSessionAuth) {
+    sessionAuth = normalizeSessionAuth(nextSessionAuth);
+    notifySessionAuthChanged(sessionAuth);
+    return sessionAuth ? { ...sessionAuth } : null;
+  }
+
+  function clearSessionAuthState() {
+    sessionAuth = null;
+    notifySessionAuthChanged(null);
+    return null;
+  }
+
+  function notifySessionAuthChanged(nextSessionAuth) {
+    if (!onSessionAuthChanged) {
+      return;
+    }
+
+    const payload = nextSessionAuth ? { ...nextSessionAuth } : null;
+    try {
+      const maybePromise = onSessionAuthChanged(payload);
+      if (maybePromise && typeof maybePromise.then === "function") {
+        maybePromise.catch(() => {});
+      }
+    } catch {
+      // Do not throw: persistence callback failures should not break runtime requests.
+    }
+  }
+
+  function isAuthPath(path) {
+    const normalized = sanitizeString(path, "");
+    return normalized.startsWith("/api/auth/");
   }
 }
 
@@ -512,10 +686,6 @@ function normalizeSessionAuth(value) {
   }
 
   return normalized;
-}
-
-function sanitizeToken(value) {
-  return sanitizeString(value, "dev-local-token");
 }
 
 function sanitizeString(value, fallback) {

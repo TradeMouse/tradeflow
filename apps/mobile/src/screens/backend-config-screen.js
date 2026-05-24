@@ -56,7 +56,8 @@ export function BackendConfigScreen({
   saving,
   onSave,
   onValidateConnection,
-  onSignIn
+  onSignIn,
+  onSignOut
 }) {
   const [baseUrl, setBaseUrl] = useState(initialConfig?.baseUrl || DEFAULT_BACKEND_CONFIG.baseUrl);
   const [authToken, setAuthToken] = useState(initialConfig?.authToken || DEFAULT_BACKEND_CONFIG.authToken);
@@ -114,12 +115,26 @@ export function BackendConfigScreen({
 
   const requiresConnectionCheck = typeof onValidateConnection === "function";
   const hasValidConnection = connectionStatus.state === "success" && connectionStatus.validatedKey === currentConfigKey;
+  const hasSession = Boolean(resolveSessionToken(sessionAuth));
   const canRunConnectionCheck = !saving && !signingIn && !validationError && typeof onValidateConnection === "function";
-  const canRunSignIn = !saving && !signingIn && !validationError && typeof onSignIn === "function";
-  const canSave = !saving && !validationError && (!requiresConnectionCheck || hasValidConnection);
-  const saveHint = !validationError && requiresConnectionCheck && !hasValidConnection
-    ? "Run Connection Check before saving."
-    : "";
+  const canRunSignIn = !saving
+    && !signingIn
+    && typeof onSignIn === "function"
+    && authToken.trim().length > 0;
+  const canRunSignOut = !saving && !signingIn && hasSession && typeof onSignOut === "function";
+  const requiresSessionForStandardFlow = !showAdvanced;
+  const hasSignInPrereq = !requiresSessionForStandardFlow || hasSession;
+  const canSave = !saving
+    && !validationError
+    && hasSignInPrereq
+    && (!requiresConnectionCheck || hasValidConnection);
+  const saveHint = resolveSaveHint({
+    validationError,
+    requiresConnectionCheck,
+    hasValidConnection,
+    hasSignInPrereq,
+    requiresSessionForStandardFlow
+  });
 
   function resetConnectionStatus() {
     setConnectionStatus(createConnectionStatus());
@@ -213,6 +228,24 @@ export function BackendConfigScreen({
     }
   }
 
+  async function handleSignOut() {
+    if (!canRunSignOut) {
+      return;
+    }
+
+    setSigningIn(true);
+    try {
+      if (typeof onSignOut === "function") {
+        await onSignOut({ baseUrl, authToken, orgId, sessionAuth });
+      }
+      setSessionAuth(null);
+      setSignInStatus(createConnectionStatus("success", "Signed out. Sign in again to continue."));
+      setConnectionStatus(createConnectionStatus());
+    } finally {
+      setSigningIn(false);
+    }
+  }
+
   return (
     <KeyboardAvoidingView
       style={styles.screen}
@@ -246,10 +279,29 @@ export function BackendConfigScreen({
           value={authToken}
         />
         <Text style={styles.note}>
-          {resolveSessionToken(sessionAuth)
-            ? "Session is active. You can still edit the access code for fallback access."
-            : "Access code is used for direct token auth and session sign-in."}
+          {hasSession
+            ? "Session is active."
+            : "Enter your access code and sign in to start a secure session."}
         </Text>
+
+        <View style={styles.sessionRow}>
+          <Text style={styles.sessionText}>
+            {hasSession ? "Session status: Active" : "Session status: Not signed in"}
+          </Text>
+          {hasSession ? (
+            <Pressable
+              disabled={!canRunSignOut}
+              onPress={handleSignOut}
+              style={({ pressed }) => [
+                styles.sessionAction,
+                !canRunSignOut && styles.buttonDisabled,
+                pressed && styles.buttonPressed
+              ]}
+            >
+              <Text style={styles.sessionActionText}>Sign Out</Text>
+            </Pressable>
+          ) : null}
+        </View>
 
         <Pressable
           disabled={!canRunSignIn}
@@ -261,7 +313,7 @@ export function BackendConfigScreen({
           ]}
         >
           <Text style={styles.tertiaryButtonText}>
-            {signingIn ? "Signing In..." : "Sign In Session (Beta)"}
+            {signingIn ? "Signing In..." : "Sign In"}
           </Text>
         </Pressable>
 
@@ -541,6 +593,30 @@ const styles = StyleSheet.create({
     marginTop: 12,
     lineHeight: 18
   },
+  sessionRow: {
+    marginTop: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between"
+  },
+  sessionText: {
+    color: COLORS.ink,
+    fontSize: 12,
+    fontWeight: "600"
+  },
+  sessionAction: {
+    borderColor: COLORS.line,
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    backgroundColor: "#ffffff"
+  },
+  sessionActionText: {
+    color: COLORS.ink,
+    fontSize: 12,
+    fontWeight: "700"
+  },
   successBanner: {
     marginTop: 10,
     borderRadius: 8,
@@ -668,6 +744,28 @@ function normalizeSessionAuth(value) {
 
 function resolveSessionToken(sessionAuth) {
   return sanitizeString(sessionAuth?.accessToken, "");
+}
+
+function resolveSaveHint({
+  validationError,
+  requiresConnectionCheck,
+  hasValidConnection,
+  hasSignInPrereq,
+  requiresSessionForStandardFlow
+}) {
+  if (validationError) {
+    return "";
+  }
+
+  if (!hasSignInPrereq && requiresSessionForStandardFlow) {
+    return "Sign in before saving and continuing.";
+  }
+
+  if (requiresConnectionCheck && !hasValidConnection) {
+    return "Run Connection Check before saving.";
+  }
+
+  return "";
 }
 
 function sanitizeString(value, fallback) {

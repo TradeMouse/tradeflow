@@ -4,7 +4,7 @@ const STORAGE_KEY = "tradeflow_mobile_backend_config_v1";
 
 export const DEFAULT_BACKEND_CONFIG = Object.freeze({
   baseUrl: "http://localhost:4180",
-  authToken: "dev-local-token",
+  authToken: "",
   orgId: "org-demo",
   sessionAuth: null
 });
@@ -46,7 +46,7 @@ export function resolveAuthToken(config) {
     return sessionToken;
   }
 
-  return sanitizeString(config?.authToken, DEFAULT_BACKEND_CONFIG.authToken);
+  return sanitizeString(config?.authToken, "");
 }
 
 function normalizeSessionAuth(value) {

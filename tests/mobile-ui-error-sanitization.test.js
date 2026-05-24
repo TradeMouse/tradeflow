@@ -49,3 +49,12 @@ test("uses setup-specific fallback for connection-check context", () => {
 
   assert.equal(message, "Couldn't verify setup. Check your info and try again.");
 });
+
+test("maps expired session errors to re-sign-in guidance", () => {
+  const message = toUserFacingErrorMessage(
+    { name: "ApiError", status: 401, message: "Session expired. Please sign in again." },
+    { context: "jobs_list" }
+  );
+
+  assert.equal(message, "Your session expired. Sign in again to continue.");
+});
