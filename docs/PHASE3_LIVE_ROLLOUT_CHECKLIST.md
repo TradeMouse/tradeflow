@@ -95,7 +95,8 @@ Rollback actions:
 - Set `TRADEFLOW_PROVIDER_STRICT_MODE=false` and redeploy.
 - Keep URL safety controls enabled.
 - Reduce/revert canary traffic.
-- Capture failing payload metadata/reasons for incident log and follow-up fixes.
+- Capture only sanitized failure metadata (request-id, route pattern, status, reason); do not share raw payloads or customer content.
+- Follow copy-safe incident hygiene from `docs/PHASE5_STEP2_RELIABILITY_RUNBOOKS.md`.
 
 ## 7) Phase 3 completion gates and remaining work
 

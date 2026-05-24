@@ -53,8 +53,10 @@ If `x-tradeflow-org` does not match the token org, request is denied.
 Auth hardening:
 
 - Default behavior is fail-closed: missing/invalid `TRADEFLOW_AUTH_TOKENS` does not authenticate protected endpoints.
-- Legacy shared dev-token fallback is disabled by default and can be enabled only in non-production with:
+- Legacy shared dev-token fallback is disabled by default and can be enabled only in explicit local development context:
   - `TRADEFLOW_AUTH_ALLOW_INSECURE_DEV_DEFAULTS=true`
+  - `TRADEFLOW_AUTH_INSECURE_DEV_LOCAL_CONTEXT=true`
+  - `NODE_ENV=development` (or `NODE_ENV=test` for isolated test contexts)
 - Keep insecure fallback disabled for shared/staging environments.
 
 ## API
@@ -273,7 +275,8 @@ See `docs/PHASE3_PROVIDER_SLO.md` for current SLO/error-budget policy.
 - `TRADEFLOW_BACKEND_STORAGE_COMPACTION_MAX_BYTES` (optional, default `5242880`)
 - `TRADEFLOW_REQUEST_BODY_LIMIT_BYTES` (optional, default `12000000`)
 - `TRADEFLOW_AUTH_TOKENS` (JSON object mapping token => orgId or `{orgId,userId}`; required by default in all environments unless insecure dev fallback is explicitly enabled)
-- `TRADEFLOW_AUTH_ALLOW_INSECURE_DEV_DEFAULTS` (optional, default `false`; non-production only opt-in for legacy shared dev tokens)
+- `TRADEFLOW_AUTH_ALLOW_INSECURE_DEV_DEFAULTS` (optional, default `false`; must be paired with local-context guard + `NODE_ENV=development|test` to enable legacy shared dev tokens)
+- `TRADEFLOW_AUTH_INSECURE_DEV_LOCAL_CONTEXT` (optional, default `false`; explicit local-only guard required with `TRADEFLOW_AUTH_ALLOW_INSECURE_DEV_DEFAULTS=true`)
 - `TRADEFLOW_BACKEND_TRANSCRIPT_POLICY` (optional, `scrubbed` default; set `store` only when explicitly needed)
 - `TRADEFLOW_BACKEND_ENCRYPTION_KEY` (optional; primary key used for encrypting all new/rewritten sensitive values)
 - `TRADEFLOW_BACKEND_ENCRYPTION_KEY_RING` (optional; previous keys used for decrypt-only migration reads)

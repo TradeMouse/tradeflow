@@ -52,9 +52,11 @@ const storageCompactionMaxBytes = readStorageCompactionLimit(
   5_242_880,
   { min: 1_024, max: 512_000_000 }
 );
-const productionMode = isProductionNodeEnv(process.env.NODE_ENV);
-const allowInsecureDevAuthDefaults = !productionMode
-  && readBooleanFlag(process.env.TRADEFLOW_AUTH_ALLOW_INSECURE_DEV_DEFAULTS);
+const allowInsecureDevAuthDefaults = shouldAllowInsecureDevAuthDefaults({
+  requested: readBooleanFlag(process.env.TRADEFLOW_AUTH_ALLOW_INSECURE_DEV_DEFAULTS),
+  localContext: readBooleanFlag(process.env.TRADEFLOW_AUTH_INSECURE_DEV_LOCAL_CONTEXT),
+  nodeEnv: process.env.NODE_ENV
+});
 const tokenMap = resolveAuthTokenMap(process.env.TRADEFLOW_AUTH_TOKENS, {
   allowInsecureDefaults: allowInsecureDevAuthDefaults
 });
@@ -1621,6 +1623,23 @@ function resolveAuthTokenMap(raw, { allowInsecureDefaults = false } = {}) {
 
 function isProductionNodeEnv(nodeEnv) {
   return sanitizeString(nodeEnv, 64)?.toLowerCase() === "production";
+}
+
+function isLocalDevelopmentNodeEnv(nodeEnv) {
+  const normalized = sanitizeString(nodeEnv, 64)?.toLowerCase();
+  return normalized === "development" || normalized === "test";
+}
+
+function shouldAllowInsecureDevAuthDefaults({ requested = false, localContext = false, nodeEnv } = {}) {
+  if (!requested || !localContext) {
+    return false;
+  }
+
+  if (isProductionNodeEnv(nodeEnv)) {
+    return false;
+  }
+
+  return isLocalDevelopmentNodeEnv(nodeEnv);
 }
 
 function normalizePrincipal(input) {

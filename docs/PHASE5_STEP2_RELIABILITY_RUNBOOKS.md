@@ -27,6 +27,7 @@ curl.exe -sS -D - -H "x-request-id: $RequestId" "$BaseUrl/health"
 - Full auth/session headers (`Authorization`, `Cookie`, `Set-Cookie`, `x-api-key`).
 - Direct customer identifiers (name, phone, email, address, account-linked job IDs).
 - Message body content and raw transcript snippets.
+- Raw request/response bodies from incident probes unless fields are explicitly sanitized to reason/status metadata only.
 - Full media URLs (especially signed URLs) or blob/object store links.
 - Host-specific local file paths and usernames unless that exact path is required for root cause.
 
@@ -50,13 +51,25 @@ $safeHeaders = $rawHeaders `
   -replace '(?im)^Cookie:\s*.+$', 'Cookie: <redacted>'
 ```
 
+```powershell
+# Share only sanitized incident metadata (reason/status/request-id), never full payload bodies.
+$safeIncident = [ordered]@{
+  requestId = $RequestId
+  route = "POST /api/providers/transcribe"
+  statusCode = 503
+  reason = "provider_unavailable"
+  org = "<redacted-org>"
+}
+$safeIncident | ConvertTo-Json -Depth 4
+```
+
 ### Pre-share checklist (60 seconds)
 
 1. Remove tokens/keys/cookies from commands, headers, screenshots, and logs.
 2. Replace customer identifiers, message text, and transcript content with placeholders.
 3. Replace full media URLs and machine-specific paths with `<redacted-url>` and `<redacted-path>`.
 4. Confirm at least one correlation handle remains (`x-tradeflow-request-id`, UTC timestamp, route pattern, status code).
-5. Confirm the shared snippet reproduces the issue without exposing sensitive data.
+5. Confirm shared snippets include only route/status/reason/request-id metadata (no raw payloads or customer content).
 
 ## Reliability Metrics Gate (coding slice command path)
 

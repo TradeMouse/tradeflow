@@ -37,6 +37,12 @@ Runtime/manual Android evidence is not attached in this closeout pass; capture f
 
 ## Runtime/Manual Evidence Status
 
-- Not attached in this closeout document.
-- Follow-up needed: run Android runtime evidence capture for managed/default profile flow and admin custom profile flow, then append artifact paths and pass/fail notes.
+### Runtime Follow-up - 2026-05-23
+
+- Evidence root: `C:\Users\Nick\Documents\tradeflow\tmp\slicef-followup-20260523-213551`.
+- Partial artifacts captured: `step0-20260523-215342.png`, `step0-20260523-215342.xml`, `step1-command-meta.log`, `step1-android-launch.out.log`, `step1-android-launch.err.log`, `step1b-command-meta.log`, `step1b-android-launch.out.log`, `step1b-android-launch.err.log`.
+- Step 1 (multi-org/shared-device replay-protection runtime capture): `Not completed`.
+- Step 2 (Slice F managed-default vs enterprise-custom admin-gated profile-flow capture): `Not completed`.
+- Blocker classification for Step 1 and Step 2: emulator/runtime continuity instability.
+- Runtime follow-up log note: `step1-android-launch.out.log` records Stage 4 `TCP_443_FAILURE` before offline fallback launch continuation; `step1b` rerun logs are empty and do not provide usable Step 1/2 capture evidence.
 - iOS remains deferred by project scope.

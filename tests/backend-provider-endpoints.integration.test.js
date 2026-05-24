@@ -1266,25 +1266,104 @@ test("non-production mode does not allow dev token fallback when auth token map 
   }
 });
 
-test("non-production mode allows explicit insecure dev token fallback opt-in", async () => {
-  const backend = await startBackend({
-    envOverrides: {
-      TRADEFLOW_AUTH_TOKENS: "",
-      TRADEFLOW_AUTH_ALLOW_INSECURE_DEV_DEFAULTS: "true"
+test("insecure dev token fallback is denied outside explicit local development context", async () => {
+  const deniedScenarios = [
+    {
+      name: "missing local-context guard",
+      envOverrides: {
+        NODE_ENV: "development",
+        TRADEFLOW_AUTH_TOKENS: "",
+        TRADEFLOW_AUTH_ALLOW_INSECURE_DEV_DEFAULTS: "true",
+        TRADEFLOW_AUTH_INSECURE_DEV_LOCAL_CONTEXT: "false"
+      }
+    },
+    {
+      name: "missing development node env",
+      envOverrides: {
+        TRADEFLOW_AUTH_TOKENS: "",
+        TRADEFLOW_AUTH_ALLOW_INSECURE_DEV_DEFAULTS: "true",
+        TRADEFLOW_AUTH_INSECURE_DEV_LOCAL_CONTEXT: "true"
+      }
+    },
+    {
+      name: "non-local staging node env",
+      envOverrides: {
+        NODE_ENV: "staging",
+        TRADEFLOW_AUTH_TOKENS: "",
+        TRADEFLOW_AUTH_ALLOW_INSECURE_DEV_DEFAULTS: "true",
+        TRADEFLOW_AUTH_INSECURE_DEV_LOCAL_CONTEXT: "true"
+      }
+    },
+    {
+      name: "production node env",
+      envOverrides: {
+        NODE_ENV: "production",
+        TRADEFLOW_AUTH_TOKENS: "",
+        TRADEFLOW_AUTH_ALLOW_INSECURE_DEV_DEFAULTS: "true",
+        TRADEFLOW_AUTH_INSECURE_DEV_LOCAL_CONTEXT: "true"
+      }
     }
-  });
+  ];
 
-  try {
-    const response = await fetch(`${backend.baseUrl}/api/jobs`, {
-      method: "GET",
-      headers: authHeaders()
+  for (const scenario of deniedScenarios) {
+    const backend = await startBackend({
+      envOverrides: scenario.envOverrides
     });
 
-    assert.equal(response.status, 200);
-    const body = await response.json();
-    assert.ok(Array.isArray(body.jobs));
-  } finally {
-    await backend.stop();
+    try {
+      const response = await fetch(`${backend.baseUrl}/api/jobs`, {
+        method: "GET",
+        headers: authHeaders()
+      });
+
+      assert.equal(response.status, 401, scenario.name);
+      const body = await response.json();
+      assert.match(body.error, /Invalid bearer token/, scenario.name);
+    } finally {
+      await backend.stop();
+    }
+  }
+});
+
+test("insecure dev token fallback allows explicit local development opt-in", async () => {
+  const allowedScenarios = [
+    {
+      name: "development",
+      envOverrides: {
+        NODE_ENV: "development",
+        TRADEFLOW_AUTH_TOKENS: "",
+        TRADEFLOW_AUTH_ALLOW_INSECURE_DEV_DEFAULTS: "true",
+        TRADEFLOW_AUTH_INSECURE_DEV_LOCAL_CONTEXT: "true"
+      }
+    },
+    {
+      name: "test",
+      envOverrides: {
+        NODE_ENV: "test",
+        TRADEFLOW_AUTH_TOKENS: "",
+        TRADEFLOW_AUTH_ALLOW_INSECURE_DEV_DEFAULTS: "true",
+        TRADEFLOW_AUTH_INSECURE_DEV_LOCAL_CONTEXT: "true"
+      }
+    }
+  ];
+
+  for (const scenario of allowedScenarios) {
+    const backend = await startBackend({
+      envOverrides: scenario.envOverrides
+    });
+
+    try {
+      const response = await fetch(`${backend.baseUrl}/api/jobs`, {
+        method: "GET",
+        headers: authHeaders()
+      });
+
+      assert.equal(response.status, 200, scenario.name);
+      const body = await response.json();
+      assert.ok(Array.isArray(body.jobs), scenario.name);
+    } finally {
+      await backend.stop();
+    }
   }
 });
 
