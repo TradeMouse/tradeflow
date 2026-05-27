@@ -69,9 +69,10 @@ export class JournalBackedJobStore {
 
     const key = this.#helpers.recordKey(orgId, id);
     const record = this.#records.get(key);
+    const matchesRequest = record && record.orgId === orgId && record.job?.id === id;
 
     return {
-      job: record ? this.#clone(record.job) : null,
+      job: matchesRequest ? this.#clone(record.job) : null,
       persistence: this.#clone(this.#lastPersistence)
     };
   }
@@ -141,8 +142,11 @@ export class JournalBackedJobStore {
   #validateUpsert(orgId, normalizedJob) {
     const key = this.#helpers.recordKey(orgId, normalizedJob.id);
     const existing = this.#records.get(key);
+    const matchingExisting = existing && existing.orgId === orgId && existing.job?.id === normalizedJob.id
+      ? existing
+      : null;
 
-    if (!existing && normalizedJob.status !== "draft") {
+    if (!matchingExisting && normalizedJob.status !== "draft") {
       return {
         ok: false,
         result: {
@@ -154,13 +158,16 @@ export class JournalBackedJobStore {
       };
     }
 
-    if (existing && !this.#helpers.isValidStatusTransition(existing.job.status, normalizedJob.status)) {
+    if (
+      matchingExisting
+      && !this.#helpers.isValidStatusTransition(matchingExisting.job.status, normalizedJob.status)
+    ) {
       return {
         ok: false,
         result: {
           ok: false,
           status: 409,
-          error: `Invalid status transition: ${existing.job.status} -> ${normalizedJob.status}`,
+          error: `Invalid status transition: ${matchingExisting.job.status} -> ${normalizedJob.status}`,
           persistence: this.#clone(this.#lastPersistence)
         }
       };
