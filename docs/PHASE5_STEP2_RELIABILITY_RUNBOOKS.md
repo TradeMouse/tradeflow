@@ -1,6 +1,6 @@
 # PHASE 5 STEP 2 RELIABILITY RUNBOOKS
 
-Updated: 2026-05-20  
+Updated: 2026-05-27  
 Service: `tradeflow-backend` (`http://localhost:4180` by default)
 
 ## Quick Setup (copy/paste)
@@ -86,6 +86,17 @@ C:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/back
 ```
 
 Expected gate coverage includes `/health`, `/health/ready`, `/metrics`, and request-id header behavior (`x-request-id` -> `x-tradeflow-request-id`).
+
+Latest execution evidence (2026-05-27):
+
+- Baseline command: `C:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd run reliability:metrics-gate`
+- Baseline result: `PASS` (`Required checks failed: 0/4`)
+- Enforced-threshold command:
+  - `set TRADEFLOW_METRICS_GATE_HTTP_5XX_RATE_MAX=0.01`
+  - `C:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd run reliability:metrics-gate`
+- Enforced-threshold result: `PASS` (`Required checks failed: 0/5`, including `http 5xx rate <= 1.00%`)
+- Scope: local backend runtime (`http://127.0.0.1:4180`) with org scope `org-demo`
+- Notes: threshold parser treats values `<=1` as ratio, so `0.01` represents `1.00%`.
 
 ---
 

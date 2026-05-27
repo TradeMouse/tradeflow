@@ -1,6 +1,6 @@
 # NEXT STEPS
 
-Updated: 2026-05-23
+Updated: 2026-05-27
 Project root: `C:\Users\Nick\Documents\tradeflow`
 
 ## Goal
@@ -218,6 +218,10 @@ Environment notes for future Android reruns (not blockers for current closeout):
 - Add structured logs, correlation IDs, and metrics.
 - Progress (2026-05-18): backend now emits structured JSON logs, request correlation IDs (`x-tradeflow-request-id`), and `GET /metrics` telemetry for HTTP/provider/send behavior with integration coverage.
 - Progress (2026-05-20): added reliability threshold automation gate (`npm run reliability:metrics-gate`), backend gate test coverage (`tests/backend-reliability-metrics-gate.test.js`), and runbooks for provider/storage/send failures (`docs/PHASE5_STEP2_RELIABILITY_RUNBOOKS.md`).
+- Progress (2026-05-27): executed live local reliability gate smoke using backend `.env` and local backend runtime; `npm run reliability:metrics-gate` passed (`Required checks failed: 0/4`, gate `PASS`) with request scope `org-demo`.
+- Progress (2026-05-27): enforced HTTP 5xx gate threshold at 1.00% via `TRADEFLOW_METRICS_GATE_HTTP_5XX_RATE_MAX=0.01`; rerun passed (`Required checks failed: 0/5`, gate `PASS`).
+- Progress (2026-05-27): executed authenticated send-path smoke and confirmed persisted delivery metadata remains visible after send (`sendStatus=sent`, `sendMethod=sms`, recipient persisted) with request-id correlation.
+- Progress (2026-05-27): executed redaction-hygiene drill against incident snippets and confirmed secret-bearing headers (`Authorization`, `Cookie`) are sanitized before share.
 - Progress (2026-05-20): hardened `/metrics` exposure with auth + org scope and removed wildcard CORS exposure on `/metrics`; request-id provenance now uses canonical server request ids with separate `x-tradeflow-client-request-id` preservation.
 - Progress (2026-05-20): closed remaining Step 2 medium findings by adding explicit structured-log allowlist/redaction guardrails and bounded unknown-route metrics cardinality controls with unit + integration regression coverage (`tests/backend-observability.test.js`, `tests/backend-provider-endpoints.integration.test.js`).
 - Progress (2026-05-20): completed incident redaction/comms hygiene runbook guidance with copy-safe command patterns and responder pre-share checklist (`docs/PHASE5_STEP2_RELIABILITY_RUNBOOKS.md`).
@@ -243,6 +247,8 @@ Step 2 follow-ups from security review (`docs/PHASE5_STEP2_SECURITY_REVIEW.md`):
 - Completed (2026-05-20): Android-first crash reporting + release versioning strategy is documented in `docs/PHASE5_STORE_READINESS_STRATEGY.md` (provider recommendation, rollout telemetry gates, semver/versionCode policy, and runbook hooks).
 - Execution attempts (2026-05-20): Android internal EAS evidence progressed. Build now succeeds with IPv4-first DNS (`NODE_OPTIONS=--dns-result-order=ipv4first`) and produced build ID `1c3c68f5-9c7e-461c-80bb-33bcf902ce24` (artifact metadata in `tmp/eas-build-view-20260520-134653.json`). Submit remained blocked at that time because Google Play service-account credentials were not yet preconfigured for non-interactive EAS submit (`tmp/eas-android-submit-buildid-ipv4-20260520-134621.log`).
 - Execution update (2026-05-26): service-account credentials are now configured and non-interactive EAS build+submit flow is wired. Android app-bundle build succeeded (`7964c527-571b-4377-b11b-30952c59d56f`) and submission job was created (`8fbdbaa4-120c-47db-bf45-417493a474dd`), but Google Play rejected automated submission because this app has not had its first manual Play Console upload yet (expected Play API first-submission limitation).
+- Execution update (2026-05-27): local preflight path is now validated end-to-end for submit credentials. `apps/mobile/eas.json` resolves `./credentials/google-play-service-account.json`, and the service-account file has been staged at `apps/mobile/credentials/google-play-service-account.json` (gitignored) for non-interactive submit use after first manual Play upload.
+- Execution update (2026-05-27): CI governance automation for required status-check enforcement remains blocked in this local environment because `gh` is not installed; required checks must be set in GitHub branch-protection UI (or rerun automation after `gh` install/auth).
 - Immediate unblock: perform one manual first upload/release setup in Google Play Console (Internal track is sufficient), then rerun scripted EAS submit path.
 - Runbook: `docs/PHASE5_PLAY_FIRST_SUBMISSION_RUNBOOK.md`
 - iOS disclosure submission/runtime scope remains paused and deferred until after Android rollout/release.
