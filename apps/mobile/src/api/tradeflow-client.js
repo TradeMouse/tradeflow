@@ -16,6 +16,7 @@ export function createTradeflowClient(config) {
     ? config.onSessionAuthChanged
     : null;
   let sessionAuth = normalizeSessionAuth(config?.sessionAuth);
+  let sessionAuthRequired = Boolean(sessionAuth);
   let refreshInFlight = null;
 
   async function request(path, options = {}) {
@@ -258,6 +259,10 @@ export function createTradeflowClient(config) {
       return sessionToken;
     }
 
+    if (sessionAuthRequired) {
+      return "";
+    }
+
     return fallbackAuthToken;
   }
 
@@ -385,6 +390,9 @@ export function createTradeflowClient(config) {
 
   function applySessionAuth(nextSessionAuth) {
     sessionAuth = normalizeSessionAuth(nextSessionAuth);
+    if (sessionAuth) {
+      sessionAuthRequired = true;
+    }
     notifySessionAuthChanged(sessionAuth);
     return sessionAuth ? { ...sessionAuth } : null;
   }
