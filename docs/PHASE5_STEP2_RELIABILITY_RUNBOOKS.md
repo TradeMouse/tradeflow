@@ -98,6 +98,40 @@ Latest execution evidence (2026-05-27):
 - Scope: local backend runtime (`http://127.0.0.1:4180`) with org scope `org-demo`
 - Notes: threshold parser treats values `<=1` as ratio, so `0.01` represents `1.00%`.
 
+### Recurring reliability snapshot report automation
+
+Run from repo root:
+
+```powershell
+C:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd run reliability:metrics-report
+```
+
+Or from backend app scope:
+
+```powershell
+C:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/backend run reliability:metrics-report
+```
+
+Default output artifacts are written to:
+
+- `tmp/reliability-reports/reliability-report-<timestamp>.json`
+- `tmp/reliability-reports/reliability-report-<timestamp>.md`
+
+Useful environment overrides:
+
+- `TRADEFLOW_METRICS_REPORT_URL` (default `http://127.0.0.1:4180/metrics`)
+- `TRADEFLOW_METRICS_REPORT_HEALTH_URL` (default derived from metrics URL origin + `/health`)
+- `TRADEFLOW_METRICS_REPORT_READY_URL` (default derived from metrics URL origin + `/health/ready`)
+- `TRADEFLOW_METRICS_REPORT_TOKEN` / `TRADEFLOW_METRICS_REPORT_ORG_ID`
+- `TRADEFLOW_METRICS_REPORT_OUTPUT_DIR`
+- `TRADEFLOW_METRICS_REPORT_FAIL_ON_BREACH=true` (optional non-zero exit when required KPI checks breach thresholds)
+- Optional thresholds (report-specific or gate-compatible aliases):  
+  `TRADEFLOW_METRICS_REPORT_TRANSCRIPTION_FALLBACK_RATE_MAX`,  
+  `TRADEFLOW_METRICS_REPORT_TRANSCRIPTION_FAILURE_RATE_MAX`,  
+  `TRADEFLOW_METRICS_REPORT_EXTRACTION_FAILURE_RATE_MAX`,  
+  `TRADEFLOW_METRICS_REPORT_SEND_SUCCESS_RATE_MIN`,  
+  `TRADEFLOW_METRICS_REPORT_HTTP_5XX_RATE_MAX`
+
 ---
 
 ## 1) Provider outages or degradation

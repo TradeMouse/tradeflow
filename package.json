@@ -8,7 +8,7 @@
     "start:backend": "node apps/backend/src/server.js",
     "test": "node --test",
     "test:coverage": "node scripts/ci/run-test-coverage.mjs",
-    "test:backend": "npm run test -- tests/backend-observability.test.js tests/backend-provider-endpoints.integration.test.js tests/backend-reliability-metrics-gate.test.js tests/backend-provider-pipeline.test.js tests/http-job-repository.test.js tests/http-provider-clients.test.js tests/persistent-repository.integration.test.js",
+    "test:backend": "npm run test -- tests/backend-observability.test.js tests/backend-provider-endpoints.integration.test.js tests/backend-reliability-metrics-gate.test.js tests/backend-reliability-metrics-report.test.js tests/backend-provider-pipeline.test.js tests/http-job-repository.test.js tests/http-provider-clients.test.js tests/persistent-repository.integration.test.js",
     "test:mobile": "npm run test -- tests/mobile-create-job-draft.test.js tests/mobile-delivery-metadata.test.js tests/mobile-job-editing.test.js tests/mobile-tradeflow-client.test.js tests/mobile-ui-error-sanitization.test.js",
     "test:provider-contract": "npm run test -- tests/provider-phase3-contract.test.js",
     "test:smoke": "npm run test -- tests/use-cases.test.js tests/repository-config.test.js tests/adapters.test.js",
@@ -16,6 +16,7 @@
     "typecheck": "node scripts/ci/check-syntax.mjs",
     "provider:dry-run": "node apps/backend/scripts/provider-rollout-dry-run.mjs",
     "provider:slo-probe": "node apps/backend/scripts/provider-slo-probe.mjs",
-    "reliability:metrics-gate": "node apps/backend/scripts/reliability-metrics-gate.mjs"
+    "reliability:metrics-gate": "node apps/backend/scripts/reliability-metrics-gate.mjs",
+    "reliability:metrics-report": "node apps/backend/scripts/reliability-metrics-report.mjs"
   }
 }
