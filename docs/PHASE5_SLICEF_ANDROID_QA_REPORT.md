@@ -1,13 +1,13 @@
 # Slice F Android QA and Closeout Report
 
-Date: 2026-05-23
+Date: 2026-05-23 (updated 2026-05-26)
 Scope: Android-first Slice F closeout for admin deployment profiles plus T-231 security-mitigation continuation notes.
 
 ## Verdict
 
 Slice F is closed for Android-first implementation scope with automated verification references defined.
 
-Runtime/manual Android evidence is not attached in this closeout pass; capture follow-up is required before broader rollout evidence sign-off. iOS remains deferred.
+Runtime/manual Android evidence follow-up has now been captured for Step 1/Step 2 closeout notes below. iOS remains deferred.
 
 ## Implemented Scope
 
@@ -37,12 +37,24 @@ Runtime/manual Android evidence is not attached in this closeout pass; capture f
 
 ## Runtime/Manual Evidence Status
 
-### Runtime Follow-up - 2026-05-23
+### Runtime Follow-up - 2026-05-26
 
-- Evidence root: `C:\Users\Nick\Documents\tradeflow\tmp\slicef-followup-20260523-213551`.
-- Partial artifacts captured: `step0-20260523-215342.png`, `step0-20260523-215342.xml`, `step1-command-meta.log`, `step1-android-launch.out.log`, `step1-android-launch.err.log`, `step1b-command-meta.log`, `step1b-android-launch.out.log`, `step1b-android-launch.err.log`.
-- Step 1 (multi-org/shared-device replay-protection runtime capture): `Not completed`.
-- Step 2 (Slice F managed-default vs enterprise-custom admin-gated profile-flow capture): `Not completed`.
-- Blocker classification for Step 1 and Step 2: emulator/runtime continuity instability.
-- Runtime follow-up log note: `step1-android-launch.out.log` records Stage 4 `TCP_443_FAILURE` before offline fallback launch continuation; `step1b` rerun logs are empty and do not provide usable Step 1/2 capture evidence.
+- Primary evidence root: `C:\Users\Nick\Documents\tradeflow\tmp\slicef-followup-20260526-214431`.
+- Historical partial root (kept for traceability): `C:\Users\Nick\Documents\tradeflow\tmp\slicef-followup-20260523-213551`.
+- Step 1 (multi-org/shared-device replay-protection runtime capture): `Completed (deterministic runtime probe evidence)`.
+  - Evidence file: `step1-replay-protection-probe.json`.
+  - Result summary:
+    - transient queue entry exists before context switch (`pendingBeforeSwitch=true`);
+    - switching context (`org-a/session-a` -> `org-b/session-b`) clears queued operations (`removedCount=1`, `contextChanged=true`);
+    - repeating same context performs no further clear (`removedCount=0`, `contextChanged=false`).
+- Step 2 (Slice F managed-default vs enterprise-custom admin-gated profile-flow capture): `Completed (Android UI runtime evidence)`.
+  - Evidence files: `step2-home.png/xml`, `step2-managed-start.png/xml`, `step2-admin-unlocked.png/xml`, `step2-enterprise-selected.png/xml`, `step2-enterprise-advanced.png/xml`, `step2-meta.log`.
+  - Verified UI states:
+    - managed default copy visible;
+    - admin unlock state visible (`Admin Mode: Unlocked`);
+    - enterprise profile selected state visible;
+    - advanced enterprise settings visible (`Custom Server Address`, `Custom Workspace`, `Local Dev Loopback`).
+- Runtime continuity note:
+  - non-elevated runs in this environment can still hit Stage 4 `TCP_443_FAILURE` and unstable ADB continuity;
+  - final Step 2 evidence above was captured on a stabilized rerun.
 - iOS remains deferred by project scope.
