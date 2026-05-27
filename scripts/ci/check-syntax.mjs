@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readdirSync, statSync } from "node:fs";
+import { lstatSync, readdirSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
@@ -25,7 +25,12 @@ function walk(relativeDir) {
   for (const entry of entries) {
     const nextRelative = path.join(relativeDir, entry);
     const absolutePath = path.join(ROOT, nextRelative);
-    const stats = statSync(absolutePath);
+    const stats = lstatSync(absolutePath);
+
+    if (stats.isSymbolicLink()) {
+      continue;
+    }
+
     if (stats.isDirectory()) {
       walk(nextRelative);
       continue;
