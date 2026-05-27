@@ -46,6 +46,7 @@ export function JobDetailScreen({
   errorText,
   queueStatus,
   retryingOfflineQueue,
+  mediaBaseUrl,
   mediaHeaders,
   onBack,
   onRefresh,
@@ -102,12 +103,15 @@ export function JobDetailScreen({
       return null;
     }
 
+    const supportsMediaHeaders = isTrustedMediaUrl(latestPhoto.url, mediaBaseUrl);
     const headers =
-      mediaHeaders && typeof mediaHeaders === "object" ? { ...mediaHeaders } : undefined;
+      supportsMediaHeaders && mediaHeaders && typeof mediaHeaders === "object"
+        ? { ...mediaHeaders }
+        : undefined;
     return headers
       ? { uri: latestPhoto.url, headers }
       : { uri: latestPhoto.url };
-  }, [latestPhoto?.url, mediaHeaders]);
+  }, [latestPhoto?.url, mediaBaseUrl, mediaHeaders]);
 
   const retryableSend = isJobSendRetryable(editableJob);
   const canSend = canSendEstimate(editableJob);
@@ -799,6 +803,22 @@ function sanitizeString(value, fallback = "") {
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : fallback;
+}
+
+function isTrustedMediaUrl(photoUrl, mediaBaseUrl) {
+  const rawPhotoUrl = sanitizeString(photoUrl, "");
+  const rawMediaBaseUrl = sanitizeString(mediaBaseUrl, "");
+  if (!rawPhotoUrl || !rawMediaBaseUrl) {
+    return false;
+  }
+
+  try {
+    const photo = new URL(rawPhotoUrl);
+    const mediaBase = new URL(rawMediaBaseUrl);
+    return photo.origin === mediaBase.origin && photo.pathname.startsWith("/api/media/");
+  } catch {
+    return false;
+  }
 }
 
 const styles = StyleSheet.create({
