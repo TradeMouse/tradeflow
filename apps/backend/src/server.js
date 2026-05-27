@@ -715,6 +715,14 @@ async function handleJobSendRequest(request, response, { orgId, jobId, requestCo
     return;
   }
 
+  if (lookupResult.job.status !== "approved") {
+    writeJson(response, 409, {
+      error: `Job must be approved before send (current status: ${lookupResult.job.status})`,
+      persistence: lookupResult.persistence
+    });
+    return;
+  }
+
   const idempotencyKey = resolveSendIdempotencyKey(request, payload, {
     jobId,
     channel,
