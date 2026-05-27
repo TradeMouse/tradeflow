@@ -97,6 +97,12 @@ Latest execution evidence (2026-05-27):
 - Enforced-threshold result: `PASS` (`Required checks failed: 0/5`, including `http 5xx rate <= 1.00%`)
 - Scope: local backend runtime (`http://127.0.0.1:4180`) with org scope `org-demo`
 - Notes: threshold parser treats values `<=1` as ratio, so `0.01` represents `1.00%`.
+- Baseline snapshot automation result: `PASS` using `reliability:metrics-report`, artifacts:
+  - `tmp/reliability-reports/reliability-report-20260527-195742Z.json`
+  - `tmp/reliability-reports/reliability-report-20260527-195742Z.md`
+- Trend automation result: `STEADY` (latest vs previous snapshot), sample run:
+  - latest: `tmp/reliability-reports/reliability-report-20260527-195743Z.json`
+  - previous: `tmp/reliability-reports/reliability-report-20260527-195742Z.json`
 
 ### Recurring reliability snapshot report automation
 
@@ -131,6 +137,38 @@ Useful environment overrides:
   `TRADEFLOW_METRICS_REPORT_EXTRACTION_FAILURE_RATE_MAX`,  
   `TRADEFLOW_METRICS_REPORT_SEND_SUCCESS_RATE_MIN`,  
   `TRADEFLOW_METRICS_REPORT_HTTP_5XX_RATE_MAX`
+
+### Reliability trend comparison automation
+
+Compares latest vs previous reliability report JSON snapshots and emits:
+
+- `Status: REGRESSION | STEADY | IMPROVED | INSUFFICIENT_DATA`
+- KPI deltas (`latest - previous`) for:
+  - `sendSuccessRate`
+  - `transcriptionFallbackRate`
+  - `transcriptionFailureRate`
+  - `extractionFailureRate`
+  - `http5xxRate`
+
+Run from repo root:
+
+```powershell
+C:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd run reliability:metrics-trend
+```
+
+Or from backend app scope:
+
+```powershell
+C:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/backend run reliability:metrics-trend
+```
+
+Environment overrides:
+
+- `TRADEFLOW_METRICS_TREND_DIR` (default `tmp/reliability-reports`)
+- `TRADEFLOW_METRICS_TREND_LATEST_FILE` (optional explicit latest report file path)
+- `TRADEFLOW_METRICS_TREND_PREVIOUS_FILE` (optional explicit previous report file path)
+- `TRADEFLOW_METRICS_TREND_REGRESSION_TOLERANCE_PERCENT` (default `0.25`)
+- `TRADEFLOW_METRICS_TREND_FAIL_ON_REGRESSION` (default `false`; exits non-zero only when `true` and status is `REGRESSION`)
 
 ---
 

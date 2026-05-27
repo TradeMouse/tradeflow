@@ -326,6 +326,12 @@ Default backend URL: `http://localhost:4180`
 ## Handoff
 
 See `docs/NEXT_STEPS.md` for prioritized execution work (P0/P1), `docs/PHASE3_LIVE_ROLLOUT_CHECKLIST.md` for live credential rollout operations, and `docs/PHASE3_PROVIDER_SLO.md` for current provider SLO/error-budget policy.
+
+Phase 5 operational docs:
+
+- Store first-submit runbook: `docs/PHASE5_PLAY_FIRST_SUBMISSION_RUNBOOK.md`
+- CI governance fallback policy: `docs/PHASE5_CI_GOVERNANCE_FALLBACK.md`
+- Merge operator checklist (required while branch protection checks are unavailable): `docs/PHASE5_MERGE_OPERATOR_CHECKLIST.md`
 ## Phase 4 dual-blocker runtime update (T-144, 2026-05-17)
 
 - Stage 4 remains a non-elevated/sandbox first blocker (TCP_443_FAILURE) and now includes explicit host-context diagnostics and rerun guidance.

@@ -13,6 +13,7 @@
     "provider:dry-run": "node scripts/provider-rollout-dry-run.mjs",
     "provider:slo-probe": "node scripts/provider-slo-probe.mjs",
     "reliability:metrics-gate": "node scripts/reliability-metrics-gate.mjs",
-    "reliability:metrics-report": "node scripts/reliability-metrics-report.mjs"
+    "reliability:metrics-report": "node scripts/reliability-metrics-report.mjs",
+    "reliability:metrics-trend": "node scripts/reliability-metrics-trend.mjs"
   }
 }

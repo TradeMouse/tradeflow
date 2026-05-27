@@ -1,6 +1,6 @@
 # PHASE 5 Store Readiness Strategy (Android-first)
 
-Updated: 2026-05-20  
+Updated: 2026-05-27  
 Scope: Android rollout/release path now; iOS crash reporting and release operations are deferred until after Android rollout/release.
 
 ## 1) Crash reporting provider recommendation and rationale
@@ -153,6 +153,26 @@ Controls:
 - Google Play requires one manual first upload/submission before API-based submission can succeed.
 - Current Tradeflow status (2026-05-26): EAS build + submit automation is configured and functioning, but submit is blocked until this one-time manual Play Console step is completed.
 - After first manual submission is accepted in Play Console (Internal track is sufficient), resume non-interactive EAS submit as the default path.
+
+## 7) Step 4 docs pack requirements (store-readiness)
+
+The Step 4 operator docs pack is authoritative for manual first-upload execution:
+
+- `docs/PHASE5_PLAY_FIRST_SUBMISSION_RUNBOOK.md`
+
+Minimum Step 4 pack coverage:
+
+1. Version metadata verification points:
+   - source files (`apps/mobile/app.json`, `apps/mobile/package.json`)
+   - EAS build metadata
+   - Play Console release draft metadata
+2. Manual first-upload release-notes template:
+   - short changelog
+   - validation status
+   - known limitations
+   - rollback note
+3. Exact build-only command path:
+   - `C:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npx.cmd eas-cli build --platform android --profile playInternal --non-interactive --wait`
 
 ## Acceptance for this strategy slice
 

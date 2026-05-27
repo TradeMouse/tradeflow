@@ -1,6 +1,6 @@
 # PHASE 5 Play First Submission Runbook (Android)
 
-Updated: 2026-05-26  
+Updated: 2026-05-27  
 Scope: One-time Google Play first manual submission prerequisite, then return to scripted EAS submit flow.
 
 ## Why this exists
@@ -20,6 +20,56 @@ Current status: EAS build + submit automation is configured, but automated submi
 Before running EAS submit locally, place the downloaded key file at:
 
 - `apps/mobile/credentials/google-play-service-account.json` (gitignored)
+
+## Step 4 docs pack (version metadata + release notes + build path)
+
+### Version metadata verification checklist
+
+Verify these values before creating the release:
+
+1. Source config values:
+   - `apps/mobile/app.json` -> `expo.version` (store-facing version name).
+   - `apps/mobile/app.json` -> `expo.android.versionCode` (Play monotonic integer).
+   - `apps/mobile/app.json` -> `expo.ios.buildNumber` (track now for cross-platform parity; iOS release is deferred).
+   - `apps/mobile/package.json` -> `version` matches `expo.version`.
+2. EAS build metadata:
+   - Open the target build in Expo and confirm the build is associated with the intended version/versionCode.
+3. Play Console release form:
+   - In Internal testing release draft, confirm uploaded artifact version name and version code match source config.
+
+### Manual first-upload release-notes template
+
+Use this as the release notes body for the one-time manual Internal testing upload:
+
+```text
+Release: tradeflow <versionName> (<versionCode>)
+Scope: First manual Internal testing upload to unlock API-based submit flow.
+
+What changed
+- Initial Android internal-test candidate upload.
+- Baseline reliability and governance documentation updated.
+
+Validation status
+- Automated backend/mobile test suites: <pass/fail + date>
+- Manual runtime checks: <completed/pending + note>
+
+Known limitations
+- <list any open blockers or write "None">
+
+Rollback
+- Halt rollout in Internal testing and keep previous tester build active.
+```
+
+### Build-only command path (run when account/runtime is ready)
+
+From `C:\Users\Nick\Documents\tradeflow`:
+
+```powershell
+$env:EXPO_TOKEN = "<expo_token>"
+C:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npx.cmd eas-cli build --platform android --profile playInternal --non-interactive --wait
+```
+
+This command is documented as the next build-only path; it is not executed by this document update.
 
 ## One-time manual Play Console steps
 
