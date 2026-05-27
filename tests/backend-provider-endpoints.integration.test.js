@@ -651,6 +651,38 @@ test("send endpoint denies cross-org access", async () => {
   }
 });
 
+test("send endpoint rejects send attempts for jobs that are not approved", async () => {
+  const job = makeJob("job-send-not-approved", { status: "draft" });
+  const backend = await startBackend({ seedJobs: [job] });
+
+  try {
+    const response = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(job.id)}/send`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({
+        channel: "sms",
+        recipient: "+15550002222",
+        message: "This should be blocked before approval."
+      })
+    });
+
+    assert.equal(response.status, 409);
+    const body = await response.json();
+    assert.match(body.error, /must be approved/i);
+
+    const findResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(job.id)}`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(findResponse.status, 200);
+    const findBody = await findResponse.json();
+    assert.equal(findBody.job?.status, "draft");
+    assert.equal(findBody.job?.delivery, null);
+  } finally {
+    await backend.stop();
+  }
+});
+
 test("send endpoint persists delivery metadata on the job record", async () => {
   const job = makeJob("job-send-happy-path", { status: "approved" });
   const backend = await startBackend({ seedJobs: [job] });
