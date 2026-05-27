@@ -443,6 +443,41 @@ test("auth refresh rotates session tokens and enforces token validity", async ()
   }
 });
 
+test("auth sign-in reuses active session for the same principal", async () => {
+  const backend = await startBackend();
+
+  try {
+    const payload = {
+      accessCode: "dev-local-token",
+      orgId: "org-demo"
+    };
+    const firstResponse = await fetch(`${backend.baseUrl}/api/auth/sign-in`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(payload)
+    });
+    assert.equal(firstResponse.status, 200);
+    const firstBody = await firstResponse.json();
+
+    const secondResponse = await fetch(`${backend.baseUrl}/api/auth/session/sign-in`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(payload)
+    });
+    assert.equal(secondResponse.status, 200);
+    const secondBody = await secondResponse.json();
+
+    assert.equal(secondBody.session?.accessToken, firstBody.session?.accessToken);
+    assert.equal(secondBody.session?.refreshToken, firstBody.session?.refreshToken);
+  } finally {
+    await backend.stop();
+  }
+});
+
 test("auth session endpoints enforce org scope and expiration checks", async () => {
   const backend = await startBackend({
     envOverrides: {

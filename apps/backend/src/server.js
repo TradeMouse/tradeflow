@@ -1797,6 +1797,7 @@ function resolveRequestOrg(request, tokenOrgId) {
 function createSessionStore({ accessTtlMs, refreshTtlMs }) {
   const accessSessions = new Map();
   const refreshSessions = new Map();
+  const principalSessions = new Map();
 
   function purgeExpiredSessions(now = Date.now()) {
     for (const [token, session] of accessSessions.entries()) {
@@ -1807,8 +1808,7 @@ function createSessionStore({ accessTtlMs, refreshTtlMs }) {
 
     for (const [token, session] of refreshSessions.entries()) {
       if (session.refreshExpiresAtMs <= now) {
-        refreshSessions.delete(token);
-        accessSessions.delete(session.accessToken);
+        deleteSession(session);
       }
     }
   }
@@ -1829,7 +1829,27 @@ function createSessionStore({ accessTtlMs, refreshTtlMs }) {
     };
   }
 
+  function getPrincipalSessionKey(principal) {
+    return `${principal.orgId}::${principal.userId}`;
+  }
+
+  function deleteSession(session) {
+    accessSessions.delete(session.accessToken);
+    refreshSessions.delete(session.refreshToken);
+    principalSessions.delete(getPrincipalSessionKey(session.principal));
+  }
+
   function upsertSession(principal, now = Date.now()) {
+    const principalKey = getPrincipalSessionKey(principal);
+    const existingSession = principalSessions.get(principalKey);
+    if (existingSession && existingSession.refreshExpiresAtMs > now) {
+      return existingSession;
+    }
+
+    if (existingSession) {
+      deleteSession(existingSession);
+    }
+
     const session = {
       principal: {
         orgId: principal.orgId,
@@ -1842,6 +1862,7 @@ function createSessionStore({ accessTtlMs, refreshTtlMs }) {
     };
     accessSessions.set(session.accessToken, session);
     refreshSessions.set(session.refreshToken, session);
+    principalSessions.set(principalKey, session);
     return session;
   }
 
@@ -1862,8 +1883,7 @@ function createSessionStore({ accessTtlMs, refreshTtlMs }) {
       }
 
       if (session.accessExpiresAtMs <= Date.now()) {
-        accessSessions.delete(session.accessToken);
-        refreshSessions.delete(session.refreshToken);
+        deleteSession(session);
         return {
           ok: false,
           reason: "expired"
@@ -1886,8 +1906,7 @@ function createSessionStore({ accessTtlMs, refreshTtlMs }) {
       }
 
       if (session.refreshExpiresAtMs <= Date.now()) {
-        refreshSessions.delete(session.refreshToken);
-        accessSessions.delete(session.accessToken);
+        deleteSession(session);
         return {
           ok: false,
           reason: "expired"
@@ -1901,8 +1920,7 @@ function createSessionStore({ accessTtlMs, refreshTtlMs }) {
         };
       }
 
-      refreshSessions.delete(session.refreshToken);
-      accessSessions.delete(session.accessToken);
+      deleteSession(session);
       const nextSession = upsertSession(session.principal);
       return {
         ok: true,
