@@ -115,8 +115,7 @@ function buildCreateJobDraft(intake, options = {}) {
   const location = sanitizeString(source.customerAddress, "");
   const summary = buildDraftSummary({
     urgency,
-    scopeNotes,
-    location
+    scopeNotes
   });
 
   return {
@@ -184,14 +183,11 @@ function resolveDraftId(options, nowIso) {
   return `mobile-draft-${nowIso.replace(/[^0-9]/g, "").slice(0, 14)}-${suffix}`;
 }
 
-function buildDraftSummary({ urgency, scopeNotes, location }) {
+function buildDraftSummary({ urgency, scopeNotes }) {
   const parts = [];
   const urgencyLabel = urgencyToLabel(urgency);
   if (urgencyLabel) {
     parts.push(`Urgency: ${urgencyLabel}`);
-  }
-  if (location) {
-    parts.push(`Location: ${location}`);
   }
   if (scopeNotes) {
     parts.push(`Scope: ${scopeNotes}`);
