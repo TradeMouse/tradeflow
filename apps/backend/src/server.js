@@ -75,6 +75,16 @@ const sessionStore = createSessionStore({
   refreshTtlMs: sessionRefreshTtlMs
 });
 const providerPipeline = createProviderPipeline({ env: process.env, fetchImpl: globalThis.fetch });
+const providerRequestLimiter = createProviderRequestLimiter({
+  maxRequests: readProviderRateLimit(process.env.TRADEFLOW_PROVIDER_RATE_LIMIT_REQUESTS, 20, {
+    min: 1,
+    max: 10_000
+  }),
+  windowMs: readProviderRateLimit(process.env.TRADEFLOW_PROVIDER_RATE_LIMIT_WINDOW_MS, 60_000, {
+    min: 1_000,
+    max: 86_400_000
+  })
+});
 const observability = createBackendObservability({
   logLevel: process.env.TRADEFLOW_BACKEND_LOG_LEVEL || process.env.TRADEFLOW_LOG_LEVEL || "info"
 });
@@ -488,6 +498,12 @@ async function handleProviderTranscriptionRequest(request, response, { requestCo
   }
 
   const providerStartedAt = observability.startTimer();
+  if (!providerRequestLimiter.allow({ orgId: orgResolution.orgId, capability: "transcription" })) {
+    writeJson(response, 429, {
+      error: "Provider transcription rate limit exceeded"
+    });
+    return;
+  }
 
   try {
     const result = await providerPipeline.transcribe({
@@ -551,6 +567,12 @@ async function handleProviderExtractionRequest(request, response, { requestConte
   }
 
   const providerStartedAt = observability.startTimer();
+  if (!providerRequestLimiter.allow({ orgId: orgResolution.orgId, capability: "extraction" })) {
+    writeJson(response, 429, {
+      error: "Provider extraction rate limit exceeded"
+    });
+    return;
+  }
 
   try {
     const result = await providerPipeline.extract({
@@ -2387,6 +2409,48 @@ function sanitizeString(value, maxLength) {
     return String(value).slice(0, maxLength);
   }
   return null;
+}
+
+function readProviderRateLimit(value, fallback, { min, max } = {}) {
+  const parsed = Number.parseInt(String(value ?? "").trim(), 10);
+  if (!Number.isFinite(parsed)) {
+    return fallback;
+  }
+
+  if (Number.isFinite(min) && parsed < min) {
+    return min;
+  }
+  if (Number.isFinite(max) && parsed > max) {
+    return max;
+  }
+
+  return parsed;
+}
+
+function createProviderRequestLimiter({ maxRequests, windowMs }) {
+  const buckets = new Map();
+
+  return {
+    allow({ orgId, capability }) {
+      const normalizedOrg = sanitizeString(orgId, 128) || "unknown";
+      const normalizedCapability = sanitizeString(capability, 64) || "provider";
+      const now = Date.now();
+      const key = `${normalizedOrg}:${normalizedCapability}`;
+      const existing = buckets.get(key);
+
+      if (!existing || now >= existing.resetAt) {
+        buckets.set(key, { count: 1, resetAt: now + windowMs });
+        return true;
+      }
+
+      if (existing.count >= maxRequests) {
+        return false;
+      }
+
+      existing.count += 1;
+      return true;
+    }
+  };
 }
 
 function isValidStatusTransition(previousStatus, nextStatus) {

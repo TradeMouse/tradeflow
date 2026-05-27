@@ -1150,6 +1150,42 @@ test("provider endpoints fail fast in strict mode when extraction provider confi
   }
 });
 
+test("provider endpoints enforce per-org request rate limits", async () => {
+  const backend = await startBackend({
+    envOverrides: {
+      TRADEFLOW_PROVIDER_RATE_LIMIT_REQUESTS: "2",
+      TRADEFLOW_PROVIDER_RATE_LIMIT_WINDOW_MS: "60000"
+    }
+  });
+
+  try {
+    const first = await fetch(`${backend.baseUrl}/api/providers/transcribe`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ transcript: "first attempt" })
+    });
+    assert.equal(first.status, 200);
+
+    const second = await fetch(`${backend.baseUrl}/api/providers/transcribe`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ transcript: "second attempt" })
+    });
+    assert.equal(second.status, 200);
+
+    const third = await fetch(`${backend.baseUrl}/api/providers/transcribe`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ transcript: "third attempt" })
+    });
+    assert.equal(third.status, 429);
+    const thirdBody = await third.json();
+    assert.match(thirdBody.error, /rate limit exceeded/i);
+  } finally {
+    await backend.stop();
+  }
+});
+
 test("startup load is serialized so concurrent first requests preserve seeded and new jobs", async () => {
   const seedJob = makeJob("job-seeded");
   const backend = await startBackend({ seedJobs: [seedJob] });
