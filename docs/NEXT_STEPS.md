@@ -208,6 +208,7 @@ Environment notes for future Android reruns (not blockers for current closeout):
 - Add backend test job and mobile validation job.
 - Add provider contract test job and optional Node version matrix.
 - Progress (2026-05-17): baseline workflow expanded to `Node CI` with quality gates (`lint`, `typecheck`, coverage thresholds) plus split backend/mobile/provider jobs and Node `20`/`22` smoke matrix.
+- Progress (2026-05-26): hardened workflow determinism with explicit `npm ci` per job, npm cache via `actions/setup-node`, pinned coverage-gate runtime to Node `24.15.0`, and added a version-safe `scripts/ci/run-test-coverage.mjs` runner behind `npm run test:coverage` to avoid unsupported coverage-threshold flag failures on older Node runtimes.
 - Done when:
   - Every PR is blocked on quality gates.
   - CI output is segmented (core/web/backend/provider/mobile).
@@ -240,7 +241,10 @@ Step 2 follow-ups from security review (`docs/PHASE5_STEP2_SECURITY_REVIEW.md`):
 - Add mobile signing/release pipeline and app metadata.
 - Completed (2026-05-20): privacy/permission disclosure package for microphone, photo/camera, and customer/job data is documented in `docs/PHASE5_STORE_READINESS_DISCLOSURES.md` and linked from `apps/mobile/README.md`.
 - Completed (2026-05-20): Android-first crash reporting + release versioning strategy is documented in `docs/PHASE5_STORE_READINESS_STRATEGY.md` (provider recommendation, rollout telemetry gates, semver/versionCode policy, and runbook hooks).
-- Execution attempts (2026-05-20): Android internal EAS evidence progressed. Build now succeeds with IPv4-first DNS (`NODE_OPTIONS=--dns-result-order=ipv4first`) and produced build ID `1c3c68f5-9c7e-461c-80bb-33bcf902ce24` (artifact metadata in `tmp/eas-build-view-20260520-134653.json`). Submit remains blocked because Google Play service-account credentials are not yet preconfigured for non-interactive EAS submit (`tmp/eas-android-submit-buildid-ipv4-20260520-134621.log`).
+- Execution attempts (2026-05-20): Android internal EAS evidence progressed. Build now succeeds with IPv4-first DNS (`NODE_OPTIONS=--dns-result-order=ipv4first`) and produced build ID `1c3c68f5-9c7e-461c-80bb-33bcf902ce24` (artifact metadata in `tmp/eas-build-view-20260520-134653.json`). Submit remained blocked at that time because Google Play service-account credentials were not yet preconfigured for non-interactive EAS submit (`tmp/eas-android-submit-buildid-ipv4-20260520-134621.log`).
+- Execution update (2026-05-26): service-account credentials are now configured and non-interactive EAS build+submit flow is wired. Android app-bundle build succeeded (`7964c527-571b-4377-b11b-30952c59d56f`) and submission job was created (`8fbdbaa4-120c-47db-bf45-417493a474dd`), but Google Play rejected automated submission because this app has not had its first manual Play Console upload yet (expected Play API first-submission limitation).
+- Immediate unblock: perform one manual first upload/release setup in Google Play Console (Internal track is sufficient), then rerun scripted EAS submit path.
+- Runbook: `docs/PHASE5_PLAY_FIRST_SUBMISSION_RUNBOOK.md`
 - iOS disclosure submission/runtime scope remains paused and deferred until after Android rollout/release.
 - Done when (Android current slice):
   - Android artifacts are publishable to Play Internal Testing via the scripted EAS path.

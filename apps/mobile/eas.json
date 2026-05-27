@@ -8,12 +8,18 @@
       "android": {
         "buildType": "apk"
       }
+    },
+    "playInternal": {
+      "android": {
+        "buildType": "app-bundle"
+      }
     }
   },
   "submit": {
     "internal": {
       "android": {
-        "track": "internal"
+        "track": "internal",
+        "serviceAccountKeyPath": "./credentials/google-play-service-account.json"
       }
     }
   }

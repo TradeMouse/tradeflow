@@ -2,6 +2,7 @@ apps/backend/.env
 apps/mobile/.env
 apps/mobile/.env.local
 apps/mobile/.env.*.local
+apps/mobile/credentials/
 .env
 node_modules/
 apps/*/node_modules/

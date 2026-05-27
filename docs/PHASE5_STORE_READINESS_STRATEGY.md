@@ -148,6 +148,12 @@ Controls:
 - Use least-privilege scopes and rotate tokens on a fixed cadence (quarterly minimum) or immediately on suspected exposure.
 - Validate release scripts fail closed when required secrets are missing.
 
+## 6) Google Play first-submission prerequisite (Android)
+
+- Google Play requires one manual first upload/submission before API-based submission can succeed.
+- Current Tradeflow status (2026-05-26): EAS build + submit automation is configured and functioning, but submit is blocked until this one-time manual Play Console step is completed.
+- After first manual submission is accepted in Play Console (Internal track is sufficient), resume non-interactive EAS submit as the default path.
+
 ## Acceptance for this strategy slice
 
 - A single Android-first crash reporting provider is selected with clear rationale.
