@@ -99,18 +99,19 @@ export function JobDetailScreen({
   }, [job.photos]);
 
   const photoSource = useMemo(() => {
-    if (!latestPhoto?.url) {
+    const photoUrl = sanitizeString(latestPhoto?.url, "");
+    if (!isSafePhotoPreviewUrl(photoUrl, mediaBaseUrl)) {
       return null;
     }
 
-    const supportsMediaHeaders = isTrustedMediaUrl(latestPhoto.url, mediaBaseUrl);
+    const supportsMediaHeaders = isTrustedMediaUrl(photoUrl, mediaBaseUrl);
     const headers =
       supportsMediaHeaders && mediaHeaders && typeof mediaHeaders === "object"
         ? { ...mediaHeaders }
         : undefined;
     return headers
-      ? { uri: latestPhoto.url, headers }
-      : { uri: latestPhoto.url };
+      ? { uri: photoUrl, headers }
+      : { uri: photoUrl };
   }, [latestPhoto?.url, mediaBaseUrl, mediaHeaders]);
 
   const retryableSend = isJobSendRetryable(editableJob);
@@ -803,6 +804,20 @@ function sanitizeString(value, fallback = "") {
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : fallback;
+}
+
+
+function isSafePhotoPreviewUrl(photoUrl, mediaBaseUrl) {
+  if (!photoUrl) {
+    return false;
+  }
+
+  if (isTrustedMediaUrl(photoUrl, mediaBaseUrl)) {
+    return true;
+  }
+
+  const localUrlPattern = /^(file|content|ph|assets-library):/i;
+  return localUrlPattern.test(photoUrl);
 }
 
 function isTrustedMediaUrl(photoUrl, mediaBaseUrl) {
