@@ -1,6 +1,6 @@
 ﻿import { createServer } from "node:http";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createProviderPipeline, ProviderRequestError } from "./provider-pipeline.js";
@@ -1159,7 +1159,11 @@ class FileBackedJobStore {
       const temporaryPath = buildTemporaryStorePath(this.#filePath);
       try {
         await mkdir(dirname(this.#filePath), { recursive: true });
-        await writeFile(temporaryPath, JSON.stringify(payload, null, 2), "utf8");
+        const targetFileMode = await readStoreFileMode(this.#filePath);
+        await writeFile(temporaryPath, JSON.stringify(payload, null, 2), {
+          encoding: "utf8",
+          mode: targetFileMode
+        });
         await rename(temporaryPath, this.#filePath);
 
         return createPersistenceStatus({
@@ -2503,6 +2507,18 @@ function isStoreSnapshot(value) {
 
 function buildTemporaryStorePath(filePath) {
   return `${filePath}.tmp-${process.pid}-${Date.now()}`;
+}
+
+async function readStoreFileMode(filePath) {
+  try {
+    const existing = await stat(filePath);
+    return existing.mode & 0o777;
+  } catch (error) {
+    if (error && typeof error === "object" && error.code === "ENOENT") {
+      return 0o600;
+    }
+    throw error;
+  }
 }
 
 function buildCorruptStoreBackupPath(filePath) {
