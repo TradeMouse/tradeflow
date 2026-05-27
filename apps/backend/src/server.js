@@ -1363,7 +1363,7 @@ function readTranscriptPersistenceMode(value) {
   return normalized === "store" ? "store" : "scrubbed";
 }
 
-function hydratePersistedJob(rawJob, { encryptionKey, decryptionKeys }) {
+function hydratePersistedJob(rawJob, { encryptionKey, decryptionKeys, orgId, jobId }) {
   const job = rawJob && typeof rawJob === "object" ? clone(rawJob) : {};
   const encryptedFallback = {};
   let needsEncryptionRewrite = false;
@@ -1376,7 +1376,8 @@ function hydratePersistedJob(rawJob, { encryptionKey, decryptionKeys }) {
 
     const decrypted = decryptSensitiveFieldValue(currentValue, {
       encryptionKey,
-      decryptionKeys
+      decryptionKeys,
+      aad: buildSensitiveFieldAad({ orgId, jobId, fieldPath })
     });
     writeSensitiveField(job, fieldPath, decrypted.value);
 
@@ -1405,7 +1406,9 @@ function deserializePersistedRecord(entry, { encryptionKey, decryptionKeys }) {
 
   const hydrated = hydratePersistedJob(entry.job, {
     encryptionKey,
-    decryptionKeys
+    decryptionKeys,
+    orgId: sanitizeOrgId(entry.orgId),
+    jobId: sanitizeString(entry?.job?.id, 128) || ""
   });
   const orgId = sanitizeOrgId(entry.orgId);
   const sourceTranscript = sanitizeString(hydrated.job?.rawTranscript, 16_000) || "";
@@ -1445,7 +1448,13 @@ function serializeRecordForPersistence(record, encryptionKey) {
       continue;
     }
 
-    const persistedValue = encryptSensitiveFieldValue(currentValue, encryptionKey);
+    const persistedValue = encryptSensitiveFieldValue(currentValue, encryptionKey, {
+      aad: buildSensitiveFieldAad({
+        orgId: sanitizeOrgId(record?.orgId) || "",
+        jobId: sanitizeString(record?.job?.id, 128) || "",
+        fieldPath
+      })
+    });
     writeSensitiveField(job, fieldPath, persistedValue);
   }
 
@@ -1456,7 +1465,7 @@ function serializeRecordForPersistence(record, encryptionKey) {
   };
 }
 
-function encryptSensitiveFieldValue(value, encryptionKey) {
+function encryptSensitiveFieldValue(value, encryptionKey, { aad } = {}) {
   if (typeof value !== "string" || value.length === 0) {
     return value;
   }
@@ -1466,13 +1475,16 @@ function encryptSensitiveFieldValue(value, encryptionKey) {
 
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", encryptionKey, iv);
+  if (Buffer.isBuffer(aad) && aad.length > 0) {
+    cipher.setAAD(aad);
+  }
   const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
   const authTag = cipher.getAuthTag();
   const payload = Buffer.concat([iv, authTag, encrypted]).toString("base64");
   return `${ENCRYPTED_VALUE_PREFIX}${payload}`;
 }
 
-function decryptSensitiveFieldValue(value, { encryptionKey, decryptionKeys }) {
+function decryptSensitiveFieldValue(value, { encryptionKey, decryptionKeys, aad }) {
   if (typeof value !== "string" || value.length === 0) {
     return {
       value,
@@ -1514,14 +1526,28 @@ function decryptSensitiveFieldValue(value, { encryptionKey, decryptionKeys }) {
 
   for (const key of keys) {
     try {
-      const decipher = createDecipheriv("aes-256-gcm", key, iv);
-      decipher.setAuthTag(authTag);
-      const decrypted = Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8");
+      const decrypted = tryDecryptSensitiveFieldPayload({
+        key,
+        iv,
+        authTag,
+        encrypted,
+        aad
+      });
+      const usedLegacyDecryption = decrypted === null;
+      const resolved = decrypted ?? tryDecryptSensitiveFieldPayload({
+        key,
+        iv,
+        authTag,
+        encrypted
+      });
+      if (resolved === null) {
+        continue;
+      }
 
       const decryptedWithPrimary = Boolean(encryptionKey && Buffer.isBuffer(key) && key.equals(encryptionKey));
       return {
-        value: decrypted,
-        needsEncryptionRewrite: Boolean(encryptionKey && !decryptedWithPrimary),
+        value: resolved,
+        needsEncryptionRewrite: Boolean(encryptionKey && (!decryptedWithPrimary || usedLegacyDecryption)),
         encryptedSourceValue: null
       };
     } catch {
@@ -1534,6 +1560,26 @@ function decryptSensitiveFieldValue(value, { encryptionKey, decryptionKeys }) {
     needsEncryptionRewrite: false,
     encryptedSourceValue: value
   };
+}
+
+function tryDecryptSensitiveFieldPayload({ key, iv, authTag, encrypted, aad }) {
+  try {
+    const decipher = createDecipheriv("aes-256-gcm", key, iv);
+    if (Buffer.isBuffer(aad) && aad.length > 0) {
+      decipher.setAAD(aad);
+    }
+    decipher.setAuthTag(authTag);
+    return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8");
+  } catch {
+    return null;
+  }
+}
+
+function buildSensitiveFieldAad({ orgId, jobId, fieldPath }) {
+  const normalizedOrgId = sanitizeOrgId(orgId) || "";
+  const normalizedJobId = sanitizeString(jobId, 128) || "";
+  const normalizedFieldPath = sanitizeString(fieldPath, 128) || "";
+  return Buffer.from(`${normalizedOrgId}\u0000${normalizedJobId}\u0000${normalizedFieldPath}`, "utf8");
 }
 
 function readSensitiveField(job, fieldPath) {

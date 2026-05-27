@@ -210,7 +210,11 @@ function deriveEncryptionKeyForTest(secret) {
   return createHash("sha256").update(secret.trim(), "utf8").digest();
 }
 
-function encryptSensitiveFieldForTest(value, secret) {
+function buildSensitiveFieldAadForTest({ orgId = "", jobId = "", fieldPath = "" } = {}) {
+  return Buffer.from(`${orgId}\u0000${jobId}\u0000${fieldPath}`, "utf8");
+}
+
+function encryptSensitiveFieldForTest(value, secret, { aad } = {}) {
   if (typeof value !== "string" || value.length === 0) {
     return value;
   }
@@ -222,6 +226,9 @@ function encryptSensitiveFieldForTest(value, secret) {
 
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key, iv);
+  if (Buffer.isBuffer(aad) && aad.length > 0) {
+    cipher.setAAD(aad);
+  }
   const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
   const authTag = cipher.getAuthTag();
   const payload = Buffer.concat([iv, authTag, encrypted]).toString("base64");
@@ -229,7 +236,7 @@ function encryptSensitiveFieldForTest(value, secret) {
   return `${ENCRYPTED_VALUE_PREFIX}${payload}`;
 }
 
-function decryptSensitiveFieldForTest(value, secret) {
+function decryptSensitiveFieldForTest(value, secret, { aad } = {}) {
   if (typeof value !== "string" || !value.startsWith(ENCRYPTED_VALUE_PREFIX)) {
     return null;
   }
@@ -250,6 +257,9 @@ function decryptSensitiveFieldForTest(value, secret) {
 
   try {
     const decipher = createDecipheriv("aes-256-gcm", key, iv);
+    if (Buffer.isBuffer(aad) && aad.length > 0) {
+      decipher.setAAD(aad);
+    }
     decipher.setAuthTag(authTag);
     return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8");
   } catch {
@@ -1599,15 +1609,21 @@ test("journal mode rewrites key-migration records at rest on boot", async () => 
     assert.equal(stored.job.customer.address.startsWith("enc_v1:"), true);
     assert.equal(stored.job.rawTranscript.startsWith("enc_v1:"), true);
     assert.equal(
-      decryptSensitiveFieldForTest(stored.job.customer.phone, primaryKeySecret),
+      decryptSensitiveFieldForTest(stored.job.customer.phone, primaryKeySecret, {
+        aad: buildSensitiveFieldAadForTest({ orgId: "org-demo", jobId: legacyJob.id, fieldPath: "customer.phone" })
+      }),
       legacyJob.customer.phone
     );
     assert.equal(
-      decryptSensitiveFieldForTest(stored.job.customer.address, primaryKeySecret),
+      decryptSensitiveFieldForTest(stored.job.customer.address, primaryKeySecret, {
+        aad: buildSensitiveFieldAadForTest({ orgId: "org-demo", jobId: legacyJob.id, fieldPath: "customer.address" })
+      }),
       legacyJob.customer.address
     );
     assert.equal(
-      decryptSensitiveFieldForTest(stored.job.rawTranscript, primaryKeySecret),
+      decryptSensitiveFieldForTest(stored.job.rawTranscript, primaryKeySecret, {
+        aad: buildSensitiveFieldAadForTest({ orgId: "org-demo", jobId: legacyJob.id, fieldPath: "rawTranscript" })
+      }),
       legacyJob.rawTranscript
     );
     assert.equal(decryptSensitiveFieldForTest(stored.job.customer.phone, oldKeySecret), null);
@@ -1999,19 +2015,27 @@ test("backend persists sensitive fields encrypted at rest when encryption key is
     assert.equal(stored.job.customer.email.startsWith("enc_v1:"), true);
     assert.equal(stored.job.rawTranscript.startsWith("enc_v1:"), true);
     assert.equal(
-      decryptSensitiveFieldForTest(stored.job.customer.phone, "integration-test-encryption-key"),
+      decryptSensitiveFieldForTest(stored.job.customer.phone, "integration-test-encryption-key", {
+        aad: buildSensitiveFieldAadForTest({ orgId: "org-demo", jobId: newJob.id, fieldPath: "customer.phone" })
+      }),
       newJob.customer.phone
     );
     assert.equal(
-      decryptSensitiveFieldForTest(stored.job.customer.address, "integration-test-encryption-key"),
+      decryptSensitiveFieldForTest(stored.job.customer.address, "integration-test-encryption-key", {
+        aad: buildSensitiveFieldAadForTest({ orgId: "org-demo", jobId: newJob.id, fieldPath: "customer.address" })
+      }),
       newJob.customer.address
     );
     assert.equal(
-      decryptSensitiveFieldForTest(stored.job.customer.email, "integration-test-encryption-key"),
+      decryptSensitiveFieldForTest(stored.job.customer.email, "integration-test-encryption-key", {
+        aad: buildSensitiveFieldAadForTest({ orgId: "org-demo", jobId: newJob.id, fieldPath: "customer.email" })
+      }),
       newJob.customer.email
     );
     assert.equal(
-      decryptSensitiveFieldForTest(stored.job.rawTranscript, "integration-test-encryption-key"),
+      decryptSensitiveFieldForTest(stored.job.rawTranscript, "integration-test-encryption-key", {
+        aad: buildSensitiveFieldAadForTest({ orgId: "org-demo", jobId: newJob.id, fieldPath: "rawTranscript" })
+      }),
       newJob.rawTranscript
     );
   } finally {
@@ -2059,15 +2083,21 @@ test("backend loads legacy plaintext records with encryption enabled and rewrite
     assert.equal(stored.job.customer.address === legacyJob.customer.address, false);
     assert.equal(stored.job.rawTranscript === legacyJob.rawTranscript, false);
     assert.equal(
-      decryptSensitiveFieldForTest(stored.job.customer.phone, "integration-test-encryption-key"),
+      decryptSensitiveFieldForTest(stored.job.customer.phone, "integration-test-encryption-key", {
+        aad: buildSensitiveFieldAadForTest({ orgId: "org-demo", jobId: legacyJob.id, fieldPath: "customer.phone" })
+      }),
       legacyJob.customer.phone
     );
     assert.equal(
-      decryptSensitiveFieldForTest(stored.job.customer.address, "integration-test-encryption-key"),
+      decryptSensitiveFieldForTest(stored.job.customer.address, "integration-test-encryption-key", {
+        aad: buildSensitiveFieldAadForTest({ orgId: "org-demo", jobId: legacyJob.id, fieldPath: "customer.address" })
+      }),
       legacyJob.customer.address
     );
     assert.equal(
-      decryptSensitiveFieldForTest(stored.job.rawTranscript, "integration-test-encryption-key"),
+      decryptSensitiveFieldForTest(stored.job.rawTranscript, "integration-test-encryption-key", {
+        aad: buildSensitiveFieldAadForTest({ orgId: "org-demo", jobId: legacyJob.id, fieldPath: "rawTranscript" })
+      }),
       legacyJob.rawTranscript
     );
   } finally {
@@ -2150,15 +2180,21 @@ test("backend reads old-key encrypted records via key ring and rewrites them wit
     assert.equal(stored.job.customer.address.startsWith("enc_v1:"), true);
     assert.equal(stored.job.rawTranscript.startsWith("enc_v1:"), true);
     assert.equal(
-      decryptSensitiveFieldForTest(stored.job.customer.phone, primaryKeySecret),
+      decryptSensitiveFieldForTest(stored.job.customer.phone, primaryKeySecret, {
+        aad: buildSensitiveFieldAadForTest({ orgId: "org-demo", jobId: legacyJob.id, fieldPath: "customer.phone" })
+      }),
       legacyJob.customer.phone
     );
     assert.equal(
-      decryptSensitiveFieldForTest(stored.job.customer.address, primaryKeySecret),
+      decryptSensitiveFieldForTest(stored.job.customer.address, primaryKeySecret, {
+        aad: buildSensitiveFieldAadForTest({ orgId: "org-demo", jobId: legacyJob.id, fieldPath: "customer.address" })
+      }),
       legacyJob.customer.address
     );
     assert.equal(
-      decryptSensitiveFieldForTest(stored.job.rawTranscript, primaryKeySecret),
+      decryptSensitiveFieldForTest(stored.job.rawTranscript, primaryKeySecret, {
+        aad: buildSensitiveFieldAadForTest({ orgId: "org-demo", jobId: legacyJob.id, fieldPath: "rawTranscript" })
+      }),
       legacyJob.rawTranscript
     );
     assert.equal(decryptSensitiveFieldForTest(stored.job.customer.phone, oldKeySecret), null);
