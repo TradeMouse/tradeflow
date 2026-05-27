@@ -171,28 +171,30 @@ if (adbCheck.ok) {
 }
 
 if (isWindows && configuredSdkRoots.length > 0) {
-  const expectedPlatformToolsDirs = configuredSdkRoots.map((sdkRoot) =>
-    normalizeFsPath(path.resolve(sdkRoot, 'platform-tools'))
+  const normalizedExpectedAdbPaths = new Set(
+    expectedAdbExistingPaths.map((adbPath) => normalizeFsPath(adbPath))
   );
-  const matchedExpectedDir = resolvedAdbPaths.some((resolvedPath) => {
-    const normalizedResolvedPath = normalizeFsPath(resolvedPath);
-    return expectedPlatformToolsDirs.some((expectedDir) =>
-      normalizedResolvedPath.startsWith(expectedDir)
-    );
-  });
+  const firstResolvedAdbPath = resolvedAdbPaths[0]
+    ? normalizeFsPath(resolvedAdbPaths[0])
+    : null;
+  const firstResolvedIsTrusted = firstResolvedAdbPath
+    ? normalizedExpectedAdbPaths.has(firstResolvedAdbPath)
+    : false;
 
-  if (matchedExpectedDir) {
+  if (firstResolvedIsTrusted) {
     addResult(
       'PASS',
       'adb path trust',
-      'Resolved adb includes configured SDK platform-tools directory.'
+      'First PATH-resolved adb matches configured SDK platform-tools/adb.exe.'
     );
   } else {
     windowsAndroidMissing = true;
     addResult(
       'FAIL',
       'adb path trust',
-      'Resolved adb path does not include configured SDK platform-tools directory.'
+      firstResolvedAdbPath
+        ? `First PATH-resolved adb is untrusted: ${resolvedAdbPaths[0]}`
+        : 'Unable to determine PATH-resolved adb for trust validation.'
     );
   }
 }
