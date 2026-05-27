@@ -1,9 +1,10 @@
 import { createServer } from "node:http";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, extname, join, normalize } from "node:path";
+import { dirname, extname, join, normalize, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = dirname(fileURLToPath(import.meta.url));
+const staticRoot = join(root, "src");
 const envPort = typeof process !== "undefined" ? process.env.PORT : undefined;
 const port = Number(envPort || 4173);
 
@@ -18,8 +19,24 @@ const mimeTypes = {
 function resolvePath(url) {
   const requested = new URL(url, `http://localhost:${port}`);
   const pathname = requested.pathname === "/" ? "/index.html" : requested.pathname;
-  const safePath = normalize(pathname).replace(/^(\.\.[/\\])+/, "");
-  return join(root, safePath);
+
+  if (pathname === "/index.html" || pathname === "/ad-maker.html") {
+    return join(root, pathname.slice(1));
+  }
+
+  if (pathname.startsWith("/src/")) {
+    const normalizedPath = normalize(pathname).replace(/^\/+/, "");
+    const candidate = join(root, normalizedPath);
+    const relativePath = relative(staticRoot, candidate).replaceAll("\\", "/");
+
+    if (relativePath.startsWith("..") || relativePath === "" || relativePath.includes("/.")) {
+      throw new Error("Not found");
+    }
+
+    return candidate;
+  }
+
+  throw new Error("Not found");
 }
 
 function readBody(request) {
@@ -91,8 +108,7 @@ const server = createServer(async (request, response) => {
   }
 });
 
-server.listen(port, () => {
+server.listen(port, "127.0.0.1", () => {
   console.log(`tradeflow demo running at http://localhost:${port}`);
 });
-
 
