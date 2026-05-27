@@ -760,6 +760,7 @@ export default function App() {
         captureStatusText={captureStatusText}
         errorText={detailError}
         job={selectedJob}
+        mediaBaseUrl={backendConfig?.baseUrl}
         mediaHeaders={buildMediaRequestHeaders(backendConfig)}
         onAddPhoto={handleAttachPhoto}
         onApprove={handleApproveAndSend}
