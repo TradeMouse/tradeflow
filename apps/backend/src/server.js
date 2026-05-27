@@ -1333,13 +1333,12 @@ function readEncryptionKeyRing(value) {
 }
 
 function buildDecryptionKeys({ primaryKey, keyRing }) {
-  const keys = [];
-  const fingerprints = new Set();
-
-  if (primaryKey) {
-    keys.push(primaryKey);
-    fingerprints.add(primaryKey.toString("hex"));
+  if (!primaryKey) {
+    return [];
   }
+
+  const keys = [primaryKey];
+  const fingerprints = new Set([primaryKey.toString("hex")]);
 
   if (!Array.isArray(keyRing)) {
     return keys;
