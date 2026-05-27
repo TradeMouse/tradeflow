@@ -2169,6 +2169,78 @@ test("backend reads old-key encrypted records via key ring and rewrites them wit
   }
 });
 
+test("backend does not decrypt encrypted records when only key ring is configured", async () => {
+  const oldKeySecret = "integration-test-encryption-key-old";
+  const legacyJob = makeJob("job-key-ring-only", {
+    customer: {
+      name: "Ring Only Customer",
+      phone: "555-0188",
+      address: "22 Cipher Lane"
+    },
+    rawTranscript: "Should remain encrypted without a primary key."
+  });
+
+  const encryptedWithOldKey = {
+    ...legacyJob,
+    customer: {
+      ...legacyJob.customer,
+      phone: encryptSensitiveFieldForTest(legacyJob.customer.phone, oldKeySecret),
+      address: encryptSensitiveFieldForTest(legacyJob.customer.address, oldKeySecret)
+    },
+    rawTranscript: encryptSensitiveFieldForTest(legacyJob.rawTranscript, oldKeySecret)
+  };
+
+  const backend = await startBackend({
+    rawDataFileText: JSON.stringify(
+      {
+        version: 1,
+        jobs: [
+          {
+            orgId: "org-demo",
+            updatedAt: "2026-05-14T00:00:00.000Z",
+            job: encryptedWithOldKey
+          }
+        ]
+      },
+      null,
+      2
+    ),
+    envOverrides: {
+      TRADEFLOW_BACKEND_ENCRYPTION_KEY_RING: oldKeySecret,
+      TRADEFLOW_BACKEND_TRANSCRIPT_POLICY: "store"
+    }
+  });
+
+  try {
+    const findResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(legacyJob.id)}`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+
+    assert.equal(findResponse.status, 200);
+    const findBody = await findResponse.json();
+    assert.equal(findBody.job?.customer?.phone, "");
+    assert.equal(findBody.job?.customer?.address, "");
+    assert.equal(findBody.job?.rawTranscript, "");
+
+    const saveResponse = await fetch(`${backend.baseUrl}/api/jobs/job-ring-only-trigger`, {
+      method: "PUT",
+      headers: authHeaders(),
+      body: JSON.stringify(makeJob("job-ring-only-trigger"))
+    });
+    assert.equal(saveResponse.status, 200);
+
+    const store = JSON.parse(await readFile(backend.workspace.dataFile, "utf8"));
+    const stored = (store.jobs || []).find((entry) => entry?.job?.id === legacyJob.id);
+    assert.ok(stored);
+    assert.equal(stored.job.customer.phone, encryptedWithOldKey.customer.phone);
+    assert.equal(stored.job.customer.address, encryptedWithOldKey.customer.address);
+    assert.equal(stored.job.rawTranscript, encryptedWithOldKey.rawTranscript);
+  } finally {
+    await backend.stop();
+  }
+});
+
 test("backend safely redacts undecryptable encrypted payloads while keeping APIs operational", async () => {
   const undecryptableRecord = {
     version: 1,
