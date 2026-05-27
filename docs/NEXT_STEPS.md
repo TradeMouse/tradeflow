@@ -209,6 +209,7 @@ Environment notes for future Android reruns (not blockers for current closeout):
 - Add provider contract test job and optional Node version matrix.
 - Progress (2026-05-17): baseline workflow expanded to `Node CI` with quality gates (`lint`, `typecheck`, coverage thresholds) plus split backend/mobile/provider jobs and Node `20`/`22` smoke matrix.
 - Progress (2026-05-26): hardened workflow determinism with explicit `npm ci` per job, npm cache via `actions/setup-node`, pinned coverage-gate runtime to Node `24.15.0`, and added a version-safe `scripts/ci/run-test-coverage.mjs` runner behind `npm run test:coverage` to avoid unsupported coverage-threshold flag failures on older Node runtimes.
+- Progress (2026-05-27): added manual CI governance fallback while branch-protection required checks are plan-blocked: PR checklist template (`.github/pull_request_template.md`) plus runbook (`docs/PHASE5_CI_GOVERNANCE_FALLBACK.md`) to enforce merge discipline until account policy is upgraded.
 - Done when:
   - Every PR is blocked on quality gates.
   - CI output is segmented (core/web/backend/provider/mobile).
