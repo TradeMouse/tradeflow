@@ -39,8 +39,8 @@ Runtime/manual Android evidence follow-up has now been captured for Step 1/Step 
 
 ### Runtime Follow-up - 2026-05-26
 
-- Primary evidence root: `C:\Users\Nick\Documents\tradeflow\tmp\slicef-followup-20260526-214431`.
-- Historical partial root (kept for traceability): `C:\Users\Nick\Documents\tradeflow\tmp\slicef-followup-20260523-213551`.
+- Primary evidence root: `tmp/slicef-followup-20260526-214431`.
+- Historical partial root (kept for traceability): `tmp/slicef-followup-20260523-213551`.
 - Step 1 (multi-org/shared-device replay-protection runtime capture): `Completed (deterministic runtime probe evidence)`.
   - Evidence file: `step1-replay-protection-probe.json`.
   - Result summary:
