@@ -35,7 +35,7 @@ test("buildCreateJobDraft maps draft seed fields and summary", () => {
   assert.deepEqual(draft.photos, []);
   assert.equal(
     draft.summary,
-    "Urgency: High\nLocation: 42 Service Lane\nScope: Replace leaking shutoff valve"
+    "Urgency: High\nScope: Replace leaking shutoff valve"
   );
   assert.equal(
     draft.recommendedFollowUp,

@@ -11,7 +11,7 @@ const OPENAI_DEFAULT_URL = "https://api.openai.com/v1/chat/completions";
 const OPENAI_DEFAULT_MODEL = "gpt-4o-mini";
 const DEFAULT_PROVIDER_URL_POLICY = {
   strictMode: true,
-  allowLocalhostHttp: true,
+  allowLocalhostHttp: false,
   allowedHosts: new Set()
 };
 
@@ -722,6 +722,10 @@ function sanitizeUrl(value, urlPolicy = DEFAULT_PROVIDER_URL_POLICY) {
       return "";
     }
 
+    if (isPrivateOrLocalAddress(hostname)) {
+      return isLocalhostHttp ? parsed.toString() : "";
+    }
+
     if (parsed.username || parsed.password) {
       return "";
     }
@@ -739,7 +743,7 @@ function sanitizeUrl(value, urlPolicy = DEFAULT_PROVIDER_URL_POLICY) {
 function resolveProviderUrlPolicy(env) {
   return normalizeUrlPolicy({
     strictMode: parseBooleanEnv(env?.TRADEFLOW_PROVIDER_URL_STRICT_MODE, true),
-    allowLocalhostHttp: parseBooleanEnv(env?.TRADEFLOW_PROVIDER_ALLOW_LOCALHOST_HTTP, true),
+    allowLocalhostHttp: parseBooleanEnv(env?.TRADEFLOW_PROVIDER_ALLOW_LOCALHOST_HTTP, false),
     allowedHosts: parseHostAllowlist(env?.TRADEFLOW_PROVIDER_ALLOWED_HOSTS)
   });
 }
@@ -782,6 +786,53 @@ function normalizeAllowedHost(value) {
   } catch {
     return "";
   }
+}
+
+
+function isPrivateOrLocalAddress(hostname) {
+  if (isLocalDevHost(hostname)) {
+    return true;
+  }
+
+  if (isPrivateIpv4(hostname)) {
+    return true;
+  }
+
+  if (isPrivateIpv6(hostname)) {
+    return true;
+  }
+
+  return false;
+}
+
+function isPrivateIpv4(hostname) {
+  const parts = hostname.split(".");
+  if (parts.length !== 4) {
+    return false;
+  }
+
+  const octets = parts.map((part) => Number(part));
+  if (octets.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) {
+    return false;
+  }
+
+  const [a, b] = octets;
+  return a === 10
+    || a === 127
+    || (a === 169 && b === 254)
+    || (a === 172 && b >= 16 && b <= 31)
+    || (a === 192 && b === 168);
+}
+
+function isPrivateIpv6(hostname) {
+  const normalized = hostname.toLowerCase();
+  return normalized === "::1"
+    || normalized.startsWith("fc")
+    || normalized.startsWith("fd")
+    || normalized.startsWith("fe8")
+    || normalized.startsWith("fe9")
+    || normalized.startsWith("fea")
+    || normalized.startsWith("feb");
 }
 
 function isLocalDevHost(hostname) {

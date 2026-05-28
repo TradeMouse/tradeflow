@@ -1101,3 +1101,35 @@ test("mobile client fails closed when no session/static token is available", asy
     }
   );
 });
+
+test("mobile client fails closed after session auth is cleared even when static token exists", async () => {
+  const sessionUpdates = [];
+  const client = createTradeflowClient({
+    baseUrl: "https://backend.test",
+    authToken: "access-code-123",
+    orgId: "org-mobile",
+    sessionAuth: {
+      accessToken: "session-token-1",
+      refreshToken: "refresh-token-1"
+    },
+    onSessionAuthChanged: (nextSessionAuth) => {
+      sessionUpdates.push(nextSessionAuth);
+    }
+  });
+
+  assert.ok(client.getSessionAuth());
+  client.clearSessionAuth();
+  assert.equal(client.getSessionAuth(), null);
+
+  await assert.rejects(
+    async () => client.listJobs(),
+    (error) => {
+      assert.equal(error.name, "ApiError");
+      assert.equal(error.status, 401);
+      assert.match(error.message, /sign in again/i);
+      return true;
+    }
+  );
+
+  assert.deepEqual(sessionUpdates, [null]);
+});

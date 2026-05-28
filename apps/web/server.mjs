@@ -7,6 +7,7 @@ const root = dirname(fileURLToPath(import.meta.url));
 const staticRoot = join(root, "src");
 const envPort = typeof process !== "undefined" ? process.env.PORT : undefined;
 const port = Number(envPort || 4173);
+const host = "127.0.0.1";
 
 const mimeTypes = {
   ".html": "text/html; charset=utf-8",
@@ -59,6 +60,11 @@ function readBody(request) {
   });
 }
 
+function isLoopbackRequest(request) {
+  const remote = request.socket?.remoteAddress || "";
+  return remote === "127.0.0.1" || remote === "::1" || remote === "::ffff:127.0.0.1";
+}
+
 function sanitizeFilename(rawName) {
   const fallback = "tradeflow-ad";
   const normalized = String(rawName || fallback)
@@ -74,6 +80,12 @@ const server = createServer(async (request, response) => {
     const url = new URL(request.url || "/", `http://localhost:${port}`);
 
     if (request.method === "POST" && url.pathname === "/save-video") {
+      if (!isLoopbackRequest(request)) {
+        response.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
+        response.end(JSON.stringify({ error: "Forbidden" }));
+        return;
+      }
+
       const contentType = request.headers["content-type"] || "video/webm";
       const extension = contentType.includes("mp4") ? "mp4" : "webm";
       const filenameBase = sanitizeFilename(url.searchParams.get("filename"));
@@ -87,7 +99,7 @@ const server = createServer(async (request, response) => {
       response.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
       response.end(JSON.stringify({
         saved: true,
-        outputPath,
+        outputFile: `${filenameBase}.${extension}`,
         bytes: videoBuffer.length,
         contentType
       }));
@@ -108,7 +120,7 @@ const server = createServer(async (request, response) => {
   }
 });
 
-server.listen(port, "127.0.0.1", () => {
-  console.log(`tradeflow demo running at http://localhost:${port}`);
+server.listen(port, host, () => {
+  console.log(`tradeflow demo running at http://${host}:${port}`);
 });
 

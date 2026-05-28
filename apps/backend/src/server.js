@@ -1,6 +1,6 @@
 ﻿import { createServer } from "node:http";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createProviderPipeline, ProviderRequestError } from "./provider-pipeline.js";
@@ -715,6 +715,14 @@ async function handleJobSendRequest(request, response, { orgId, jobId, requestCo
     return;
   }
 
+  if (lookupResult.job.status !== "approved") {
+    writeJson(response, 409, {
+      error: `Job must be approved before send (current status: ${lookupResult.job.status})`,
+      persistence: lookupResult.persistence
+    });
+    return;
+  }
+
   const idempotencyKey = resolveSendIdempotencyKey(request, payload, {
     jobId,
     channel,
@@ -1159,7 +1167,11 @@ class FileBackedJobStore {
       const temporaryPath = buildTemporaryStorePath(this.#filePath);
       try {
         await mkdir(dirname(this.#filePath), { recursive: true });
-        await writeFile(temporaryPath, JSON.stringify(payload, null, 2), "utf8");
+        const targetFileMode = await readStoreFileMode(this.#filePath);
+        await writeFile(temporaryPath, JSON.stringify(payload, null, 2), {
+          encoding: "utf8",
+          mode: targetFileMode
+        });
         await rename(temporaryPath, this.#filePath);
 
         return createPersistenceStatus({
@@ -1325,13 +1337,12 @@ function readEncryptionKeyRing(value) {
 }
 
 function buildDecryptionKeys({ primaryKey, keyRing }) {
-  const keys = [];
-  const fingerprints = new Set();
-
-  if (primaryKey) {
-    keys.push(primaryKey);
-    fingerprints.add(primaryKey.toString("hex"));
+  if (!primaryKey) {
+    return [];
   }
+
+  const keys = [primaryKey];
+  const fingerprints = new Set([primaryKey.toString("hex")]);
 
   if (!Array.isArray(keyRing)) {
     return keys;
@@ -1363,7 +1374,7 @@ function readTranscriptPersistenceMode(value) {
   return normalized === "store" ? "store" : "scrubbed";
 }
 
-function hydratePersistedJob(rawJob, { encryptionKey, decryptionKeys }) {
+function hydratePersistedJob(rawJob, { encryptionKey, decryptionKeys, orgId, jobId }) {
   const job = rawJob && typeof rawJob === "object" ? clone(rawJob) : {};
   const encryptedFallback = {};
   let needsEncryptionRewrite = false;
@@ -1376,7 +1387,8 @@ function hydratePersistedJob(rawJob, { encryptionKey, decryptionKeys }) {
 
     const decrypted = decryptSensitiveFieldValue(currentValue, {
       encryptionKey,
-      decryptionKeys
+      decryptionKeys,
+      aad: buildSensitiveFieldAad({ orgId, jobId, fieldPath })
     });
     writeSensitiveField(job, fieldPath, decrypted.value);
 
@@ -1405,7 +1417,9 @@ function deserializePersistedRecord(entry, { encryptionKey, decryptionKeys }) {
 
   const hydrated = hydratePersistedJob(entry.job, {
     encryptionKey,
-    decryptionKeys
+    decryptionKeys,
+    orgId: sanitizeOrgId(entry.orgId),
+    jobId: sanitizeString(entry?.job?.id, 128) || ""
   });
   const orgId = sanitizeOrgId(entry.orgId);
   const sourceTranscript = sanitizeString(hydrated.job?.rawTranscript, 16_000) || "";
@@ -1445,7 +1459,13 @@ function serializeRecordForPersistence(record, encryptionKey) {
       continue;
     }
 
-    const persistedValue = encryptSensitiveFieldValue(currentValue, encryptionKey);
+    const persistedValue = encryptSensitiveFieldValue(currentValue, encryptionKey, {
+      aad: buildSensitiveFieldAad({
+        orgId: sanitizeOrgId(record?.orgId) || "",
+        jobId: sanitizeString(record?.job?.id, 128) || "",
+        fieldPath
+      })
+    });
     writeSensitiveField(job, fieldPath, persistedValue);
   }
 
@@ -1456,7 +1476,7 @@ function serializeRecordForPersistence(record, encryptionKey) {
   };
 }
 
-function encryptSensitiveFieldValue(value, encryptionKey) {
+function encryptSensitiveFieldValue(value, encryptionKey, { aad } = {}) {
   if (typeof value !== "string" || value.length === 0) {
     return value;
   }
@@ -1466,13 +1486,16 @@ function encryptSensitiveFieldValue(value, encryptionKey) {
 
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", encryptionKey, iv);
+  if (Buffer.isBuffer(aad) && aad.length > 0) {
+    cipher.setAAD(aad);
+  }
   const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
   const authTag = cipher.getAuthTag();
   const payload = Buffer.concat([iv, authTag, encrypted]).toString("base64");
   return `${ENCRYPTED_VALUE_PREFIX}${payload}`;
 }
 
-function decryptSensitiveFieldValue(value, { encryptionKey, decryptionKeys }) {
+function decryptSensitiveFieldValue(value, { encryptionKey, decryptionKeys, aad }) {
   if (typeof value !== "string" || value.length === 0) {
     return {
       value,
@@ -1514,14 +1537,28 @@ function decryptSensitiveFieldValue(value, { encryptionKey, decryptionKeys }) {
 
   for (const key of keys) {
     try {
-      const decipher = createDecipheriv("aes-256-gcm", key, iv);
-      decipher.setAuthTag(authTag);
-      const decrypted = Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8");
+      const decrypted = tryDecryptSensitiveFieldPayload({
+        key,
+        iv,
+        authTag,
+        encrypted,
+        aad
+      });
+      const usedLegacyDecryption = decrypted === null;
+      const resolved = decrypted ?? tryDecryptSensitiveFieldPayload({
+        key,
+        iv,
+        authTag,
+        encrypted
+      });
+      if (resolved === null) {
+        continue;
+      }
 
       const decryptedWithPrimary = Boolean(encryptionKey && Buffer.isBuffer(key) && key.equals(encryptionKey));
       return {
-        value: decrypted,
-        needsEncryptionRewrite: Boolean(encryptionKey && !decryptedWithPrimary),
+        value: resolved,
+        needsEncryptionRewrite: Boolean(encryptionKey && (!decryptedWithPrimary || usedLegacyDecryption)),
         encryptedSourceValue: null
       };
     } catch {
@@ -1534,6 +1571,26 @@ function decryptSensitiveFieldValue(value, { encryptionKey, decryptionKeys }) {
     needsEncryptionRewrite: false,
     encryptedSourceValue: value
   };
+}
+
+function tryDecryptSensitiveFieldPayload({ key, iv, authTag, encrypted, aad }) {
+  try {
+    const decipher = createDecipheriv("aes-256-gcm", key, iv);
+    if (Buffer.isBuffer(aad) && aad.length > 0) {
+      decipher.setAAD(aad);
+    }
+    decipher.setAuthTag(authTag);
+    return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8");
+  } catch {
+    return null;
+  }
+}
+
+function buildSensitiveFieldAad({ orgId, jobId, fieldPath }) {
+  const normalizedOrgId = sanitizeOrgId(orgId) || "";
+  const normalizedJobId = sanitizeString(jobId, 128) || "";
+  const normalizedFieldPath = sanitizeString(fieldPath, 128) || "";
+  return Buffer.from(`${normalizedOrgId}\u0000${normalizedJobId}\u0000${normalizedFieldPath}`, "utf8");
 }
 
 function readSensitiveField(job, fieldPath) {
@@ -1797,6 +1854,7 @@ function resolveRequestOrg(request, tokenOrgId) {
 function createSessionStore({ accessTtlMs, refreshTtlMs }) {
   const accessSessions = new Map();
   const refreshSessions = new Map();
+  const principalSessions = new Map();
 
   function purgeExpiredSessions(now = Date.now()) {
     for (const [token, session] of accessSessions.entries()) {
@@ -1807,8 +1865,7 @@ function createSessionStore({ accessTtlMs, refreshTtlMs }) {
 
     for (const [token, session] of refreshSessions.entries()) {
       if (session.refreshExpiresAtMs <= now) {
-        refreshSessions.delete(token);
-        accessSessions.delete(session.accessToken);
+        deleteSession(session);
       }
     }
   }
@@ -1829,7 +1886,27 @@ function createSessionStore({ accessTtlMs, refreshTtlMs }) {
     };
   }
 
+  function getPrincipalSessionKey(principal) {
+    return `${principal.orgId}::${principal.userId}`;
+  }
+
+  function deleteSession(session) {
+    accessSessions.delete(session.accessToken);
+    refreshSessions.delete(session.refreshToken);
+    principalSessions.delete(getPrincipalSessionKey(session.principal));
+  }
+
   function upsertSession(principal, now = Date.now()) {
+    const principalKey = getPrincipalSessionKey(principal);
+    const existingSession = principalSessions.get(principalKey);
+    if (existingSession && existingSession.refreshExpiresAtMs > now) {
+      return existingSession;
+    }
+
+    if (existingSession) {
+      deleteSession(existingSession);
+    }
+
     const session = {
       principal: {
         orgId: principal.orgId,
@@ -1842,6 +1919,7 @@ function createSessionStore({ accessTtlMs, refreshTtlMs }) {
     };
     accessSessions.set(session.accessToken, session);
     refreshSessions.set(session.refreshToken, session);
+    principalSessions.set(principalKey, session);
     return session;
   }
 
@@ -1862,8 +1940,7 @@ function createSessionStore({ accessTtlMs, refreshTtlMs }) {
       }
 
       if (session.accessExpiresAtMs <= Date.now()) {
-        accessSessions.delete(session.accessToken);
-        refreshSessions.delete(session.refreshToken);
+        deleteSession(session);
         return {
           ok: false,
           reason: "expired"
@@ -1886,8 +1963,7 @@ function createSessionStore({ accessTtlMs, refreshTtlMs }) {
       }
 
       if (session.refreshExpiresAtMs <= Date.now()) {
-        refreshSessions.delete(session.refreshToken);
-        accessSessions.delete(session.accessToken);
+        deleteSession(session);
         return {
           ok: false,
           reason: "expired"
@@ -1901,8 +1977,7 @@ function createSessionStore({ accessTtlMs, refreshTtlMs }) {
         };
       }
 
-      refreshSessions.delete(session.refreshToken);
-      accessSessions.delete(session.accessToken);
+      deleteSession(session);
       const nextSession = upsertSession(session.principal);
       return {
         ok: true,
@@ -2503,6 +2578,18 @@ function isStoreSnapshot(value) {
 
 function buildTemporaryStorePath(filePath) {
   return `${filePath}.tmp-${process.pid}-${Date.now()}`;
+}
+
+async function readStoreFileMode(filePath) {
+  try {
+    const existing = await stat(filePath);
+    return existing.mode & 0o777;
+  } catch (error) {
+    if (error && typeof error === "object" && error.code === "ENOENT") {
+      return 0o600;
+    }
+    throw error;
+  }
 }
 
 function buildCorruptStoreBackupPath(filePath) {

@@ -169,6 +169,7 @@ export function BackendConfigScreen({
   const canRunConnectionCheck = !saving && !signingIn && !validationError && typeof onValidateConnection === "function";
   const canRunSignIn = !saving
     && !signingIn
+    && !validationError
     && typeof onSignIn === "function"
     && authToken.trim().length > 0;
   const canRunSignOut = !saving && !signingIn && hasSession && typeof onSignOut === "function";

@@ -133,7 +133,8 @@ test("provider pipeline allows localhost http provider URL for development", asy
     env: {
       TRADEFLOW_PROVIDER_STRICT_MODE: "true",
       TRADEFLOW_EXTRACTION_PROVIDER_URL: "http://localhost:4010/extract",
-      TRADEFLOW_EXTRACTION_PROVIDER_KEY: "local-dev-key"
+      TRADEFLOW_EXTRACTION_PROVIDER_KEY: "local-dev-key",
+      TRADEFLOW_PROVIDER_ALLOW_LOCALHOST_HTTP: "true"
     },
     fetchImpl: async (url, init = {}) => {
       calls.push({ url, init });
@@ -159,6 +160,34 @@ test("provider pipeline allows localhost http provider URL for development", asy
   assert.equal(calls[0].url, "http://localhost:4010/extract");
 });
 
+
+
+test("provider pipeline rejects private-address provider URLs by default", async () => {
+  const pipeline = createProviderPipeline({
+    env: {
+      TRADEFLOW_PROVIDER_STRICT_MODE: "true",
+      TRADEFLOW_OPENAI_API_KEY: "openai-key",
+      TRADEFLOW_OPENAI_URL: "https://127.0.0.1/v1/chat/completions"
+    },
+    fetchImpl: async () => {
+      throw new Error("fetch should not be called when private-address URL is rejected");
+    }
+  });
+
+  await assert.rejects(
+    () =>
+      pipeline.extract({
+        job: makeJob(),
+        transcript: "Replaced valve."
+      }),
+    (error) => {
+      assert.equal(error instanceof ProviderRequestError, true);
+      assert.equal(error.statusCode, 503);
+      assert.match(error.message, /strict mode.*extraction provider configuration is missing/i);
+      return true;
+    }
+  );
+});
 test("provider pipeline allows hostlisted provider URL", async () => {
   const calls = [];
   const pipeline = createProviderPipeline({
