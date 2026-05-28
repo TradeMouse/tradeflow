@@ -52,6 +52,31 @@ test("reliability metrics report writes json and markdown artifacts", async () =
   }
 });
 
+
+
+test("reliability metrics report only sends auth headers to metrics endpoint", async () => {
+  const outputDir = await mkdtemp(join(tmpdir(), "tradeflow-metrics-report-headers-"));
+  const server = await startMetricsServer(buildPassingPayload());
+
+  try {
+    const result = await runReportScript({
+      metricsUrl: server.metricsUrl,
+      outputDirectory: outputDir
+    });
+
+    assert.equal(result.exitCode, 0, formatFailure("expected report command to succeed", result));
+
+    assert.match(server.requests.metrics.authorization || "", /^Bearer\s+/i);
+    assert.equal(server.requests.metrics["x-tradeflow-org"], "org-demo");
+    assert.equal(server.requests.health.authorization, undefined);
+    assert.equal(server.requests.health["x-tradeflow-org"], undefined);
+    assert.equal(server.requests.ready.authorization, undefined);
+    assert.equal(server.requests.ready["x-tradeflow-org"], undefined);
+  } finally {
+    await server.close();
+  }
+});
+
 test("reliability metrics report exits 1 when fail-on-breach is enabled and thresholds are breached", async () => {
   const outputDir = await mkdtemp(join(tmpdir(), "tradeflow-metrics-report-breach-"));
   const server = await startMetricsServer(buildBreachPayload());
@@ -205,6 +230,12 @@ async function runReportScript({ metricsUrl, outputDirectory, extraEnv = {} }) {
 }
 
 async function startMetricsServer(payload) {
+  const requests = {
+    metrics: {},
+    health: {},
+    ready: {}
+  };
+
   const server = createServer((request, response) => {
     const pathname = new URL(request.url || "/", "http://localhost").pathname;
     response.setHeader("x-tradeflow-request-id", "req-metrics-report-test");
@@ -217,18 +248,21 @@ async function startMetricsServer(payload) {
     }
 
     if (pathname === "/health") {
+      requests.health = { ...request.headers };
       response.statusCode = 200;
       response.end(JSON.stringify(payload.health));
       return;
     }
 
     if (pathname === "/health/ready") {
+      requests.ready = { ...request.headers };
       response.statusCode = payload.ready?.ready ? 200 : 503;
       response.end(JSON.stringify(payload.ready));
       return;
     }
 
     if (pathname === "/metrics") {
+      requests.metrics = { ...request.headers };
       response.statusCode = 200;
       response.end(JSON.stringify(payload.metrics));
       return;
@@ -246,6 +280,7 @@ async function startMetricsServer(payload) {
 
   return {
     metricsUrl: `http://127.0.0.1:${address.port}/metrics`,
+    requests,
     async close() {
       server.close();
       await once(server, "close");

@@ -23,18 +23,21 @@ if (config.errors.length > 0) {
 const reportStartedAt = new Date().toISOString();
 const requestId = `metrics-report-${compactTimestamp(new Date())}`;
 
-const headers = {
+const probeHeaders = {
   accept: "application/json",
   "x-request-id": requestId
 };
+const metricsHeaders = {
+  ...probeHeaders
+};
 if (config.metricsToken) {
-  headers.authorization = `Bearer ${config.metricsToken}`;
+  metricsHeaders.authorization = `Bearer ${config.metricsToken}`;
 }
 if (config.metricsOrgId) {
-  headers["x-tradeflow-org"] = config.metricsOrgId;
+  metricsHeaders["x-tradeflow-org"] = config.metricsOrgId;
 }
 
-const metricsResponse = await fetchJson(config.metricsUrl, headers);
+const metricsResponse = await fetchJson(config.metricsUrl, metricsHeaders);
 if (!metricsResponse.ok || !isObject(metricsResponse.body?.metrics)) {
   console.error("[FAIL] Unable to collect /metrics snapshot for reliability report");
   console.error(`  URL: ${config.metricsUrl}`);
@@ -44,8 +47,8 @@ if (!metricsResponse.ok || !isObject(metricsResponse.body?.metrics)) {
   process.exit();
 }
 
-const healthResponse = await fetchJson(config.healthUrl, headers);
-const readyResponse = await fetchJson(config.readyUrl, headers);
+const healthResponse = await fetchJson(config.healthUrl, probeHeaders);
+const readyResponse = await fetchJson(config.readyUrl, probeHeaders);
 
 const metricsSnapshot = metricsResponse.body.metrics;
 const transcription = normalizeProviderBucket(metricsSnapshot?.provider?.transcription);
