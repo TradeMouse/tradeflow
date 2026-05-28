@@ -488,6 +488,52 @@ test("auth sign-in reuses active session for the same principal", async () => {
   }
 });
 
+test("auth sign-in does not reuse sessions across colliding principal delimiters", async () => {
+  const backend = await startBackend({
+    envOverrides: {
+      TRADEFLOW_AUTH_TOKENS: JSON.stringify({
+        "victim-token": { orgId: "orgA", userId: "u::x" },
+        "attacker-token": { orgId: "orgA::u", userId: "x" }
+      })
+    }
+  });
+
+  try {
+    const victimSignInResponse = await fetch(`${backend.baseUrl}/api/auth/sign-in`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        accessCode: "victim-token",
+        orgId: "orgA"
+      })
+    });
+    assert.equal(victimSignInResponse.status, 200);
+    const victimBody = await victimSignInResponse.json();
+
+    const attackerSignInResponse = await fetch(`${backend.baseUrl}/api/auth/sign-in`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        accessCode: "attacker-token",
+        orgId: "orgA::u"
+      })
+    });
+    assert.equal(attackerSignInResponse.status, 200);
+    const attackerBody = await attackerSignInResponse.json();
+
+    assert.notEqual(attackerBody.session?.accessToken, victimBody.session?.accessToken);
+    assert.notEqual(attackerBody.session?.refreshToken, victimBody.session?.refreshToken);
+    assert.equal(attackerBody.session?.orgId, "orgA::u");
+    assert.equal(attackerBody.session?.userId, "x");
+  } finally {
+    await backend.stop();
+  }
+});
+
 test("auth session endpoints enforce org scope and expiration checks", async () => {
   const backend = await startBackend({
     envOverrides: {
