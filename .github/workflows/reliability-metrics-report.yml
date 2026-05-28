@@ -1,7 +1,6 @@
 name: Reliability Metrics Report
 
 on:
-  workflow_dispatch:
   schedule:
     - cron: '17 9 * * *'
 
