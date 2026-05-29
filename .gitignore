@@ -4,6 +4,9 @@ apps/mobile/.env.local
 apps/mobile/.env.*.local
 apps/mobile/credentials/
 .env
+app.json
+apps/backend/data/
+tmp/
 node_modules/
 apps/*/node_modules/
 apps/mobile/.expo/
@@ -11,4 +14,5 @@ apps/mobile/.expo/
 tools/node-v24.15.0/
 tools/android-sdk/
 tools/downloads/
+tools/expo-go/
 tools/jdk-21/
