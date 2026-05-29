@@ -10,6 +10,7 @@ tmp/
 node_modules/
 apps/*/node_modules/
 apps/mobile/.expo/
+apps/web/output/
 .android/
 tools/node-v24.15.0/
 tools/android-sdk/

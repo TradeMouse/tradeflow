@@ -41,7 +41,7 @@ Run preflight from repo root:
 - `npm.cmd --prefix apps/mobile run runtime:preflight`
 - fallback: `node apps/mobile/scripts/runtime-preflight.mjs`
 
-Do not proceed to Android/iOS runtime checks while preflight is failing for the target platform. Latest command evidence is in `docs/PHASE4_RUNTIME_PREFLIGHT_TEST_REPORT.md`.
+Do not proceed to Android/iOS runtime checks while preflight is failing for the target platform. Latest command evidence is in `docs/evidence/phase4/PHASE4_RUNTIME_PREFLIGHT_TEST_REPORT.md`.
 
 ### Native capture flow
 
@@ -145,7 +145,7 @@ Runtime closeout evidence from T-092 (2026-05-16):
   - `T-135` evidence split: automated flow/metadata checks passed (`47/47`), while interactive permission + in-app E2E evidence remains manual-only.
   - latest security posture (`T-126`): conditionally approved with `-AutoProvisionAvd` opt-in only and local toolchain provenance controls still required.
   - local emulator provisioning is complete (`tradeflow_api34`), but persistent emulator/device availability during Expo detection is still inconsistent in this automated environment.
-  - fallback sequence for emulator-first/USB/two-terminal modes is documented in `docs/PHASE4_ANDROID_LAUNCH_RESEARCH.md`.
+  - fallback sequence for emulator-first/USB/two-terminal modes is documented in `docs/evidence/phase4/PHASE4_ANDROID_LAUNCH_RESEARCH.md`.
 
 Remaining manual-closeout actions (T-093):
 
@@ -162,7 +162,7 @@ Remaining manual-closeout actions (T-093):
    - elevated host run with controlled `-AutoProvisionAvd`: Stage 4/5 pass, then Stage 6 fails on Expo Go APK download (`ECONNRESET`).
 6. Keep reachability gate behavior fail-closed by default; use `-OfflineFallback` only for local debugging.
 7. If Android launch still fails, run fallback sequence from:
-   - `docs/PHASE4_ANDROID_LAUNCH_RESEARCH.md`
+   - `docs/evidence/phase4/PHASE4_ANDROID_LAUNCH_RESEARCH.md`
 8. Use alternate Metro port (recommended `8082`) while `8081` is occupied.
 9. Web runtime check command:
    - `set CI=1&& npm.cmd --prefix apps/mobile run web -- --port 8082`

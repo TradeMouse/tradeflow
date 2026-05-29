@@ -1,4 +1,4 @@
-﻿# PHASE 5 Step 2 Security Review - Reliability Operations
+# PHASE 5 Step 2 Security Review - Reliability Operations
 
 Date: 2026-05-20  
 Reviewer: `security` specialist  
@@ -72,7 +72,7 @@ Scope: Step 2 reliability additions for backend observability, request correlati
 
 - Evidence target (file/surface):
   - `docs/NEXT_STEPS.md:220` still lists runbooks for provider outages, storage degradation, and send failures as pending.
-  - `docs/PHASE3_LIVE_ROLLOUT_CHECKLIST.md:98` asks operators to capture failing payload metadata but does not define redaction/sanitization requirements.
+  - `docs/archive/phase3/PHASE3_LIVE_ROLLOUT_CHECKLIST.md:98` asks operators to capture failing payload metadata but does not define redaction/sanitization requirements.
   - `apps/backend/README.md:143`-`apps/backend/README.md:146` gives credential bootstrap basics but no incident comms hygiene checklist.
 - Risk statement:
   - During active incidents, operators may copy sensitive payload/context into chat, tickets, or shell history without a consistent safety protocol.

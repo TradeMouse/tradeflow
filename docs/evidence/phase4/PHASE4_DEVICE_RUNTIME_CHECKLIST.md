@@ -32,7 +32,7 @@ Gate rule:
 
 1. If preflight returns non-zero exit code, do not continue runtime closeout.
 2. Remediate failures first, then rerun until pass for the target platform.
-3. Known current blocker evidence is captured in `docs/PHASE4_RUNTIME_PREFLIGHT_TEST_REPORT.md` (current primary blocker chain is Android runtime/launcher context).
+3. Known current blocker evidence is captured in `docs/evidence/phase4/PHASE4_RUNTIME_PREFLIGHT_TEST_REPORT.md` (current primary blocker chain is Android runtime/launcher context).
 
 ## 0.1 Mandatory backend transport rule
 
@@ -44,7 +44,7 @@ For manual runtime validation:
 
 ## 1) Windows + Android prerequisites (required for local Android runtime checks)
 
-Reference: `docs/PHASE4_ANDROID_LAUNCH_RESEARCH.md` captures the full manual sequence and fallbacks.
+Reference: `docs/evidence/phase4/PHASE4_ANDROID_LAUNCH_RESEARCH.md` captures the full manual sequence and fallbacks.
 
 ### 1.1 Install Android tooling
 
@@ -176,7 +176,7 @@ c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobi
 3. Use only when local Expo cache/offline artifacts are already present.
 4. Ensure Expo Go is installed on the Android target before relying on offline fallback.
 
-If the recommended command still fails, run the fallback sequence in `docs/PHASE4_ANDROID_LAUNCH_RESEARCH.md` (manual emulator-first, USB-device, and two-terminal flows).
+If the recommended command still fails, run the fallback sequence in `docs/evidence/phase4/PHASE4_ANDROID_LAUNCH_RESEARCH.md` (manual emulator-first, USB-device, and two-terminal flows).
 
 If Expo still reports no connected device after fallback sequencing, start emulator manually in an interactive local session first:
 

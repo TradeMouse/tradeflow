@@ -176,22 +176,22 @@ Scope: User-facing flow improvements after Android rollout/release stabilization
 - Slice A: Implemented and runtime-validated on Android emulator (2026-05-20).
   - Plain-language mobile messaging updates applied in `apps/mobile/App.js` and `apps/mobile/src/ui/user-facing-error.js`.
   - Advanced connection fields are now hidden behind an explicit toggle in `apps/mobile/src/screens/backend-config-screen.js`.
-- Slice A runtime evidence is captured in `docs/PHASE5_SLICEA_ANDROID_QA_REPORT.md`.
+- Slice A runtime evidence is captured in `docs/evidence/phase5/PHASE5_SLICEA_ANDROID_QA_REPORT.md`.
 - Slice B: Completed (2026-05-20).
   - Guided connection check flow with recovery hints is implemented in setup screen.
   - Mobile client diagnostic probe (`validateConnection`) verifies `/health` + `/api/jobs` with auth/org headers.
-  - Android runtime QA evidence is captured in `docs/PHASE5_SLICEB_ANDROID_QA_REPORT.md`.
+  - Android runtime QA evidence is captured in `docs/evidence/phase5/PHASE5_SLICEB_ANDROID_QA_REPORT.md`.
 - Slice C: Completed (implementation 2026-05-20; Android runtime recheck passed 2026-05-23).
   - Quick draft is restored as the only Create Job path.
   - Guided create-job intake has been removed from mobile flow.
   - Voice transcription remains on the work order screen.
   - Draft detail now supports editing customer details, trade, labor rate, summary, follow-up, estimate items, and customer message before send.
   - Automated verification passed after quick-draft rollback: `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\node.exe --test tests/*.test.js`.
-  - Revised quick-draft Android runtime QA was captured on 2026-05-21 and found contact-field preservation plus failed-send recovery defects. Implementation fixes were applied with automated regression coverage, and the 2026-05-23 Android rerun passed through visible delivery metadata. See `docs/PHASE5_SLICEC_ANDROID_QA_REPORT.md`.
+  - Revised quick-draft Android runtime QA was captured on 2026-05-21 and found contact-field preservation plus failed-send recovery defects. Implementation fixes were applied with automated regression coverage, and the 2026-05-23 Android rerun passed through visible delivery metadata. See `docs/evidence/phase5/PHASE5_SLICEC_ANDROID_QA_REPORT.md`.
 - Slice C.1: Automated implementation complete (2026-05-23).
   - Scope: voice-derived updates for customer name, phone, email, and job location/address in the quick-draft work order flow.
   - Validation passed after email schema addition: `node --test tests\*.test.js` 135/135, `npm run typecheck`, and `npm run lint`.
-  - Android runtime QA rerun passed 2026-05-23 after T-207 fix; email persistence and post-send delivery metadata are both verified (`docs/PHASE5_SLICEC1_ANDROID_QA_REPORT.md`).
+  - Android runtime QA rerun passed 2026-05-23 after T-207 fix; email persistence and post-send delivery metadata are both verified (`docs/evidence/phase5/PHASE5_SLICEC1_ANDROID_QA_REPORT.md`).
 - Slice D: Completed (2026-05-23, Android-first scope).
   - Backend session foundation implemented: `POST /api/auth/sign-in`, `POST /api/auth/refresh`, plus session-token acceptance on protected routes (legacy bearer tokens still supported).
   - Mobile session foundation implemented: persisted `sessionAuth`, session sign-in action in setup flow, and session token preference with static token fallback for advanced/admin mode.

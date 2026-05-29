@@ -38,7 +38,7 @@ Ship the Android client to rollout/release without rewriting core business logic
 - Completed (Phase 4 slice 2 runtime closeout prep): added runtime preflight gate (`npm.cmd --prefix apps/mobile run runtime:preflight`), Phase 4 device runtime checklist, preflight test report, and security review conditions (TLS requirement, safer PATH persistence guidance, and log redaction requirements).
 - Completed (Phase 4 runtime environment slice): patched preflight npm detection for workspace-local runtime, installed local Android platform-tools at `tools/android-sdk/platform-tools`, and verified Android prerequisite preflight pass via local Node/npm path.
 - Completed (Phase 4 emulator provisioning slice): installed local JDK + Android command-line tools, installed emulator/system-image packages via sdkmanager, and created AVD `tradeflow_api34`.
-- Completed (Phase 4 Android launch path slice): added `apps/mobile/scripts/android-launch-local.ps1`, wired `android:local` npm script, and documented fallback launch sequence in `docs/PHASE4_ANDROID_LAUNCH_RESEARCH.md`.
+- Completed (Phase 4 Android launch path slice): added `apps/mobile/scripts/android-launch-local.ps1`, wired `android:local` npm script, and documented fallback launch sequence in `docs/evidence/phase4/PHASE4_ANDROID_LAUNCH_RESEARCH.md`.
 - Completed (Phase 4 slice 2 manual closeout): Android interactive evidence is now complete for permission prompts + full capture/review/approve/send (`T-152`) and delivery metadata visibility after send (`T-159`, `tmp/t159-live-ui13.xml`, `tmp/t159-live-ui14.xml`).
 
 ## P0 (delivery-critical)
@@ -83,7 +83,7 @@ Status: `Completed` (2026-05-16)
 - Implement production transcription and extraction paths in backend adapters.
 - Keep current provider-ready fallback behavior as resilience path.
 - Enforce strict structured extraction schema validation before persistence.
-- Operational artifacts now in place: `npm run provider:dry-run` (config preflight), `npm run provider:slo-probe` (live SLO probe), `docs/PHASE3_LIVE_ROLLOUT_CHECKLIST.md` (runbook), and `docs/PHASE3_PROVIDER_SLO.md` (targets/error-budget policy).
+- Operational artifacts now in place: `npm run provider:dry-run` (config preflight), `npm run provider:slo-probe` (live SLO probe), `docs/archive/phase3/PHASE3_LIVE_ROLLOUT_CHECKLIST.md` (runbook), and `docs/PHASE3_PROVIDER_SLO.md` (targets/error-budget policy).
 - Completion evidence: strict canary + persistence transition pass, expanded contract coverage pass, and larger-sample SLO probe pass.
 - Done when:
   - Live provider path is default.
@@ -164,7 +164,7 @@ Historical manual closeout actions (completed for Android on 2026-05-17):
    - elevated host run with controlled `-AutoProvisionAvd`: Stage 4/5 pass, next blocker is Stage 6 Expo Go APK fetch (`ECONNRESET` from CloudFront).
 5. Keep default fail-closed semantics for reachability failures; only use `-OfflineFallback` for local debug and never as final closeout evidence.
 6. If Android launch still fails, run the fallback sequence in:
-   - `docs/PHASE4_ANDROID_LAUNCH_RESEARCH.md` (manual emulator-first, USB-device, and two-terminal flows)
+   - `docs/evidence/phase4/PHASE4_ANDROID_LAUNCH_RESEARCH.md` (manual emulator-first, USB-device, and two-terminal flows)
 7. Keep transport policy strict for runtime checks:
    - local/emulator hosts may use `http://`
    - any non-local backend host must use `https://`
@@ -175,7 +175,7 @@ Historical manual closeout actions (completed for Android on 2026-05-17):
 11. In interactive mobile runtime, set Backend Config base URL for emulator/device context before end-to-end validation:
   - Android emulator: `http://10.0.2.2:4180`
   - Physical device: non-local `https://` backend endpoint
-12. Android runtime closeout result set (recorded in `docs/PHASE4_RUNTIME_PREFLIGHT_TEST_REPORT.md`):
+12. Android runtime closeout result set (recorded in `docs/evidence/phase4/PHASE4_RUNTIME_PREFLIGHT_TEST_REPORT.md`):
   - microphone permission behavior (Android)
   - photo/camera permission behavior (Android)
   - capture -> transcribe -> extract -> review -> approve/send
@@ -195,7 +195,7 @@ Environment notes for future Android reruns (not blockers for current closeout):
 - Use `-AutoProvisionAvd` only as a controlled recovery when AVD is missing; do not treat it as the default launch flow.
 - If using `-OfflineFallback`, ensure Expo Go is installed on the Android target first; fallback remains debug-only and not final closeout evidence.
 - Security posture for launcher guardrails is conditionally approved (`T-147` follow-up): keep TLS/redaction controls, keep `-AutoProvisionAvd` opt-in only, and treat `tools/` as a controlled local trust boundary (Expo Go APK hash/allowlist controls are now in place).
-- Task 3 manual-only dependencies for current closure are satisfied (see `docs/PHASE4_RUNTIME_PREFLIGHT_TEST_REPORT.md`, sections `T-152` and `T-159`).
+- Task 3 manual-only dependencies for current closure are satisfied (see `docs/evidence/phase4/PHASE4_RUNTIME_PREFLIGHT_TEST_REPORT.md`, sections `T-152` and `T-159`).
 - iOS development/runtime validation is intentionally paused and deferred until after Android rollout/release.
 - Planning note (2026-05-17): execute Android-only closeout for current release gate; reopen iOS/macOS/Xcode scope in a post-release slice.
 
@@ -269,24 +269,24 @@ Step 2 follow-ups from security review (`docs/PHASE5_STEP2_SECURITY_REVIEW.md`):
 
 - Added (2026-05-20): documented user-facing limitations and post-release improvement flow in `docs/POST_RELEASE_USER_FLOW_PLAN.md`.
 - Added (2026-05-20): implementation slices and sequencing for execution in `docs/POST_RELEASE_USER_FLOW_PLAN.md` (Slice A-F).
-- Added (2026-05-20): Android runtime QA evidence for Slice A in `docs/PHASE5_SLICEA_ANDROID_QA_REPORT.md`.
-- Added (2026-05-20): Android runtime QA evidence for Slice B in `docs/PHASE5_SLICEB_ANDROID_QA_REPORT.md`.
-- Added (2026-05-20): Slice C guided-intake evidence in `docs/PHASE5_SLICEC_ANDROID_QA_REPORT.md` is now superseded by the quick-draft rollback.
+- Added (2026-05-20): Android runtime QA evidence for Slice A in `docs/evidence/phase5/PHASE5_SLICEA_ANDROID_QA_REPORT.md`.
+- Added (2026-05-20): Android runtime QA evidence for Slice B in `docs/evidence/phase5/PHASE5_SLICEB_ANDROID_QA_REPORT.md`.
+- Added (2026-05-20): Slice C guided-intake evidence in `docs/evidence/phase5/PHASE5_SLICEC_ANDROID_QA_REPORT.md` is now superseded by the quick-draft rollback.
 - Updated (2026-05-20): Slice C now restores quick draft as the only Create Job path while keeping voice transcription on the work order screen and making customer/job/estimate/message fields editable after transcription.
-- Updated (2026-05-21): revised Slice C Android QA captured contact preservation and failed-send recovery blockers in `docs/PHASE5_SLICEC_ANDROID_QA_REPORT.md`; implementation fixes now have automated regression coverage.
+- Updated (2026-05-21): revised Slice C Android QA captured contact preservation and failed-send recovery blockers in `docs/evidence/phase5/PHASE5_SLICEC_ANDROID_QA_REPORT.md`; implementation fixes now have automated regression coverage.
 - Updated (2026-05-23): T-201 Android QA rerun passed for quick draft -> contact edit -> voice capture/process -> Save Changes -> Send Estimate -> visible delivery metadata (`Status Sent`, `Method Text Message`, `To 5554242010`, `Attempts 1`).
 - Updated (2026-05-23): Slice C.1 email schema support is implemented and automated validation passed (`node --test tests\*.test.js` 135/135, `npm run typecheck`, `npm run lint`)
-- Updated (2026-05-23): Slice C.1 Android runtime QA rerun passed after T-207; email is preserved through voice processing and persisted after send while delivery metadata remains visible. See `docs/PHASE5_SLICEC1_ANDROID_QA_REPORT.md`.
+- Updated (2026-05-23): Slice C.1 Android runtime QA rerun passed after T-207; email is preserved through voice processing and persisted after send while delivery metadata remains visible. See `docs/evidence/phase5/PHASE5_SLICEC1_ANDROID_QA_REPORT.md`.
 - Updated (2026-05-23): Slice D kickoff implementation started with delegated backend + mobile foundations: backend now supports session sign-in/refresh endpoints and session bearer tokens alongside legacy bearer tokens; mobile now supports session auth state, session sign-in flow (beta), and session-token preference over static token fallback. Combined regression gate passed (`node --test tests/*.test.js` 143/143, `npm run typecheck`, `npm run lint`).
 - Updated (2026-05-23): Slice D step-2 session continuity was implemented: mobile now attempts one session refresh on 401 session-token failures, retries the original request on refresh success, and clears session state with sign-in-required messaging on refresh failure. Session-auth updates are synchronized back into persisted config. Validation passed (`node --test tests/*.test.js` 147/147, `npm run typecheck`, `npm run lint`).
 - Updated (2026-05-23): Slice D completion pass implemented explicit session-management UX (sign-out control + session status), fail-closed auth defaults for standard users (no implicit dev-token fallback), and session-expiry redirects back to setup across core flows. Validation passed (`node --test tests/*.test.js`, `npm run typecheck`, `npm run lint`).
-- Updated (2026-05-23): Slice E is completed for Android pilot closeout. Implementation includes create-job queue fallback, per-job conflict detail UX, and clear-conflict actions at both job and global levels while preserving retry actions. Verification references: `.\tools\node-v24.15.0\node.exe --test tests/mobile-offline-sync.test.js` (`7/7`), `.\tools\node-v24.15.0\node.exe --test tests/*.test.js` (`156/156`), `.\tools\node-v24.15.0\npm.cmd run typecheck` (pass), and `.\tools\node-v24.15.0\npm.cmd run lint` (pass). Security gate (T-231): no blocker for single-org Android pilot closeout; multi-org/shared-device rollout was blocked at this checkpoint pending queue scoping/clear-on-auth-change and follow-up evidence (resolved for Android-first scope in 2026-05-26 follow-up notes below). Runtime evidence is recorded in `docs/PHASE5_SLICEE_ANDROID_QA_REPORT.md` from `tmp/slicee-20260523-185901` (including `slicee2_list_start.png`, `slicee2_detail_top_initial.png`, `slicee2_detail_top_pending.png`, `slicee2_detail_bottom_before_pending_save.png`, and `state_now.png`) with capture-instability caveats (Expo/ADB transitions, TCP_443 offline-fallback path, device-offline during conflict attempt). iOS remains deferred.
+- Updated (2026-05-23): Slice E is completed for Android pilot closeout. Implementation includes create-job queue fallback, per-job conflict detail UX, and clear-conflict actions at both job and global levels while preserving retry actions. Verification references: `.\tools\node-v24.15.0\node.exe --test tests/mobile-offline-sync.test.js` (`7/7`), `.\tools\node-v24.15.0\node.exe --test tests/*.test.js` (`156/156`), `.\tools\node-v24.15.0\npm.cmd run typecheck` (pass), and `.\tools\node-v24.15.0\npm.cmd run lint` (pass). Security gate (T-231): no blocker for single-org Android pilot closeout; multi-org/shared-device rollout was blocked at this checkpoint pending queue scoping/clear-on-auth-change and follow-up evidence (resolved for Android-first scope in 2026-05-26 follow-up notes below). Runtime evidence is recorded in `docs/evidence/phase5/PHASE5_SLICEE_ANDROID_QA_REPORT.md` from `tmp/slicee-20260523-185901` (including `slicee2_list_start.png`, `slicee2_detail_top_initial.png`, `slicee2_detail_top_pending.png`, `slicee2_detail_bottom_before_pending_save.png`, and `state_now.png`) with capture-instability caveats (Expo/ADB transitions, TCP_443 offline-fallback path, device-offline during conflict attempt). iOS remains deferred.
 - Updated (2026-05-26): Slice F runtime follow-up evidence is now captured. Android profile-flow runtime evidence is recorded in `tmp/slicef-followup-20260526-214431` (`step2-home*`, `step2-managed-start*`, `step2-admin-unlocked*`, `step2-enterprise-selected*`, `step2-enterprise-advanced*`, `step2-meta.log`) and replay-protection context-switch behavior is recorded via deterministic runtime probe (`step1-replay-protection-probe.json`). iOS remains deferred.
 - Updated (2026-05-27): Slice E conflict-runtime replay follow-up rerun advanced through jobs list + create-job flow and successfully forced backend precondition (`draft -> recording_added`) but remains blocked on automated UI control discovery (`Save Changes tap not found`) before conflict banner/retry/clear evidence could be captured (`tmp/step4-step5-20260527-181329/step5-slicee-runtime-rerun`).
 - Updated (2026-05-27): additional Slice E follow-up reruns attempted setup-connection fallback automation (Jobs -> Settings -> profile/setup actions) and shipped a viewport mitigation (`apps/mobile/src/screens/backend-config-screen.js` now uses a scrollable setup panel). Current environment still blocks automated completion (`connection_check_tap=NOT_FOUND`, `save_continue_tap=NOT_FOUND`, `jobs screen not reached`) in the same artifact root.
 - Updated (2026-05-23): Slice F automated verification is now recorded: `.\tools\node-v24.15.0\node.exe --test tests/mobile-backend-config-policy.test.js` (`11/11`), `.\tools\node-v24.15.0\node.exe --test tests/mobile-offline-sync.test.js` (`9/9`), `.\tools\node-v24.15.0\node.exe --test tests/*.test.js` (`169/169`), `.\tools\node-v24.15.0\npm.cmd run typecheck` (pass), and `.\tools\node-v24.15.0\npm.cmd run lint` (pass).
 - Updated (2026-05-23): Security follow-up Step 3 and Step 4 are completed (insecure dev fallback fail-closed guardrails + redaction hygiene enforcement).
-- Updated (2026-05-26): Security hardening continuation after the T-231 kickoff is implemented across T-238/T-239/T-240/T-241: queued payload at rest is minimized (raw transcript and non-allowlisted fields excluded), persisted queue errors are sanitized with stable error codes, and TTL + max-cap retention controls are enforced. Verification: `.\tools\node-v24.15.0\node.exe --test tests/mobile-offline-sync.test.js` (`13/13`), `.\tools\node-v24.15.0\node.exe --test tests/*.test.js` (`173/173`), `.\tools\node-v24.15.0\npm.cmd run typecheck` (pass), `.\tools\node-v24.15.0\npm.cmd run lint` (pass). Step 1/2 follow-up evidence is now attached in `tmp/slicef-followup-20260526-214431` and `docs/PHASE5_SLICEF_ANDROID_QA_REPORT.md`. iOS remains deferred.
+- Updated (2026-05-26): Security hardening continuation after the T-231 kickoff is implemented across T-238/T-239/T-240/T-241: queued payload at rest is minimized (raw transcript and non-allowlisted fields excluded), persisted queue errors are sanitized with stable error codes, and TTL + max-cap retention controls are enforced. Verification: `.\tools\node-v24.15.0\node.exe --test tests/mobile-offline-sync.test.js` (`13/13`), `.\tools\node-v24.15.0\node.exe --test tests/*.test.js` (`173/173`), `.\tools\node-v24.15.0\npm.cmd run typecheck` (pass), `.\tools\node-v24.15.0\npm.cmd run lint` (pass). Step 1/2 follow-up evidence is now attached in `tmp/slicef-followup-20260526-214431` and `docs/evidence/phase5/PHASE5_SLICEF_ANDROID_QA_REPORT.md`. iOS remains deferred.
 - Focus areas:
   - guided first-run backend onboarding
   - sign-in/session auth in place of manual token entry

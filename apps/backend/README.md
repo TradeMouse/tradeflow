@@ -184,7 +184,7 @@ Dry-run semantics:
 - All checks pass -> output includes `PASS` and process exits `0`.
 - Dry-run performs configuration/readiness analysis only; it does not call live provider endpoints.
 
-For live rollout operations, use `docs/PHASE3_LIVE_ROLLOUT_CHECKLIST.md`.
+For live rollout operations, use `docs/archive/phase3/PHASE3_LIVE_ROLLOUT_CHECKLIST.md`.
 
 ## Reliability metrics gate (Step 2 operations)
 

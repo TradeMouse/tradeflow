@@ -1,0 +1,34 @@
+# Tradeflow Documentation Index
+
+This index keeps the active release docs easy to find while preserving historical planning and runtime evidence.
+
+## Active planning and release docs
+
+- `docs/NEXT_STEPS.md` - phased plan, current release state, and active priorities.
+- `docs/POST_RELEASE_USER_FLOW_PLAN.md` - Android-first post-release UX modernization roadmap.
+- `docs/PHASE5_PLAY_FIRST_SUBMISSION_RUNBOOK.md` - one-time Google Play first manual upload and EAS submit runbook.
+- `docs/PHASE5_STORE_READINESS_DISCLOSURES.md` - Android permission/data disclosure package.
+- `docs/PHASE5_STORE_READINESS_STRATEGY.md` - Android release versioning, crash reporting, and rollout strategy.
+
+## Operations, reliability, and governance
+
+- `docs/PHASE3_PROVIDER_SLO.md` - provider SLO/error-budget policy and probe guidance.
+- `docs/PHASE5_STEP2_RELIABILITY_RUNBOOKS.md` - provider/storage/send incident runbooks and redaction guidance.
+- `docs/PHASE5_STEP2_SECURITY_REVIEW.md` - Phase 5 Step 2 security findings and closure notes.
+- `docs/PHASE5_CI_GOVERNANCE_FALLBACK.md` - contingency governance when platform-enforced checks are unavailable or changing.
+- `docs/PHASE5_MERGE_OPERATOR_CHECKLIST.md` - manual merge/release operator checklist schema.
+
+## Archived planning docs
+
+- `docs/archive/phase3/PHASE3_LIVE_ROLLOUT_CHECKLIST.md` - historical Phase 3 live-provider rollout checklist.
+- `docs/archive/phase5/PHASE5_SLICEC1_VOICE_CONTACT_UPDATE_PLAN.md` - historical Slice C.1 plan after implementation closeout.
+
+## Runtime and QA evidence
+
+- `docs/evidence/phase4/` - Android runtime launch, device checklist, preflight, and security review evidence.
+- `docs/evidence/phase5/` - Android Slice A-F QA reports and runtime follow-up evidence.
+
+## Local/generated artifacts
+
+- `tmp/` remains the local runtime evidence output area and is intentionally ignored by Git.
+- `apps/web/output/` contains generated web/ad-maker output and is intentionally ignored by Git.

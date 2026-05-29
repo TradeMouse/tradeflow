@@ -56,4 +56,4 @@ Let a tradesperson correct basic customer contact details by voice during the ex
 - Started: 2026-05-23.
 - Automated implementation: completed 2026-05-23.
 - Validation: `node --test tests\*.test.js` passed 135/135 after email addition; `npm run typecheck` passed; `npm run lint` passed; `git diff --check` passed with line-ending warnings only.
-- Android runtime QA: executed 2026-05-23 and blocked by B-003 email persistence regression (`docs/PHASE5_SLICEC1_ANDROID_QA_REPORT.md`).
+- Android runtime QA: executed 2026-05-23 and blocked by B-003 email persistence regression (`docs/evidence/phase5/PHASE5_SLICEC1_ANDROID_QA_REPORT.md`).

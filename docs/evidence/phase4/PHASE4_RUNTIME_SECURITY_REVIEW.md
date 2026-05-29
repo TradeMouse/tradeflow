@@ -4,7 +4,7 @@ Date: 2026-05-17 (T-138 follow-up after T-133/T-134 Stage 5 readiness gate)
 Role: `security`  
 Scope reviewed:
 - `apps/mobile/scripts/android-launch-local.ps1`
-- prior baseline in `docs/PHASE4_RUNTIME_SECURITY_REVIEW.md` (T-126)
+- prior baseline in `docs/evidence/phase4/PHASE4_RUNTIME_SECURITY_REVIEW.md` (T-126)
 - `T-133` and `T-134` outcomes in `C:\Users\Nick\Documents\Engineer\ToDo.md`
 
 ## T-138 Revalidation Summary
@@ -78,7 +78,7 @@ Date: 2026-05-17
 Role: `security`  
 Scope reviewed:
 - `apps/mobile/scripts/android-launch-local.ps1` (`T-141` launcher changes)
-- `docs/PHASE4_RUNTIME_PREFLIGHT_TEST_REPORT.md` (latest blocker evidence)
+- `docs/evidence/phase4/PHASE4_RUNTIME_PREFLIGHT_TEST_REPORT.md` (latest blocker evidence)
 - Prior posture in this file (`T-138`)
 
 ### Findings (Severity Ordered)
@@ -148,7 +148,7 @@ Date: 2026-05-17
 Role: ENGINEER follow-up implementation validation
 Scope reviewed:
 - `apps/mobile/scripts/android-launch-local.ps1` (`T-146`)
-- `docs/PHASE4_RUNTIME_PREFLIGHT_TEST_REPORT.md` (`T-147` evidence)
+- `docs/evidence/phase4/PHASE4_RUNTIME_PREFLIGHT_TEST_REPORT.md` (`T-147` evidence)
 
 ### Control updates
 
