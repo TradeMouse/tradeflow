@@ -1,3 +1,5 @@
+import { sanitizeString } from "../utils/sanitize.js";
+
 const DEFAULT_STORAGE_KEY = "tradeflow_mobile_offline_queue_v1";
 const DEFAULT_BASE_BACKOFF_MS = 2000;
 const DEFAULT_MAX_BACKOFF_MS = 120000;
@@ -860,15 +862,6 @@ function toTimestampMs(value) {
   }
 
   return Date.now();
-}
-
-function sanitizeString(value, fallback) {
-  if (typeof value !== "string") {
-    return fallback;
-  }
-
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : fallback;
 }
 
 function cloneValue(value) {

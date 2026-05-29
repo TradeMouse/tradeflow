@@ -21,6 +21,7 @@ import {
   isJobSendRetryable,
   isPlaceholderCustomerName
 } from "../jobs/job-editing";
+import { sanitizeString } from "../utils/sanitize.js";
 import { buildDeliveryMetadataView } from "../ui/delivery-metadata.js";
 
 const COLORS = Object.freeze({
@@ -832,15 +833,6 @@ function toReadableChannel(channel) {
       return "Direct Message";
   }
 }
-
-function sanitizeString(value, fallback = "") {
-  if (typeof value !== "string") {
-    return fallback;
-  }
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : fallback;
-}
-
 
 function isSafePhotoPreviewUrl(photoUrl, mediaBaseUrl) {
   if (!photoUrl) {

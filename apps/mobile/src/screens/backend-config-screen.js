@@ -18,6 +18,8 @@ import {
   resolveManagedBackendConfig,
   validateDeploymentProfileConfig
 } from "../storage/backend-config-policy";
+import { sanitizeString } from "../utils/sanitize.js";
+import { normalizeSessionAuth, resolveSessionToken } from "../utils/session-auth.js";
 
 const COLORS = Object.freeze({
   wash: "#eef3ef",
@@ -976,33 +978,6 @@ const styles = StyleSheet.create({
   }
 });
 
-function normalizeSessionAuth(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return null;
-  }
-
-  const accessToken = sanitizeString(value.accessToken, "");
-  if (!accessToken) {
-    return null;
-  }
-
-  const normalized = {
-    accessToken
-  };
-  const optionalFields = ["refreshToken", "expiresAt", "issuedAt", "subject", "tokenType"];
-  for (const field of optionalFields) {
-    const fieldValue = sanitizeString(value[field], "");
-    if (fieldValue) {
-      normalized[field] = fieldValue;
-    }
-  }
-  return normalized;
-}
-
-function resolveSessionToken(sessionAuth) {
-  return sanitizeString(sessionAuth?.accessToken, "");
-}
-
 function resolveSaveHint({
   validationError,
   requiresConnectionCheck,
@@ -1025,11 +1000,3 @@ function resolveSaveHint({
   return "";
 }
 
-function sanitizeString(value, fallback) {
-  if (typeof value !== "string") {
-    return fallback;
-  }
-
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : fallback;
-}

@@ -1,3 +1,6 @@
+import { sanitizeString } from "../utils/sanitize.js";
+import { normalizeSessionAuth } from "../utils/session-auth.js";
+
 class ApiError extends Error {
   constructor(message, status) {
     super(message);
@@ -692,36 +695,3 @@ function asApprovedSendError(error, approvedJob) {
   return wrapped;
 }
 
-function normalizeSessionAuth(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return null;
-  }
-
-  const accessToken = sanitizeString(value.accessToken, "");
-  if (!accessToken) {
-    return null;
-  }
-
-  const normalized = {
-    accessToken
-  };
-
-  const optionalFields = ["refreshToken", "expiresAt", "issuedAt", "subject", "tokenType"];
-  for (const field of optionalFields) {
-    const fieldValue = sanitizeString(value[field], "");
-    if (fieldValue) {
-      normalized[field] = fieldValue;
-    }
-  }
-
-  return normalized;
-}
-
-function sanitizeString(value, fallback) {
-  if (typeof value !== "string") {
-    return fallback;
-  }
-
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : fallback;
-}

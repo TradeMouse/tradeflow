@@ -1,3 +1,5 @@
+import { sanitizeString } from "../utils/sanitize.js";
+
 const PLACEHOLDER_CUSTOMER_NAME = "New Customer";
 
 export {
@@ -156,11 +158,3 @@ function roundMoney(value) {
   return Math.round(Number(value || 0) * 100) / 100;
 }
 
-function sanitizeString(value, fallback) {
-  if (typeof value !== "string") {
-    return fallback;
-  }
-
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : fallback;
-}

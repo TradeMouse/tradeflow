@@ -1,3 +1,5 @@
+import { sanitizeString } from "../utils/sanitize.js";
+
 const DEFAULT_TRADE_TYPE = "general";
 const DEFAULT_URGENCY = "normal";
 
@@ -262,14 +264,6 @@ function urgencyToLabel(value) {
   const normalized = sanitizeUrgency(value);
   const found = URGENCY_OPTIONS.find((item) => item.value === normalized);
   return found ? found.label : "Normal";
-}
-
-function sanitizeString(value, fallback) {
-  if (typeof value !== "string") {
-    return fallback;
-  }
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : fallback;
 }
 
 function hashToken(value) {

@@ -9,6 +9,8 @@ import { JobListScreen } from "./src/screens/job-list-screen";
 import { loadBackendConfig, resolveAuthToken, saveBackendConfig } from "./src/storage/backend-config-store";
 import { classifyOfflineSyncError, createOfflineOperationQueue } from "./src/sync/offline-operation-queue";
 import { logUiError, toUserFacingErrorMessage } from "./src/ui/user-facing-error";
+import { sanitizeString } from "./src/utils/sanitize.js";
+import { normalizeSessionAuth, sessionAuthEquals } from "./src/utils/session-auth.js";
 
 const SCREEN = Object.freeze({
   CONFIG: "config",
@@ -847,15 +849,6 @@ function blobToBase64(blob, errorMessage) {
   });
 }
 
-function sanitizeString(value, fallback = "") {
-  if (typeof value !== "string") {
-    return fallback;
-  }
-
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : fallback;
-}
-
 function formatDuration(durationMillis) {
   const millis = Number(durationMillis);
   if (!Number.isFinite(millis) || millis <= 0) {
@@ -883,51 +876,6 @@ function buildMediaRequestHeaders(config) {
     Authorization: `Bearer ${authToken}`,
     "x-tradeflow-org": orgId
   };
-}
-
-function normalizeSessionAuth(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return null;
-  }
-
-  const accessToken = sanitizeString(value.accessToken, "");
-  if (!accessToken) {
-    return null;
-  }
-
-  const normalized = {
-    accessToken
-  };
-
-  for (const field of ["refreshToken", "expiresAt", "issuedAt", "subject", "tokenType"]) {
-    const fieldValue = sanitizeString(value[field], "");
-    if (fieldValue) {
-      normalized[field] = fieldValue;
-    }
-  }
-
-  return normalized;
-}
-
-function sessionAuthEquals(left, right) {
-  const leftSession = normalizeSessionAuth(left);
-  const rightSession = normalizeSessionAuth(right);
-
-  if (!leftSession && !rightSession) {
-    return true;
-  }
-  if (!leftSession || !rightSession) {
-    return false;
-  }
-
-  const fields = ["accessToken", "refreshToken", "expiresAt", "issuedAt", "subject", "tokenType"];
-  for (const field of fields) {
-    if (sanitizeString(leftSession[field], "") !== sanitizeString(rightSession[field], "")) {
-      return false;
-    }
-  }
-
-  return true;
 }
 
 function hasUsableAuth(config) {

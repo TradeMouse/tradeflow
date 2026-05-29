@@ -1,3 +1,5 @@
+import { sanitizeString } from "../utils/sanitize.js";
+
 export const DEPLOYMENT_PROFILE_MANAGED = "managed-default";
 export const DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM = "enterprise-custom";
 
@@ -355,11 +357,3 @@ function normalizeBaseUrl(value) {
   return sanitizeString(value, DEFAULT_MANAGED_BASE_URL).replace(/\/+$/, "");
 }
 
-function sanitizeString(value, fallback) {
-  if (typeof value !== "string") {
-    return fallback;
-  }
-
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : fallback;
-}

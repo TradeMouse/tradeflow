@@ -8,6 +8,7 @@ import {
   Text,
   View
 } from "react-native";
+import { sanitizeString } from "../utils/sanitize.js";
 
 const COLORS = Object.freeze({
   wash: "#eef3ef",
@@ -569,10 +570,3 @@ function normalizeErrorMessage(value) {
   return `${text.slice(0, 137)}...`;
 }
 
-function sanitizeString(value, fallback = "") {
-  if (typeof value !== "string") {
-    return fallback;
-  }
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : fallback;
-}

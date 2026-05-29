@@ -5,6 +5,8 @@ import {
   normalizeBackendProfileConfig,
   resolveManagedBackendConfig
 } from "./backend-config-policy";
+import { sanitizeString } from "../utils/sanitize.js";
+import { normalizeSessionAuth } from "../utils/session-auth.js";
 
 const STORAGE_KEY = "tradeflow_mobile_backend_config_v1";
 const MANAGED_DEFAULTS = resolveManagedBackendConfig(DEFAULT_BACKEND_POLICY);
@@ -50,48 +52,6 @@ export function resolveAuthToken(config) {
   return sanitizeString(config?.authToken, "");
 }
 
-function normalizeSessionAuth(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return null;
-  }
-
-  const accessToken = sanitizeString(value.accessToken, "");
-  if (!accessToken) {
-    return null;
-  }
-
-  const normalized = {
-    accessToken
-  };
-
-  const refreshToken = sanitizeString(value.refreshToken, "");
-  if (refreshToken) {
-    normalized.refreshToken = refreshToken;
-  }
-
-  const expiresAt = sanitizeString(value.expiresAt, "");
-  if (expiresAt) {
-    normalized.expiresAt = expiresAt;
-  }
-
-  const issuedAt = sanitizeString(value.issuedAt, "");
-  if (issuedAt) {
-    normalized.issuedAt = issuedAt;
-  }
-
-  const subject = sanitizeString(value.subject, "");
-  if (subject) {
-    normalized.subject = subject;
-  }
-
-  const tokenType = sanitizeString(value.tokenType, "");
-  if (tokenType) {
-    normalized.tokenType = tokenType;
-  }
-
-  return normalized;
-}
-
 function normalizeBackendConfig(value) {
   const profileConfig = normalizeBackendProfileConfig(value, {
     allowCustomLocalDev: resolveAllowCustomLocalDev(value)
@@ -112,11 +72,3 @@ function resolveAllowCustomLocalDev(value) {
   return DEFAULT_BACKEND_CONFIG.allowCustomLocalDev;
 }
 
-function sanitizeString(value, fallback) {
-  if (typeof value !== "string") {
-    return fallback;
-  }
-
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : fallback;
-}
