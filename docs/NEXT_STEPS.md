@@ -1,6 +1,6 @@
 # NEXT STEPS
 
-Updated: 2026-05-27
+Updated: 2026-05-29
 Project root: `C:\Users\Nick\Documents\tradeflow`
 
 ## Goal
@@ -40,6 +40,7 @@ Ship the Android client to rollout/release without rewriting core business logic
 - Completed (Phase 4 emulator provisioning slice): installed local JDK + Android command-line tools, installed emulator/system-image packages via sdkmanager, and created AVD `tradeflow_api34`.
 - Completed (Phase 4 Android launch path slice): added `apps/mobile/scripts/android-launch-local.ps1`, wired `android:local` npm script, and documented fallback launch sequence in `docs/evidence/phase4/PHASE4_ANDROID_LAUNCH_RESEARCH.md`.
 - Completed (Phase 4 slice 2 manual closeout): Android interactive evidence is now complete for permission prompts + full capture/review/approve/send (`T-152`) and delivery metadata visibility after send (`T-159`, `tmp/t159-live-ui13.xml`, `tmp/t159-live-ui14.xml`).
+- Completed (2026-05-29 codebase simplification pass): organized active/archive/evidence docs, extracted shared test helpers, consolidated mobile utility helpers, split Job List presentational components, and extracted backend auth/session helpers. Details and validation are recorded in `docs/SIMPLIFICATION_LOG.md`.
 
 ## P0 (delivery-critical)
 

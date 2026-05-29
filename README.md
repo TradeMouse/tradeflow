@@ -187,6 +187,7 @@ npm run test:provider-contract
 
 - `docs/INDEX.md`: documentation map for active runbooks, archived plans, and evidence reports.
 - `docs/NEXT_STEPS.md`: phased plan and active priorities.
+- `docs/SIMPLIFICATION_LOG.md`: behavior-preserving codebase simplification history.
 - `docs/POST_RELEASE_USER_FLOW_PLAN.md`: post-release UX modernization roadmap.
 - `docs/PHASE5_STEP2_RELIABILITY_RUNBOOKS.md`: reliability runbooks and response workflows.
 - `docs/PHASE5_PLAY_FIRST_SUBMISSION_RUNBOOK.md`: Android Play first-submission runbook.
