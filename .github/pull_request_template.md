@@ -1,6 +1,6 @@
 # Tradeflow PR Checklist
 
-This repository currently uses a manual merge gate because required status-check branch protection is blocked by account plan.
+Required status-check branch protection is the primary merge gate. Use this checklist as secondary operator evidence and as a fallback when platform enforcement is unavailable or being changed.
 
 ## Required Before Merge
 

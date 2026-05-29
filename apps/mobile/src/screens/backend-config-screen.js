@@ -3,6 +3,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -335,7 +336,11 @@ export function BackendConfigScreen({
         <Text style={styles.subtitle}>Enter your company access code to connect.</Text>
       </View>
 
-      <View style={styles.formPanel}>
+      <ScrollView
+        style={styles.formPanel}
+        contentContainerStyle={styles.formPanelContent}
+        keyboardShouldPersistTaps="handled"
+      >
         <Text style={styles.label}>Access Code</Text>
         <TextInput
           autoCapitalize="none"
@@ -630,7 +635,7 @@ export function BackendConfigScreen({
         >
           <Text style={styles.primaryButtonText}>{saving ? "Saving..." : "Save and Continue"}</Text>
         </Pressable>
-      </View>
+      </ScrollView>
     </KeyboardAvoidingView>
   );
 }
@@ -695,8 +700,11 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.panel,
     borderColor: COLORS.line,
     borderWidth: 1,
-    borderRadius: 10,
-    padding: 14
+    borderRadius: 10
+  },
+  formPanelContent: {
+    padding: 14,
+    paddingBottom: 20
   },
   label: {
     color: COLORS.ink,

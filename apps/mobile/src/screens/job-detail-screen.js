@@ -69,6 +69,7 @@ export function JobDetailScreen({
   const [captureErrorText, setCaptureErrorText] = useState("");
   const [clearingJobConflicts, setClearingJobConflicts] = useState(false);
   const recordingRef = useRef(null);
+  const recordingStartedAtRef = useRef(0);
 
   useEffect(() => {
     setEditForm(createEditableJobForm(job));
@@ -222,6 +223,7 @@ export function JobDetailScreen({
       );
 
       recordingRef.current = created.recording;
+      recordingStartedAtRef.current = Date.now();
       setIsRecording(true);
     } catch {
       setCaptureErrorText("Could not start audio recording. Check microphone permission and retry.");
@@ -242,11 +244,26 @@ export function JobDetailScreen({
         throw new Error("Recording session was not initialized.");
       }
 
-      await recording.stopAndUnloadAsync();
-      const status = await recording.getStatusAsync();
-      const uri = recording.getURI();
+      const minRecordingDurationMs = 1000;
+      const elapsedMs = Math.max(0, Date.now() - Number(recordingStartedAtRef.current || 0));
+      if (elapsedMs < minRecordingDurationMs) {
+        await new Promise((resolve) => setTimeout(resolve, minRecordingDurationMs - elapsedMs));
+      }
+
+      let status;
+      try {
+        status = await recording.stopAndUnloadAsync();
+      } catch (error) {
+        const normalizedMessage = sanitizeString(error?.message, "").toLowerCase();
+        if (normalizedMessage.includes("e_audio_nodata") || normalizedMessage.includes("no data")) {
+          throw new Error("Recording was too short. Record for at least one second and try again.");
+        }
+        throw error;
+      }
+      const uri = recording.getURI() || sanitizeString(status?.uri, "");
 
       recordingRef.current = null;
+      recordingStartedAtRef.current = 0;
       setIsRecording(false);
       await Audio.setAudioModeAsync({ allowsRecordingIOS: false }).catch(() => {});
 
@@ -260,11 +277,14 @@ export function JobDetailScreen({
         mimeType: inferAudioMimeType(uri),
         durationMillis: Number(status?.durationMillis || 0)
       });
-    } catch {
+    } catch (error) {
       recordingRef.current = null;
+      recordingStartedAtRef.current = 0;
       setIsRecording(false);
       await Audio.setAudioModeAsync({ allowsRecordingIOS: false }).catch(() => {});
-      setCaptureErrorText("Could not process voice recording. Try recording again.");
+      setCaptureErrorText(
+        sanitizeString(error?.message, "Could not process voice recording. Try recording again.")
+      );
     } finally {
       setRecordingBusy(false);
     }
@@ -733,6 +753,15 @@ export function JobDetailScreen({
 
 function inferAudioMimeType(uri) {
   const normalized = String(uri || "").toLowerCase();
+  if (normalized.endsWith(".m4a")) {
+    return "audio/m4a";
+  }
+  if (normalized.endsWith(".3gp")) {
+    return "audio/3gpp";
+  }
+  if (normalized.endsWith(".amr")) {
+    return "audio/amr";
+  }
   if (normalized.endsWith(".caf")) {
     return "audio/x-caf";
   }
@@ -744,6 +773,12 @@ function inferAudioMimeType(uri) {
   }
   if (normalized.endsWith(".mp3")) {
     return "audio/mpeg";
+  }
+  if (normalized.endsWith(".ogg")) {
+    return "audio/ogg";
+  }
+  if (normalized.endsWith(".webm")) {
+    return "audio/webm";
   }
   return "audio/mp4";
 }

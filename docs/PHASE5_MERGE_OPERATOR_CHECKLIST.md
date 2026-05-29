@@ -1,11 +1,11 @@
-# PHASE 5 Merge Operator Checklist (Fallback Governance)
+# PHASE 5 Merge Operator Checklist
 
 Updated: 2026-05-27  
-Scope: Mandatory manual merge gate while required status-check branch protection is unavailable.
+Scope: Secondary operator evidence for platform-enforced required checks, plus fallback governance when required-check enforcement is temporarily unavailable, misconfigured, or being changed.
 
 ## When to use
 
-Use this checklist for every PR merge to `main` until platform-enforced required checks are enabled.
+Use this checklist for every PR merge to `main` to preserve human-reviewed evidence alongside platform-enforced required checks.
 
 ## Mandatory evidence fields
 
@@ -49,7 +49,7 @@ Record all fields below in the PR before merge:
 ## PR comment template (copy/paste)
 
 ```markdown
-## Merge Operator Evidence (Fallback Governance)
+## Merge Operator Evidence
 - PR URL: <url>
 - Head SHA: <sha>
 - Node CI run: <url>

@@ -1,5 +1,5 @@
 param(
-  [int]$Port = 8086,
+  [int]$Port = 8086, # Expo/Metro dev-server port (backend API remains TRADEFLOW_BACKEND_PORT, default 4180)
   [string]$AvdName = 'tradeflow_api34',
   [int]$EmulatorTimeoutSeconds = 240,
   [switch]$OfflineFallback,
@@ -964,6 +964,8 @@ if (Test-Path -LiteralPath $latestCmdlineToolsBin) {
 Ensure-DirectoryExists -PathValue $env:ANDROID_USER_HOME -Label 'ANDROID_USER_HOME'
 Ensure-DirectoryExists -PathValue $env:ANDROID_AVD_HOME -Label 'ANDROID_AVD_HOME'
 
+Write-Host "[INFO] Backend API port is controlled separately by TRADEFLOW_BACKEND_PORT (default 4180)." -ForegroundColor DarkCyan
+Write-Host "[INFO] This script's -Port value controls Expo/Metro launch only." -ForegroundColor DarkCyan
 Write-Host "[PASS] Node root: $nodeRoot"
 Write-Host "[PASS] JAVA_HOME: $env:JAVA_HOME"
 Write-Host "[PASS] ANDROID_SDK_ROOT: $env:ANDROID_SDK_ROOT"

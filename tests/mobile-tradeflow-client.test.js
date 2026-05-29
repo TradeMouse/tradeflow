@@ -587,7 +587,82 @@ test("mobile client processCapturedJob ignores blank voice contact updates", asy
   }
 });
 
-test("mobile client processCapturedJob requires draft status", async () => {
+test("mobile client processCapturedJob supports ready-for-review recapture without status regression", async () => {
+  const requests = [];
+  const job = makeJob("job-mobile-recapture", {
+    status: "ready_for_review",
+    summary: "Original summary",
+    recommendedFollowUp: "Original follow-up",
+    customerMessage: "Original message",
+    rawTranscript: "Original transcript",
+    photos: [{ name: "before.jpg", url: "file:///tmp/before.jpg" }]
+  });
+
+  const client = createTradeflowClient({
+    baseUrl: "https://backend.test",
+    authToken: "token-mobile",
+    orgId: "org-mobile"
+  });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    requests.push({ url, init });
+
+    if (url.endsWith(`/api/jobs/${encodeURIComponent(job.id)}`) && init.method === "PUT") {
+      const payload = JSON.parse(init.body || "{}");
+      return createJsonResponse(200, { job: payload });
+    }
+
+    if (url.endsWith("/api/providers/transcribe")) {
+      return createJsonResponse(200, {
+        transcript: "Updated transcript for additional work.",
+        meta: { source: "provider", usedFallback: false }
+      });
+    }
+
+    if (url.endsWith("/api/providers/extract")) {
+      return createJsonResponse(200, {
+        extraction: {
+          summary: "Updated repair scope",
+          lineItems: [{ description: "Additional labor", quantity: 1, unitPrice: 125, total: 125 }],
+          recommendedFollowUp: "Confirm added work.",
+          customerMessage: "Updated estimate is ready."
+        }
+      });
+    }
+
+    return createJsonResponse(404, { error: "Not found" });
+  };
+
+  try {
+    const result = await client.processCapturedJob(job, {
+      transcript: "new voice note",
+      photos: [{ name: "after.jpg", url: "file:///tmp/after.jpg" }]
+    });
+
+    assert.equal(result.job.status, "ready_for_review");
+    assert.equal(result.job.rawTranscript, "Updated transcript for additional work.");
+    assert.equal(result.job.summary, "Updated repair scope");
+    assert.equal(result.job.photos.length, 2);
+
+    const jobSaves = requests
+      .filter((entry) => entry.url.endsWith(`/api/jobs/${encodeURIComponent(job.id)}`))
+      .map((entry) => JSON.parse(entry.init.body || "{}"));
+
+    assert.equal(jobSaves.length, 3);
+    assert.deepEqual(
+      jobSaves.map((payload) => payload.status),
+      ["ready_for_review", "ready_for_review", "ready_for_review"]
+    );
+    assert.equal(jobSaves[0].photos.length, 2);
+    assert.equal(jobSaves[1].rawTranscript, "Updated transcript for additional work.");
+    assert.equal(jobSaves[2].summary, "Updated repair scope");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("mobile client processCapturedJob rejects approved status", async () => {
   const client = createTradeflowClient({
     baseUrl: "https://backend.test",
     authToken: "token-mobile",
@@ -595,13 +670,13 @@ test("mobile client processCapturedJob requires draft status", async () => {
   });
 
   await assert.rejects(
-    async () => client.processCapturedJob(makeJob("job-not-draft", { status: "ready_for_review" }), {
+    async () => client.processCapturedJob(makeJob("job-approved", { status: "approved" }), {
       transcript: "Existing transcript"
     }),
     (error) => {
       assert.equal(error.name, "ApiError");
       assert.equal(error.status, 409);
-      assert.match(error.message, /requires draft status/i);
+      assert.match(error.message, /only available before approval/i);
       return true;
     }
   );

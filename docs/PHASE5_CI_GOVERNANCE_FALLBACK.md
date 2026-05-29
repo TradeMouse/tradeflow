@@ -4,7 +4,7 @@ Updated: 2026-05-27
 
 ## Context
 
-Required status-check branch protection for `main` is blocked by the current GitHub account/repository plan. Until that changes, CI governance is enforced through a manual merge gate.
+Required status-check branch protection for `main` is now available. This fallback remains as contingency governance when platform enforcement is temporarily unavailable, misconfigured, or being changed.
 
 Primary operator checklist:
 
@@ -59,6 +59,6 @@ Expected behavior:
 
 ## Exit Criteria for this Fallback
 
-1. Upgrade GitHub plan/policy to allow required status-check branch protection.
-2. Enable required checks on `main`.
-3. Keep PR template, but remove manual-only language once platform enforcement is active.
+1. Required checks on `main` remain enabled and healthy.
+2. CI jobs listed in this document continue to run and report expected status names.
+3. Keep PR template and operator checklist as secondary guardrails, but treat platform-enforced checks as the primary merge gate.

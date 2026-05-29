@@ -7,6 +7,15 @@ class ApiError extends Error {
   }
 }
 
+const CAPTURE_PROCESSING_STATUS_SEQUENCE = Object.freeze([
+  "draft",
+  "recording_added",
+  "transcribing",
+  "extracting",
+  "ready_for_review"
+]);
+const CAPTURE_PROCESSING_STATUSES = new Set(CAPTURE_PROCESSING_STATUS_SEQUENCE);
+
 export function createTradeflowClient(config) {
   const baseUrl = normalizeBaseUrl(config?.baseUrl || "http://localhost:4180");
   const fallbackAuthToken = sanitizeString(config?.authToken, "");
@@ -180,9 +189,9 @@ export function createTradeflowClient(config) {
         throw new ApiError("A valid job is required for capture processing.", 422);
       }
 
-      if (job.status !== "draft") {
+      if (!CAPTURE_PROCESSING_STATUSES.has(job.status)) {
         throw new ApiError(
-          `Capture processing requires draft status. Current status: ${job.status || "unknown"}.`,
+          `Capture processing is only available before approval. Current status: ${job.status || "unknown"}.`,
           409
         );
       }
@@ -196,15 +205,11 @@ export function createTradeflowClient(config) {
       const nextPhotos = mergePhotos(job.photos, normalizePhotos(photos));
       let workingJob = await persistJob(request, job, {
         photos: nextPhotos
-      }, "draft");
+      }, "capture_photos");
 
-      workingJob = await persistJob(request, workingJob, {
-        status: "recording_added"
-      }, "recording_added");
+      workingJob = await persistCaptureProgress(request, workingJob, "recording_added");
 
-      workingJob = await persistJob(request, workingJob, {
-        status: "transcribing"
-      }, "transcribing");
+      workingJob = await persistCaptureProgress(request, workingJob, "transcribing");
 
       const transcriptionPayload = await request("/api/providers/transcribe", {
         method: "POST",
@@ -220,10 +225,9 @@ export function createTradeflowClient(config) {
         throw new ApiError("Transcription response did not include transcript text.", 502);
       }
 
-      workingJob = await persistJob(request, workingJob, {
-        status: "extracting",
+      workingJob = await persistCaptureProgress(request, workingJob, "extracting", {
         rawTranscript: transcriptText
-      }, "extracting");
+      });
 
       const extractionPayload = await request("/api/providers/extract", {
         method: "POST",
@@ -235,15 +239,14 @@ export function createTradeflowClient(config) {
 
       const extraction = resolveExtractionDraft(extractionPayload);
       const customerBeforeExtraction = mergeExtractedCustomer(job.customer, workingJob.customer);
-      workingJob = await persistJob(request, workingJob, {
-        status: "ready_for_review",
+      workingJob = await persistCaptureProgress(request, workingJob, "ready_for_review", {
         rawTranscript: transcriptText,
         customer: mergeExtractedCustomer(customerBeforeExtraction, extraction.customer),
         summary: extraction.summary,
         lineItems: extraction.lineItems,
         recommendedFollowUp: extraction.recommendedFollowUp,
         customerMessage: extraction.customerMessage
-      }, "ready_for_review");
+      });
 
       return {
         job: workingJob,
@@ -441,6 +444,24 @@ async function persistJob(request, job, updates, stage) {
   }
 
   return response.job;
+}
+
+async function persistCaptureProgress(request, job, targetStatus, updates = {}) {
+  const currentIndex = CAPTURE_PROCESSING_STATUS_SEQUENCE.indexOf(job.status);
+  const targetIndex = CAPTURE_PROCESSING_STATUS_SEQUENCE.indexOf(targetStatus);
+  const nextStatus = currentIndex >= 0 && targetIndex >= 0 && currentIndex < targetIndex
+    ? targetStatus
+    : job.status;
+  const normalizedUpdates = updates || {};
+
+  if (nextStatus === job.status && Object.keys(normalizedUpdates).length === 0) {
+    return job;
+  }
+
+  return persistJob(request, job, {
+    ...normalizedUpdates,
+    status: nextStatus
+  }, targetStatus);
 }
 
 function resolveTranscriptText(payload, fallbackTranscript) {

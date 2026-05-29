@@ -122,6 +122,8 @@ Runtime closeout evidence from T-092 (2026-05-16):
   - Android local launch path is now available:
     - `c:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npm.cmd --prefix apps/mobile run android:local`
     - script: `apps/mobile/scripts/android-launch-local.ps1`
+    - note: launcher `-Port` (default `8086`) is the Expo/Metro dev-server port, not the Tradeflow backend API port.
+    - backend API should remain on `TRADEFLOW_BACKEND_PORT` (default `4180`) and mobile base URL `http://10.0.2.2:4180` for emulator.
   - launcher now sets deterministic repo-scoped defaults when unset:
     - `ANDROID_USER_HOME = <repo>\\.android`
     - `ANDROID_AVD_HOME = <repo>\\.android\\avd`
