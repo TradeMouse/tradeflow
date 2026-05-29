@@ -1887,7 +1887,7 @@ function createSessionStore({ accessTtlMs, refreshTtlMs }) {
   }
 
   function getPrincipalSessionKey(principal) {
-    return `${principal.orgId}::${principal.userId}`;
+    return JSON.stringify([principal.orgId, principal.userId]);
   }
 
   function deleteSession(session) {
