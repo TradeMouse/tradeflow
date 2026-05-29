@@ -5,16 +5,7 @@ import {
   HttpStructuredExtractionProvider,
   HttpTranscriptionProvider
 } from "../apps/web/src/infrastructure/http-provider-clients.js";
-
-function createJsonResponse(status, payload) {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    async json() {
-      return payload;
-    }
-  };
-}
+import { createJsonResponse } from "./helpers/http-test-helpers.js";
 
 test("http transcription provider posts to backend with auth/org headers", async () => {
   const requests = [];

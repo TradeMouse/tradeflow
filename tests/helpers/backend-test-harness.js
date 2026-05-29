@@ -1,0 +1,167 @@
+import { spawn } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer as createNetServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+export const TEST_AUTH_TOKEN_MAP = JSON.stringify({
+  "dev-local-token": { orgId: "org-demo", userId: "user-dev" },
+  "dev-other-token": { orgId: "org-other", userId: "user-other" }
+});
+
+export async function startBackend({
+  seedJobs = [],
+  rawDataFileText = null,
+  workspace = null,
+  initializeDataFile = true,
+  envOverrides = {}
+} = {}) {
+  const tempDir = workspace?.tempDir || await mkdtempBackendWorkspace();
+  const dataFile = workspace?.dataFile || join(tempDir, "jobs.json");
+
+  if (initializeDataFile) {
+    if (typeof rawDataFileText === "string") {
+      await writeFile(dataFile, rawDataFileText, "utf8");
+    } else {
+      await writeFile(
+        dataFile,
+        JSON.stringify(
+          {
+            version: 1,
+            jobs: seedJobs.map((job) => ({
+              orgId: "org-demo",
+              job,
+              updatedAt: "2026-05-14T00:00:00.000Z"
+            }))
+          },
+          null,
+          2
+        ),
+        "utf8"
+      );
+    }
+  }
+
+  const port = await allocateFreePort();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const child = spawn(process.execPath, ["apps/backend/src/server.js"], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      TRADEFLOW_AUTH_TOKENS: TEST_AUTH_TOKEN_MAP,
+      TRADEFLOW_AUTH_ALLOW_INSECURE_DEV_DEFAULTS: "false",
+      ...envOverrides,
+      TRADEFLOW_BACKEND_PORT: String(port),
+      TRADEFLOW_BACKEND_DATA_FILE: dataFile
+    },
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+
+  let stdout = "";
+  let stderr = "";
+  child.stdout.on("data", (chunk) => {
+    stdout += String(chunk);
+  });
+  child.stderr.on("data", (chunk) => {
+    stderr += String(chunk);
+  });
+
+  await waitForHealth(baseUrl);
+
+  return {
+    baseUrl,
+    workspace: {
+      tempDir,
+      dataFile
+    },
+    async stop({ cleanup = true } = {}) {
+      if (!child.killed) {
+        child.kill();
+      }
+      await waitForExit(child);
+      if (cleanup) {
+        await rm(tempDir, { recursive: true, force: true });
+      }
+    },
+    logs() {
+      return { stdout, stderr };
+    }
+  };
+}
+
+export function authHeaders({ token = "dev-local-token", orgId = "org-demo" } = {}) {
+  return {
+    Authorization: `Bearer ${token}`,
+    "x-tradeflow-org": orgId,
+    "Content-Type": "application/json"
+  };
+}
+
+export function sessionHeaders({ accessToken, orgId = "org-demo" } = {}) {
+  return {
+    Authorization: `Bearer ${accessToken}`,
+    "x-tradeflow-org": orgId,
+    "Content-Type": "application/json"
+  };
+}
+
+async function mkdtempBackendWorkspace() {
+  return mkdtemp(join(tmpdir(), "tradeflow-backend-test-"));
+}
+
+async function allocateFreePort() {
+  return new Promise((resolve, reject) => {
+    const socket = createNetServer();
+    socket.unref();
+    socket.on("error", reject);
+    socket.listen(0, "127.0.0.1", () => {
+      const address = socket.address();
+      const port = typeof address === "object" && address ? address.port : 0;
+      socket.close((error) => {
+        if (error) {
+          reject(error);
+          return;
+        }
+
+        if (!port) {
+          reject(new Error("Could not allocate free port."));
+          return;
+        }
+
+        resolve(port);
+      });
+    });
+  });
+}
+
+async function waitForHealth(baseUrl) {
+  for (let i = 0; i < 80; i += 1) {
+    try {
+      const response = await fetch(`${baseUrl}/health`);
+      if (response.ok) {
+        return;
+      }
+    } catch {
+      // server still starting
+    }
+
+    await wait(50);
+  }
+
+  throw new Error(`Timed out waiting for backend at ${baseUrl}`);
+}
+
+export function wait(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function waitForExit(child) {
+  if (child.exitCode !== null) {
+    return;
+  }
+
+  await new Promise((resolve) => {
+    child.once("exit", () => resolve());
+    setTimeout(() => resolve(), 2_000);
+  });
+}

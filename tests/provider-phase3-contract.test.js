@@ -1,35 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createProviderPipeline, ProviderRequestError } from "../apps/backend/src/provider-pipeline.js";
-
-function createJsonResponse(status, payload) {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    async json() {
-      return payload;
-    }
-  };
-}
+import { createJsonResponse } from "./helpers/http-test-helpers.js";
+import { makeProviderJob as makeJob } from "./helpers/job-fixtures.js";
 
 function createAbortError(message = "request aborted") {
   const error = new Error(message);
   error.name = "AbortError";
   return error;
-}
-
-function makeJob(overrides = {}) {
-  return {
-    customer: {
-      name: "Sarah Martinez",
-      phone: "555-0148",
-      address: "118 Oak Street"
-    },
-    tradeType: "Plumbing",
-    laborRate: 95,
-    rawTranscript: "",
-    ...overrides
-  };
 }
 
 test("phase 3 contract: OpenAI valid JSON content returns provider extraction", async () => {

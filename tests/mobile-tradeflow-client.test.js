@@ -1,38 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createTradeflowClient } from "../apps/mobile/src/api/tradeflow-client.js";
-
-function createJsonResponse(status, payload) {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    async json() {
-      return payload;
-    }
-  };
-}
-
-function makeJob(id = "job-mobile-1", overrides = {}) {
-  return {
-    id,
-    customer: {
-      name: "Alex Customer",
-      phone: "+15550007777",
-      address: "42 Service Lane"
-    },
-    tradeType: "plumbing",
-    laborRate: 125,
-    status: "ready_for_review",
-    summary: "Summary",
-    lineItems: [],
-    recommendedFollowUp: "",
-    customerMessage: "Default message",
-    rawTranscript: "",
-    photos: [],
-    createdAt: new Date().toISOString(),
-    ...overrides
-  };
-}
+import { createJsonResponse } from "./helpers/http-test-helpers.js";
+import { makeMobileJob as makeJob } from "./helpers/job-fixtures.js";
 
 test("mobile client approveAndSend approves then calls send endpoint", async () => {
   const requests = [];

@@ -2,40 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { HttpJobRepository } from "../apps/web/src/infrastructure/http-job-repository.js";
 import { InMemoryJobRepository } from "../apps/web/src/repository.js";
-
-function createFixtureJob(overrides = {}) {
-  return {
-    id: overrides.id || "job-http-1",
-    customer: {
-      name: "A. Customer",
-      phone: "555-0101",
-      address: "10 Oak Street",
-      ...(overrides.customer || {})
-    },
-    tradeType: overrides.tradeType || "Plumbing",
-    laborRate: overrides.laborRate ?? 95,
-    rawTranscript: overrides.rawTranscript || "Repaired valve and tested pressure.",
-    photos: overrides.photos || [],
-    status: overrides.status || "draft",
-    summary: overrides.summary || "Draft summary",
-    lineItems: overrides.lineItems || [
-      { description: "Labor", quantity: 1.5, unitPrice: 95, total: 142.5 }
-    ],
-    recommendedFollowUp: overrides.recommendedFollowUp || "Inspect in 30 days.",
-    customerMessage: overrides.customerMessage || "Work complete.",
-    createdAt: overrides.createdAt || "2026-05-14T00:00:00.000Z"
-  };
-}
-
-function createJsonResponse(status, payload) {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    async json() {
-      return payload;
-    }
-  };
-}
+import { createJsonResponse } from "./helpers/http-test-helpers.js";
+import { makeHttpRepositoryJob as createFixtureJob } from "./helpers/job-fixtures.js";
 
 function durablePersistence() {
   return {
