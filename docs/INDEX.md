@@ -7,6 +7,7 @@ This index keeps the active release docs easy to find while preserving historica
 - `docs/NEXT_STEPS.md` - phased plan, current release state, and active priorities.
 - `docs/SIMPLIFICATION_LOG.md` - behavior-preserving codebase simplification history and validation notes.
 - `docs/POST_RELEASE_USER_FLOW_PLAN.md` - Android-first post-release UX modernization roadmap.
+- `docs/POST_INITIAL_RELEASE_ROADMAP.md` - roadmap for post-initial-release product expansion.
 - `docs/PHASE5_PLAY_FIRST_SUBMISSION_RUNBOOK.md` - one-time Google Play first manual upload and EAS submit runbook.
 - `docs/PHASE5_STORE_READINESS_DISCLOSURES.md` - Android permission/data disclosure package.
 - `docs/PHASE5_STORE_READINESS_STRATEGY.md` - Android release versioning, crash reporting, and rollout strategy.

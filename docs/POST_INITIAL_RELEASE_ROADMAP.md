@@ -1,0 +1,193 @@
+# Post-Initial Release Roadmap
+
+Updated: 2026-06-03
+Scope: Android-first roadmap after the initial Google Play release is live.
+
+## Current Project Status
+
+Tradeflow is ready for Android release closeout, with the core product flow implemented:
+
+- Quick draft job creation.
+- Native Android voice and photo capture.
+- Backend transcription and structured extraction through Deepgram and OpenAI.
+- Editable customer, contact, job, estimate, and message fields after voice processing.
+- Approve/send flow with persisted delivery metadata.
+- Session auth, managed backend defaults, and admin-gated custom backend settings.
+- Offline queue, retry, conflict visibility, and clear-conflict actions.
+- Backend observability, metrics gates, CI checks, and reliability runbooks.
+
+The active release blocker is external: Google Play still requires one first manual Internal Testing upload before scripted EAS submit can complete. iOS remains deferred until after Android rollout/release stabilization.
+
+## Roadmap Principles
+
+- Keep Android field workflow stable before expanding platform scope.
+- Prioritize features that reduce support friction and increase daily job completion.
+- Treat voice as the primary input path, with manual editing always available.
+- Keep standard users on managed backend defaults; reserve custom endpoints and policy controls for admins.
+- Add monetization and enterprise depth only after the core field workflow is reliable in pilot use.
+
+## Phase R0 - Initial Android Release Closeout
+
+Target: Immediate release unblock.
+
+Goals:
+
+- Complete one-time Google Play Console manual Internal Testing upload.
+- Rerun scripted EAS submit path and capture evidence.
+- Verify the release build against the current Android pilot checklist.
+- Confirm provider, send, and reliability metrics after first pilot installs.
+
+Acceptance:
+
+- Google Play Internal Testing track contains the Tradeflow Android build.
+- EAS submit succeeds without the first-submission blocker.
+- Release evidence is linked from `docs/NEXT_STEPS.md`.
+- No new P0 runtime defects appear during first smoke use.
+
+## Phase R1 - Pilot Stabilization
+
+Target: First 1-2 pilot cycles after initial release.
+
+Goals:
+
+- Monitor crash, provider fallback, send success, and setup error rates.
+- Tighten first-run setup wording and recovery steps based on pilot feedback.
+- Improve in-app diagnostics for common auth, backend, provider, and network failures.
+- Close any Android runtime evidence gaps from pilot usage.
+
+Acceptance:
+
+- Pilot users can create, process, review, and send jobs without developer assistance.
+- Reliability reports show no breached provider/send/error thresholds.
+- Setup issues have clear in-app remediation paths.
+- Support notes are converted into backlog items or runbook updates.
+
+## Phase R2 - Voice Workflow Expansion
+
+Target: Make voice editing feel like the core product, not just transcription.
+
+Goals:
+
+- Add voice edit commands for direct field updates, such as "change labor rate to 145" or "add two hours of diagnostic labor".
+- Support voice-driven corrections for customer name, phone, email, address, scope, line items, and follow-up notes.
+- Add confirmation UI for voice edits before persistence when confidence is low.
+- Preserve the current editable review screen as the final authority.
+
+Acceptance:
+
+- Users can update major job fields by voice after draft creation.
+- Voice changes are inspectable, editable, and reversible before send.
+- Manual edits are not overwritten by later voice captures unless the user confirms.
+
+## Phase R3 - Customer And Job History
+
+Target: Reduce repeat-entry work for contractors.
+
+Goals:
+
+- Add customer/contact records with job history.
+- Suggest existing customers from spoken or typed names, phone numbers, and addresses.
+- Add follow-up reminders and repeat-work notes.
+- Prepare integration boundaries for CRM exports/imports.
+
+Acceptance:
+
+- Creating a job for a repeat customer reuses known contact details.
+- Workers can see prior jobs before sending a new estimate.
+- Customer history remains org-scoped and protected by existing auth boundaries.
+
+## Phase R4 - Dispatch And Scheduling
+
+Target: Support small-team operational workflows.
+
+Goals:
+
+- Add job scheduling fields and calendar-style views.
+- Add technician/team assignment.
+- Add basic job status transitions beyond estimate send, such as scheduled, in progress, completed, and needs follow-up.
+- Add notifications or reminders for upcoming jobs and unsent estimates.
+
+Acceptance:
+
+- A contractor can assign and schedule jobs from the app.
+- Job list supports scanning by today/upcoming/needs action.
+- Scheduling data is available through backend APIs and covered by auth/org tests.
+
+## Phase R5 - Payments And Deposits
+
+Target: Convert approved estimates into paid work.
+
+Goals:
+
+- Add deposit request flow after estimate approval.
+- Integrate a payment provider with secure hosted checkout.
+- Persist payment status metadata alongside delivery metadata.
+- Add refund/cancel/status handling and operational runbooks.
+
+Acceptance:
+
+- Users can request a deposit from an approved job.
+- Payment status is visible in the job detail screen.
+- Sensitive payment data is not stored directly in Tradeflow.
+
+## Phase R6 - Enterprise Admin Controls
+
+Target: Prepare for larger organizations and managed deployments.
+
+Goals:
+
+- Add tenant admin dashboard controls.
+- Add audit logs for auth, send, provider, data export, and policy changes.
+- Add policy packs for retention, transcript storage, custom backend domains, and provider strictness.
+- Add role-based permissions beyond the current org-scoped auth model.
+
+Acceptance:
+
+- Admins can review operational activity without raw sensitive payloads.
+- Policy changes are auditable and reversible.
+- Larger orgs can enforce retention, provider, and endpoint rules without code changes.
+
+## Phase R7 - iOS Reopen
+
+Target: After Android release and pilot stabilization.
+
+Goals:
+
+- Reopen iOS runtime validation.
+- Verify permissions, recording, photo capture, offline queue, and approve/send parity.
+- Add iOS-specific release and disclosure checklist.
+- Prepare TestFlight path after Android pilot learnings are stable.
+
+Acceptance:
+
+- iOS passes the same core field workflow as Android.
+- iOS release work does not destabilize Android pilot operations.
+
+## Feature Priority Summary
+
+Highest priority after initial release:
+
+- Pilot stabilization and setup recovery.
+- Voice edit commands.
+- Customer/job history.
+
+Medium priority:
+
+- Scheduling and team assignment.
+- CRM export/import.
+- Payment/deposit collection.
+
+Later enterprise priority:
+
+- Tenant admin controls.
+- Audit logs.
+- Policy packs.
+- iOS release path.
+
+## Dependencies And Risks
+
+- Google Play first upload must be completed before Android store automation can close.
+- Managed backend availability is required for standard users; self-hosted/custom endpoint use should remain admin-only.
+- Voice edit commands should use the existing structured extraction and schema-validation approach rather than bypassing review.
+- Payment work introduces higher compliance and security review requirements.
+- Enterprise controls should not be built until pilot usage proves which admin policies matter.
