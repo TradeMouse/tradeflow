@@ -164,6 +164,7 @@ As of 2026-05-27:
 ## Future Features We Can Add
 
 - Fully guided first-run onboarding with less technical setup exposure.
+- Customer estimate sign-off and acceptance workflow.
 - Richer voice-edit commands for direct field updates (for example, "change labor rate to 145").
 - Customer and CRM integrations (contacts, job history, follow-up reminders).
 - Dispatch/scheduling and team assignment workflows.

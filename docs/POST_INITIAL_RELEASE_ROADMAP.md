@@ -168,6 +168,7 @@ Acceptance:
 Highest priority after initial release:
 
 - Pilot stabilization and setup recovery.
+- Customer estimate sign-off and approval workflow.
 - Voice edit commands.
 - Customer/job history.
 
@@ -183,6 +184,10 @@ Later enterprise priority:
 - Audit logs.
 - Policy packs.
 - iOS release path.
+
+## Related Planning Docs
+
+- `docs/CUSTOMER_ESTIMATE_SIGNOFF_PLAN.md` - detailed implementation plan for customer estimate approval.
 
 ## Dependencies And Risks
 
