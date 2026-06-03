@@ -1,0 +1,27 @@
+<svg width="360" height="360" viewBox="0 0 360 360" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="brandGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2063d6" />
+      <stop offset="100%" stop-color="#1ac881" />
+    </linearGradient>
+    <linearGradient id="textGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.32" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.08" />
+    </linearGradient>
+  </defs>
+
+  <rect width="360" height="360" rx="40" fill="#0b0f24" />
+
+  <text x="180" y="170" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="188" font-weight="800" fill="url(#textGradient)" opacity="0.24">TF</text>
+
+  <g transform="translate(118 70)">
+    <rect x="0" y="0" width="124" height="124" rx="28" fill="url(#brandGradient)" />
+    <path d="M24 18h68c6.6 0 12 5.4 12 12v18" fill="none" stroke="#ffffff" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" />
+    <path d="M28 62l34-22 24 22" fill="none" stroke="#ffffff" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" />
+    <path d="M28 94l34-22 24 22" fill="none" stroke="#ffffff" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" />
+  </g>
+
+  <g transform="translate(180 262)">
+    <text x="0" y="0" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="38" font-weight="700" fill="#ffffff">TradeFlow</text>
+  </g>
+</svg>
