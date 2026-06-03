@@ -9,6 +9,7 @@
       "resizeMode": "contain",
       "backgroundColor": "#0f172a"
     },
+    "icon": "./assets/tradeflow-icon-512.png",
     "assetBundlePatterns": [
       "**/*"
     ],
@@ -37,6 +38,7 @@
         "android.permission.CAMERA"
       ],
       "adaptiveIcon": {
+        "foregroundImage": "./assets/tradeflow-icon-512.png",
         "backgroundColor": "#0f172a"
       }
     },
