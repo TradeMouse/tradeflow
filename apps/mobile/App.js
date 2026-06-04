@@ -813,8 +813,12 @@ async function readFileUriAsBase64(uri, { readError, encodeError } = {}) {
     throw new Error(sanitizeString(readError, "Could not read file from device."));
   }
 
-  const blob = await response.blob();
-  return blobToBase64(blob, encodeError);
+  try {
+    const arrayBuffer = await response.arrayBuffer();
+    return arrayBufferToBase64(arrayBuffer);
+  } catch {
+    throw new Error(sanitizeString(encodeError, "Could not encode captured file."));
+  }
 }
 
 function assertPersistablePhotoUrl(url) {
@@ -828,26 +832,33 @@ function assertPersistablePhotoUrl(url) {
   }
 }
 
-function blobToBase64(blob, errorMessage) {
-  const message = sanitizeString(errorMessage, "Could not encode captured file.");
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
+function arrayBufferToBase64(arrayBuffer) {
+  const bytes = new Uint8Array(arrayBuffer);
+  let output = "";
+  let i = 0;
 
-    reader.onerror = () => reject(new Error(message));
-    reader.onloadend = () => {
-      const result = reader.result;
-      if (typeof result !== "string") {
-        reject(new Error(message));
-        return;
-      }
+  while (i < bytes.length) {
+    const byte1 = bytes[i++];
+    const byte2 = i < bytes.length ? bytes[i++] : Number.NaN;
+    const byte3 = i < bytes.length ? bytes[i++] : Number.NaN;
 
-      const marker = result.indexOf(",");
-      resolve(marker === -1 ? result : result.slice(marker + 1));
-    };
+    const enc1 = byte1 >> 2;
+    const enc2 = ((byte1 & 3) << 4) | (Number.isNaN(byte2) ? 0 : (byte2 >> 4));
+    const enc3 = Number.isNaN(byte2)
+      ? 64
+      : (((byte2 & 15) << 2) | (Number.isNaN(byte3) ? 0 : (byte3 >> 6)));
+    const enc4 = Number.isNaN(byte3) ? 64 : (byte3 & 63);
 
-    reader.readAsDataURL(blob);
-  });
+    output += BASE64_ALPHABET.charAt(enc1);
+    output += BASE64_ALPHABET.charAt(enc2);
+    output += enc3 === 64 ? "=" : BASE64_ALPHABET.charAt(enc3);
+    output += enc4 === 64 ? "=" : BASE64_ALPHABET.charAt(enc4);
+  }
+
+  return output;
 }
+
+const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 function formatDuration(durationMillis) {
   const millis = Number(durationMillis);

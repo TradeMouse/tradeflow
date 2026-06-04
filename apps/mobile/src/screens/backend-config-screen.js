@@ -39,17 +39,26 @@ const COLORS = Object.freeze({
   warnBg: "rgba(200, 117, 42, 0.16)"
 });
 
+const DEFAULT_RUNTIME_MANAGED_BASE_URL = Platform.OS === "android"
+  ? "http://10.0.2.2:4180"
+  : DEFAULT_BACKEND_POLICY.managedBaseUrl;
+
+const MANAGED_DEFAULTS = resolveManagedBackendConfig({
+  ...DEFAULT_BACKEND_POLICY,
+  managedBaseUrl: DEFAULT_RUNTIME_MANAGED_BASE_URL
+});
+
 const EMULATOR_PRESET = Object.freeze({
-  baseUrl: "http://10.0.2.2:4180",
+  baseUrl: Platform.OS === "android" ? "http://10.0.2.2:4180" : "http://localhost:4180",
   orgId: DEFAULT_BACKEND_CONFIG.orgId
 });
 
 const LOCALHOST_PRESET = Object.freeze({
-  baseUrl: DEFAULT_BACKEND_CONFIG.baseUrl,
+  baseUrl: "http://localhost:4180",
   orgId: DEFAULT_BACKEND_CONFIG.orgId
 });
 
-const MANAGED_DEPLOYMENT = resolveManagedBackendConfig(DEFAULT_BACKEND_POLICY);
+const MANAGED_DEPLOYMENT = MANAGED_DEFAULTS;
 
 function createConnectionStatus(state = "idle", message = "", validatedKey = "") {
   return { state, message, validatedKey };

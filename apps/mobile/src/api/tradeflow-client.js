@@ -1,4 +1,5 @@
 import { sanitizeString } from "../utils/sanitize.js";
+import { Platform } from "react-native";
 import { normalizeSessionAuth } from "../utils/session-auth.js";
 
 class ApiError extends Error {
@@ -18,9 +19,14 @@ const CAPTURE_PROCESSING_STATUS_SEQUENCE = Object.freeze([
   "ready_for_review"
 ]);
 const CAPTURE_PROCESSING_STATUSES = new Set(CAPTURE_PROCESSING_STATUS_SEQUENCE);
+const DEFAULT_RUNTIME_BASE_URL = Platform.OS === "android"
+  ? "http://10.0.2.2:4180"
+  : "http://localhost:4180";
+const ANDROID_LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
+
 
 export function createTradeflowClient(config) {
-  const baseUrl = normalizeBaseUrl(config?.baseUrl || "http://localhost:4180");
+  const baseUrl = normalizeBaseUrl(config?.baseUrl || DEFAULT_RUNTIME_BASE_URL);
   const fallbackAuthToken = sanitizeString(config?.authToken, "");
   const orgId = sanitizeString(config?.orgId || "org-demo", "org-demo");
   const transportGuard = resolveTransportGuard(baseUrl);
@@ -626,7 +632,23 @@ async function safeJson(response) {
 }
 
 function normalizeBaseUrl(value) {
-  return sanitizeString(value, "http://localhost:4180").replace(/\/+$/, "");
+  const normalized = sanitizeString(value, DEFAULT_RUNTIME_BASE_URL).replace(/\/+$/, "");
+  if (Platform.OS !== "android") {
+    return normalized;
+  }
+
+  try {
+    const parsed = new URL(normalized);
+    const host = sanitizeString(parsed.hostname, "").toLowerCase();
+    if (!ANDROID_LOOPBACK_HOSTS.has(host)) {
+      return normalized;
+    }
+
+    parsed.hostname = "10.0.2.2";
+    return parsed.toString().replace(/\/+$/, "");
+  } catch {
+    return normalized;
+  }
 }
 
 function resolveTransportGuard(baseUrl) {
@@ -694,4 +716,3 @@ function asApprovedSendError(error, approvedJob) {
   wrapped.approvedJob = approvedJob;
   return wrapped;
 }
-

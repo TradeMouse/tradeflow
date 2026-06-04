@@ -10,7 +10,7 @@ import {
   TextInput,
   View
 } from "react-native";
-import { Audio } from "expo-av";
+import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from "expo-audio";
 import * as ImagePicker from "expo-image-picker";
 import { TRADE_TYPE_OPTIONS } from "../jobs/create-job-draft";
 import {
@@ -69,7 +69,7 @@ export function JobDetailScreen({
   const [isRecording, setIsRecording] = useState(false);
   const [captureErrorText, setCaptureErrorText] = useState("");
   const [clearingJobConflicts, setClearingJobConflicts] = useState(false);
-  const recordingRef = useRef(null);
+  const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const recordingStartedAtRef = useRef(0);
 
   useEffect(() => {
@@ -77,11 +77,8 @@ export function JobDetailScreen({
   }, [job.id, job.status]);
 
   useEffect(() => () => {
-    const recording = recordingRef.current;
-    if (recording) {
-      recording.stopAndUnloadAsync().catch(() => {});
-    }
-  }, []);
+    audioRecorder.stop().catch(() => {});
+  }, [audioRecorder]);
 
   const editableJob = useMemo(
     () => buildEditableJobUpdate(job, editForm),
@@ -209,27 +206,24 @@ export function JobDetailScreen({
     setRecordingBusy(true);
 
     try {
-      const permission = await Audio.requestPermissionsAsync();
+      const permission = await AudioModule.requestRecordingPermissionsAsync();
       if (!permission.granted) {
         throw new Error("Microphone permission is required to record voice notes.");
       }
 
-      await Audio.setAudioModeAsync({
-        allowsRecordingIOS: true,
-        playsInSilentModeIOS: true
+      await setAudioModeAsync({
+        allowsRecording: true,
+        playsInSilentMode: true
       });
 
-      const created = await Audio.Recording.createAsync(
-        Audio.RecordingOptionsPresets.HIGH_QUALITY
-      );
-
-      recordingRef.current = created.recording;
+      await audioRecorder.prepareToRecordAsync();
+      audioRecorder.record();
       recordingStartedAtRef.current = Date.now();
       setIsRecording(true);
     } catch {
       setCaptureErrorText("Could not start audio recording. Check microphone permission and retry.");
       setIsRecording(false);
-      await Audio.setAudioModeAsync({ allowsRecordingIOS: false }).catch(() => {});
+      await setAudioModeAsync({ allowsRecording: false }).catch(() => {});
     } finally {
       setRecordingBusy(false);
     }
@@ -240,7 +234,7 @@ export function JobDetailScreen({
     setRecordingBusy(true);
 
     try {
-      const recording = recordingRef.current;
+      const recording = audioRecorder;
       if (!recording) {
         throw new Error("Recording session was not initialized.");
       }
@@ -251,9 +245,8 @@ export function JobDetailScreen({
         await new Promise((resolve) => setTimeout(resolve, minRecordingDurationMs - elapsedMs));
       }
 
-      let status;
       try {
-        status = await recording.stopAndUnloadAsync();
+        await recording.stop();
       } catch (error) {
         const normalizedMessage = sanitizeString(error?.message, "").toLowerCase();
         if (normalizedMessage.includes("e_audio_nodata") || normalizedMessage.includes("no data")) {
@@ -261,12 +254,11 @@ export function JobDetailScreen({
         }
         throw error;
       }
-      const uri = recording.getURI() || sanitizeString(status?.uri, "");
+      const uri = sanitizeString(recording.uri, "");
 
-      recordingRef.current = null;
       recordingStartedAtRef.current = 0;
       setIsRecording(false);
-      await Audio.setAudioModeAsync({ allowsRecordingIOS: false }).catch(() => {});
+      await setAudioModeAsync({ allowsRecording: false }).catch(() => {});
 
       if (!uri) {
         throw new Error("Voice recording file could not be resolved.");
@@ -276,13 +268,12 @@ export function JobDetailScreen({
         job: editableJob,
         uri,
         mimeType: inferAudioMimeType(uri),
-        durationMillis: Number(status?.durationMillis || 0)
+        durationMillis: Number(elapsedMs || 0)
       });
     } catch (error) {
-      recordingRef.current = null;
       recordingStartedAtRef.current = 0;
       setIsRecording(false);
-      await Audio.setAudioModeAsync({ allowsRecordingIOS: false }).catch(() => {});
+      await setAudioModeAsync({ allowsRecording: false }).catch(() => {});
       setCaptureErrorText(
         sanitizeString(error?.message, "Could not process voice recording. Try recording again.")
       );

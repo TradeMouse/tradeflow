@@ -9,7 +9,7 @@ This folder now contains a practical Expo + React Native baseline wired to exist
 - Job detail/review screen from `GET /api/jobs/:id`
 - Approve/send action via `PUT /api/jobs/:id` (`status: approved`) followed by `POST /api/jobs/:id/send`
 - Local persistence of backend config in device storage
-- Native voice capture controls with microphone permission handling (`expo-av`)
+- Native voice capture controls with microphone permission handling (`expo-audio`)
 - Native camera capture + library pick controls with permission handling (`expo-image-picker`)
 - Mobile backend URL guardrails that block insecure non-local `http://` endpoints
 - Backend-authoritative mobile processing pipeline for draft jobs:

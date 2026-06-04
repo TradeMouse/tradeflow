@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { Platform } from "react-native";
 import {
   DEFAULT_BACKEND_POLICY,
   DEPLOYMENT_PROFILE_MANAGED,
@@ -9,7 +10,15 @@ import { sanitizeString } from "../utils/sanitize.js";
 import { normalizeSessionAuth } from "../utils/session-auth.js";
 
 const STORAGE_KEY = "tradeflow_mobile_backend_config_v1";
-const MANAGED_DEFAULTS = resolveManagedBackendConfig(DEFAULT_BACKEND_POLICY);
+const DEFAULT_RUNTIME_MANAGED_BASE_URL = Platform.OS === "android"
+  ? "http://10.0.2.2:4180"
+  : DEFAULT_BACKEND_POLICY.managedBaseUrl;
+const DEFAULT_RUNTIME_POLICY = {
+  ...DEFAULT_BACKEND_POLICY,
+  managedBaseUrl: DEFAULT_RUNTIME_MANAGED_BASE_URL
+};
+const MANAGED_DEFAULTS = resolveManagedBackendConfig(DEFAULT_RUNTIME_POLICY);
+const ANDROID_LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
 
 export const DEFAULT_BACKEND_CONFIG = Object.freeze({
   deploymentProfile: DEPLOYMENT_PROFILE_MANAGED,
@@ -54,11 +63,14 @@ export function resolveAuthToken(config) {
 
 function normalizeBackendConfig(value) {
   const profileConfig = normalizeBackendProfileConfig(value, {
-    allowCustomLocalDev: resolveAllowCustomLocalDev(value)
+    allowCustomLocalDev: resolveAllowCustomLocalDev(value),
+    policy: DEFAULT_RUNTIME_POLICY
   });
 
   return {
     ...profileConfig,
+    baseUrl: resolveRuntimeBaseUrl(profileConfig.baseUrl, MANAGED_DEFAULTS.baseUrl),
+    customBaseUrl: resolveRuntimeBaseUrl(profileConfig.customBaseUrl, MANAGED_DEFAULTS.baseUrl),
     authToken: sanitizeString(value?.authToken, DEFAULT_BACKEND_CONFIG.authToken),
     sessionAuth: normalizeSessionAuth(value?.sessionAuth)
   };
@@ -72,3 +84,22 @@ function resolveAllowCustomLocalDev(value) {
   return DEFAULT_BACKEND_CONFIG.allowCustomLocalDev;
 }
 
+function resolveRuntimeBaseUrl(value, fallback) {
+  const normalized = sanitizeString(value, fallback).replace(/\/+$/, "");
+  if (Platform.OS !== "android") {
+    return normalized;
+  }
+
+  try {
+    const parsed = new URL(normalized);
+    const host = sanitizeString(parsed.hostname, "").toLowerCase();
+    if (!ANDROID_LOOPBACK_HOSTS.has(host)) {
+      return normalized;
+    }
+
+    parsed.hostname = "10.0.2.2";
+    return parsed.toString().replace(/\/+$/, "");
+  } catch {
+    return normalized;
+  }
+}
