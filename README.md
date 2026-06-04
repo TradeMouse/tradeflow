@@ -191,5 +191,6 @@ npm run test:provider-contract
 - `docs/SIMPLIFICATION_LOG.md`: behavior-preserving codebase simplification history.
 - `docs/POST_RELEASE_USER_FLOW_PLAN.md`: post-release UX modernization roadmap.
 - `docs/POST_INITIAL_RELEASE_ROADMAP.md`: product roadmap after initial Android release.
+- `docs/PHASE5_ANDROID_RELEASE_GO_NO_GO_CHECKLIST.md`: blunt Android release go/no-go checklist.
 - `docs/PHASE5_STEP2_RELIABILITY_RUNBOOKS.md`: reliability runbooks and response workflows.
 - `docs/PHASE5_PLAY_FIRST_SUBMISSION_RUNBOOK.md`: Android Play first-submission runbook.

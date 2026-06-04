@@ -180,3 +180,7 @@ Minimum Step 4 pack coverage:
 - Rollout telemetry gates are explicitly defined for dev/internal/pilot/production.
 - Versioning responsibilities across semver + versionCode are unambiguous.
 - Crash triage linkage to existing reliability/security runbooks is explicit and executable.
+
+## 8) Go/no-go decision checklist
+
+Use `docs/PHASE5_ANDROID_RELEASE_GO_NO_GO_CHECKLIST.md` as the blunt release gate before any Play Console promotion or broader pilot release decision.
