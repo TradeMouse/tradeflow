@@ -1,5 +1,5 @@
 import { sanitizeString } from "../utils/sanitize.js";
-import { Platform } from "react-native";
+
 import { normalizeSessionAuth } from "../utils/session-auth.js";
 
 class ApiError extends Error {
@@ -19,14 +19,22 @@ const CAPTURE_PROCESSING_STATUS_SEQUENCE = Object.freeze([
   "ready_for_review"
 ]);
 const CAPTURE_PROCESSING_STATUSES = new Set(CAPTURE_PROCESSING_STATUS_SEQUENCE);
-const DEFAULT_RUNTIME_BASE_URL = Platform.OS === "android"
-  ? "http://10.0.2.2:4180"
-  : "http://localhost:4180";
+
 const ANDROID_LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
 
+function resolveRuntimePlatform(config) {
+  return sanitizeString(config?.runtimePlatform || config?.platform, "").toLowerCase();
+}
+
+function resolveDefaultRuntimeBaseUrl(runtimePlatform) {
+  return runtimePlatform === "android"
+    ? "http://10.0.2.2:4180"
+    : "http://localhost:4180";
+}
 
 export function createTradeflowClient(config) {
-  const baseUrl = normalizeBaseUrl(config?.baseUrl || DEFAULT_RUNTIME_BASE_URL);
+  const runtimePlatform = resolveRuntimePlatform(config);
+  const baseUrl = normalizeBaseUrl(config?.baseUrl || resolveDefaultRuntimeBaseUrl(runtimePlatform), runtimePlatform);
   const fallbackAuthToken = sanitizeString(config?.authToken, "");
   const orgId = sanitizeString(config?.orgId || "org-demo", "org-demo");
   const transportGuard = resolveTransportGuard(baseUrl);
@@ -631,9 +639,9 @@ async function safeJson(response) {
   }
 }
 
-function normalizeBaseUrl(value) {
-  const normalized = sanitizeString(value, DEFAULT_RUNTIME_BASE_URL).replace(/\/+$/, "");
-  if (Platform.OS !== "android") {
+function normalizeBaseUrl(value, runtimePlatform) {
+  const normalized = sanitizeString(value, resolveDefaultRuntimeBaseUrl(runtimePlatform)).replace(/\/+$/, "");
+  if (runtimePlatform !== "android") {
     return normalized;
   }
 

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Alert, SafeAreaView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Alert, Platform, SafeAreaView, StyleSheet, Text, View } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { createTradeflowClient } from "./src/api/tradeflow-client";
 import { buildQuickDraftJob } from "./src/jobs/create-job-draft";
@@ -581,7 +581,10 @@ export default function App() {
 
   const handleValidateConnection = useCallback(async (value) => {
     try {
-      const probeClient = createTradeflowClient(value);
+      const probeClient = createTradeflowClient({
+        ...value,
+        runtimePlatform: Platform.OS
+      });
       const diagnostics = await probeClient.validateConnection();
       const serviceReady = diagnostics?.health?.ready;
 
@@ -611,7 +614,10 @@ export default function App() {
 
   const handleSessionSignIn = useCallback(async (value) => {
     try {
-      const probeClient = createTradeflowClient(value);
+      const probeClient = createTradeflowClient({
+        ...value,
+        runtimePlatform: Platform.OS
+      });
       const result = await probeClient.signInWithAccessCode({
         accessCode: value?.authToken,
         orgId: value?.orgId
