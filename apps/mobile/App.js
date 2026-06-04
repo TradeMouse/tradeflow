@@ -8,6 +8,7 @@ import { JobDetailScreen } from "./src/screens/job-detail-screen";
 import { JobListScreen } from "./src/screens/job-list-screen";
 import { loadBackendConfig, resolveAuthToken, saveBackendConfig } from "./src/storage/backend-config-store";
 import { classifyOfflineSyncError, createOfflineOperationQueue } from "./src/sync/offline-operation-queue";
+import { initializeCrashReporting } from "./src/telemetry/crash-reporting";
 import { logUiError, toUserFacingErrorMessage } from "./src/ui/user-facing-error";
 import { sanitizeString } from "./src/utils/sanitize.js";
 import { normalizeSessionAuth, sessionAuthEquals } from "./src/utils/session-auth.js";
@@ -25,6 +26,8 @@ const EMPTY_QUEUE_SNAPSHOT = Object.freeze({
   nextRetryAt: "",
   operations: []
 });
+
+void initializeCrashReporting();
 
 export default function App() {
   const [screen, setScreen] = useState(SCREEN.JOBS);

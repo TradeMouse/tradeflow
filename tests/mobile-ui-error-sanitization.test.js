@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { logUiError } from "../apps/mobile/src/ui/user-facing-error.js";
 import { toUserFacingErrorMessage } from "../apps/mobile/src/ui/user-facing-error.js";
 
 test("maps insecure backend-url errors to safe configuration guidance", () => {
@@ -57,4 +58,27 @@ test("maps expired session errors to re-sign-in guidance", () => {
   );
 
   assert.equal(message, "Your session expired. Sign in again to continue.");
+});
+
+test("logUiError redacts sensitive message details before console warning", () => {
+  const originalWarn = console.warn;
+  const warnings = [];
+  console.warn = (...args) => warnings.push(args);
+
+  try {
+    logUiError("jobs_list", {
+      name: "ApiError",
+      status: 400,
+      message: "Bearer secret-token sent to https://backend.example/jobs/123",
+      approvedJob: null
+    });
+  } finally {
+    console.warn = originalWarn;
+  }
+
+  assert.equal(warnings.length, 1);
+  assert.equal(warnings[0][0], "[tradeflow-mobile][jobs_list]");
+  assert.equal(warnings[0][1].message.includes("secret-token"), false);
+  assert.equal(warnings[0][1].message.includes("backend.example"), false);
+  assert.equal(warnings[0][1].message.includes("[redacted-url]"), true);
 });

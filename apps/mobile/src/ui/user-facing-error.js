@@ -1,3 +1,6 @@
+import { captureHandledError } from "../telemetry/crash-reporting.js";
+import { sanitizeString } from "../utils/sanitize.js";
+
 const CONTEXT_DEFAULT_MESSAGES = Object.freeze({
   jobs_list: "Couldn't load your jobs. Check your connection and try again.",
   create_job: "Couldn't start a new job. Please retry.",
@@ -74,10 +77,11 @@ export function logUiError(context, error) {
   const details = {
     name: normalize(error?.name),
     status: Number.isFinite(Number(error?.status)) ? Number(error.status) : null,
-    message: normalize(error?.message),
+    message: summarizeErrorMessage(error?.message),
     hasApprovedJob: Boolean(error?.approvedJob)
   };
   console.warn(`[tradeflow-mobile][${context}]`, details);
+  void captureHandledError(error, context, details);
 }
 
 function isNetworkLikeError(error, messageLower) {
@@ -99,4 +103,20 @@ function isNetworkLikeError(error, messageLower) {
 
 function normalize(value) {
   return typeof value === "string" ? value.trim() : "";
+}
+
+function summarizeErrorMessage(value) {
+  const text = sanitizeString(value, "");
+  if (!text) {
+    return "";
+  }
+
+  const withoutTokens = text.replace(/Bearer\s+[A-Za-z0-9._-]+/gi, "Bearer [redacted]");
+  const withoutUrls = withoutTokens.replace(/https?:\/\/[^\s)]+/gi, "[redacted-url]");
+  const normalized = withoutUrls.replace(/\s+/g, " ").trim();
+  if (normalized.length <= 120) {
+    return normalized;
+  }
+
+  return `${normalized.slice(0, 117)}...`;
 }

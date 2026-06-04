@@ -225,6 +225,8 @@ Prerequisites (required for non-interactive EAS commands):
 - EAS project is initialized and linked for this app (`eas project:init` completed once).
 - Release credentials/secrets are sourced from CI or secure shell env only (never committed, never echoed):
   - `EXPO_TOKEN` (Expo account token with minimum required scope)
+  - `EXPO_PUBLIC_SENTRY_DSN` (public runtime DSN; leave blank to disable crash reporting)
+  - `EXPO_PUBLIC_SENTRY_ENVIRONMENT` (optional explicit Sentry environment tag)
   - `SENTRY_AUTH_TOKEN` (required once crash reporting upload is enabled)
   - Play submit credentials configured for the EAS submit profile (`serviceAccountKeyPath` or remote credentials setup).
 - Token hygiene:

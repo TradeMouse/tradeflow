@@ -60,11 +60,15 @@ test("mobile client approveAndSend approves then calls send endpoint", async () 
     assert.equal(requests[0].init.method, "PUT");
     assert.equal(requests[0].init.headers.Authorization, "Bearer token-mobile");
     assert.equal(requests[0].init.headers["x-tradeflow-org"], "org-mobile");
+    assert.equal(typeof requests[0].init.headers["x-tradeflow-client-request-id"], "string");
+    assert.equal(requests[0].init.headers["x-tradeflow-client-request-id"].length > 0, true);
 
     assert.equal(requests[1].url, `https://backend.test/api/jobs/${encodeURIComponent(job.id)}/send`);
     assert.equal(requests[1].init.method, "POST");
     assert.equal(typeof requests[1].init.headers["Idempotency-Key"], "string");
     assert.ok(requests[1].init.headers["Idempotency-Key"].startsWith("mobile-send-job-mobile-approve-send-"));
+    assert.equal(typeof requests[1].init.headers["x-tradeflow-client-request-id"], "string");
+    assert.equal(requests[1].init.headers["x-tradeflow-client-request-id"].length > 0, true);
   } finally {
     globalThis.fetch = originalFetch;
   }

@@ -1,6 +1,7 @@
 import { sanitizeString } from "../utils/sanitize.js";
 
 import { normalizeSessionAuth } from "../utils/session-auth.js";
+import { recordApiBreadcrumb } from "../telemetry/crash-reporting.js";
 
 class ApiError extends Error {
   constructor(message, status) {
@@ -32,6 +33,60 @@ function resolveDefaultRuntimeBaseUrl(runtimePlatform) {
     : "http://localhost:4180";
 }
 
+function resolveApiRoutePattern(path) {
+  const normalizedPath = sanitizeString(path, "");
+  if (normalizedPath === "/health") {
+    return "/health";
+  }
+  if (normalizedPath === "/api/jobs") {
+    return "/api/jobs";
+  }
+  if (/^\/api\/jobs\/[^/]+\/send$/.test(normalizedPath)) {
+    return "/api/jobs/:id/send";
+  }
+  if (/^\/api\/jobs\/[^/]+$/.test(normalizedPath)) {
+    return "/api/jobs/:id";
+  }
+  if (normalizedPath === "/api/media") {
+    return "/api/media";
+  }
+  if (normalizedPath === "/api/providers/transcribe") {
+    return "/api/providers/transcribe";
+  }
+  if (normalizedPath === "/api/providers/extract") {
+    return "/api/providers/extract";
+  }
+  if (normalizedPath === "/api/auth/session/sign-in") {
+    return "/api/auth/session/sign-in";
+  }
+  if (normalizedPath === "/api/auth/session/refresh") {
+    return "/api/auth/session/refresh";
+  }
+
+  const fallbackSegments = normalizedPath
+    .split("/")
+    .filter(Boolean)
+    .map((segment) => {
+      if (/^[0-9]+$/.test(segment) || /^[0-9a-fA-F-]{8,}$/.test(segment)) {
+        return ":id";
+      }
+
+      return segment.replace(/[^a-zA-Z0-9._:-]/g, "_");
+    });
+
+  const fallbackPattern = `/${fallbackSegments.join("/")}`.replace(/\/+/g, "/");
+  return fallbackPattern.slice(0, 160) || "/request";
+}
+
+function buildClientRequestId() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+
+  const randomSuffix = Math.random().toString(16).slice(2);
+  return `client-${Date.now()}-${randomSuffix}`;
+}
+
 export function createTradeflowClient(config) {
   const runtimePlatform = resolveRuntimePlatform(config);
   const baseUrl = normalizeBaseUrl(config?.baseUrl || resolveDefaultRuntimeBaseUrl(runtimePlatform), runtimePlatform);
@@ -46,7 +101,17 @@ export function createTradeflowClient(config) {
   let refreshInFlight = null;
 
   async function request(path, options = {}) {
+    const requestMethod = options.method || "GET";
+    const routePattern = resolveApiRoutePattern(path);
+    const clientRequestId = buildClientRequestId();
     if (!transportGuard.ok) {
+      void recordApiBreadcrumb({
+        routePattern,
+        method: requestMethod,
+        outcome: "blocked",
+        status: 400,
+        clientRequestId
+      });
       throw new ApiError(transportGuard.error, 400);
     }
 
@@ -55,17 +120,56 @@ export function createTradeflowClient(config) {
     const bearerToken = sanitizeString(options.authTokenOverride, "") || resolveAuthToken();
     const usingSessionToken = includeAuth && isCurrentSessionAccessToken(bearerToken);
     if (includeAuth && !bearerToken) {
+      void recordApiBreadcrumb({
+        routePattern,
+        method: requestMethod,
+        outcome: "blocked",
+        status: 401,
+        clientRequestId
+      });
       throw new ApiError("Session expired. Please sign in again.", 401);
     }
 
-    const { response, payload } = await sendRequest(path, {
-      method: options.method || "GET",
-      body: options.body,
-      headers: options.headers || {},
-      includeAuth,
-      bearerToken,
-      resolvedOrgId
+    void recordApiBreadcrumb({
+      routePattern,
+      method: requestMethod,
+      outcome: "start",
+      clientRequestId
     });
+
+    let response;
+    let payload;
+    try {
+      ({ response, payload } = await sendRequest(path, {
+        method: requestMethod,
+        body: options.body,
+        headers: options.headers || {},
+        includeAuth,
+        bearerToken,
+        resolvedOrgId,
+        clientRequestId
+      }));
+    } catch (error) {
+      void recordApiBreadcrumb({
+        routePattern,
+        method: requestMethod,
+        outcome: "network_error",
+        clientRequestId
+      });
+      throw error;
+    }
+
+    const serverRequestId = sanitizeString(response?.headers?.get?.("x-tradeflow-request-id"), "");
+
+    void recordApiBreadcrumb({
+      routePattern,
+      method: requestMethod,
+      status: response?.status,
+      outcome: response?.ok ? "ok" : "error",
+      requestId: serverRequestId,
+      clientRequestId
+    });
+
     if (!response.ok) {
       if (
         shouldAttemptSessionRefresh({
@@ -292,13 +396,17 @@ export function createTradeflowClient(config) {
     headers = {},
     includeAuth = true,
     bearerToken = "",
-    resolvedOrgId = orgId
+    resolvedOrgId = orgId,
+    clientRequestId = ""
   } = {}) {
     const requestHeaders = {
       "Content-Type": "application/json",
       "Accept": "application/json",
       ...(headers || {})
     };
+    if (clientRequestId) {
+      requestHeaders["x-tradeflow-client-request-id"] = clientRequestId;
+    }
     if (includeAuth) {
       requestHeaders.Authorization = `Bearer ${bearerToken}`;
     }

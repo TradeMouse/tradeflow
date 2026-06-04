@@ -34,7 +34,10 @@ Use **Sentry (`@sentry/react-native`)** as the primary crash reporting provider 
 5. Enforce client-side data hygiene in crash payloads:
    - redact message body/transcript/customer identifiers/media URLs
    - keep only operational identifiers and route-level context
-6. Configure build/update sourcemap upload in release pipeline using `SENTRY_AUTH_TOKEN`.
+6. Configure the runtime DSN and release upload tokens separately:
+   - `EXPO_PUBLIC_SENTRY_DSN` for the mobile runtime (public, non-secret)
+   - `EXPO_PUBLIC_SENTRY_ENVIRONMENT` if a build pipeline needs an explicit environment tag
+   - `SENTRY_AUTH_TOKEN` for build/update sourcemap upload in the release pipeline
 
 ### Deferred items (post-Android)
 

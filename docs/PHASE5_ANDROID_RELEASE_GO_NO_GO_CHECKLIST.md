@@ -8,6 +8,7 @@ Scope: Android internal-testing / release gate for Tradeflow after the initial a
 **Current status: NO-GO.**
 
 Tradeflow is a strong Android release candidate, but it is not ready for app-store closeout until the remaining release blockers are cleared.
+Crash reporting is now integrated; the remaining gating items are Play Console and release-closeout evidence.
 
 ## GO only if every item below is true
 
@@ -58,7 +59,7 @@ Tradeflow is a strong Android release candidate, but it is not ready for app-sto
 
 - Manual Play first upload is still pending.
 - EAS submit is still blocked by the Play first-submission limitation.
-- Crash reporting is not wired.
+- Crash reporting is not receiving events or has unresolved redaction issues.
 - Tests are failing.
 - Runtime QA is missing or incomplete.
 - Store disclosures are incomplete.
