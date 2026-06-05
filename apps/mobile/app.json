@@ -31,7 +31,7 @@
       }
     },
     "android": {
-      "package": "com.package.tradeflow",
+      "package": "com.tradeflow.mobile",
       "versionCode": 1,
       "permissions": [
         "android.permission.RECORD_AUDIO",
@@ -53,3 +53,4 @@
     "owner": "killerpennywises-organization"
   }
 }
+
