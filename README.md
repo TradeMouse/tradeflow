@@ -184,6 +184,17 @@ npm run test:mobile
 npm run test:provider-contract
 ```
 
+## GitHub Pages Deployment
+
+This repo includes a GitHub Pages workflow at `.github/workflows/github-pages.yml` that publishes the static site from `apps/web` on every `main` push.
+
+- Hosted site source: `apps/web`
+- GitHub Pages workflow file: `.github/workflows/github-pages.yml`
+- Domain configured via `apps/web/CNAME` for `www.tradeflow-llc.com`
+- Privacy policy URL: `https://www.tradeflow-llc.com/privacy.html`
+
+To use it, ensure GitHub Pages is enabled in repository settings and set to deploy from the GitHub Actions workflow.
+
 ## Key Project Docs
 
 - `docs/INDEX.md`: documentation map for active runbooks, archived plans, and evidence reports.
