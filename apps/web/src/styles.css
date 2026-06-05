@@ -435,6 +435,61 @@ textarea {
   line-height: 1.6;
 }
 
+.privacy-shell {
+  padding: 40px;
+  display: flex;
+  justify-content: center;
+  min-height: 100vh;
+}
+
+.privacy-panel {
+  max-width: 880px;
+  width: 100%;
+  border-radius: 16px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  padding: 36px;
+}
+
+.privacy-panel h3,
+.privacy-panel h4 {
+  margin: 24px 0 12px;
+}
+
+.privacy-panel p,
+.privacy-panel li {
+  line-height: 1.75;
+  color: var(--ink);
+}
+
+.privacy-panel ul {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.privacy-panel a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.page-footer {
+  padding: 18px 28px;
+  background: rgba(255, 255, 255, 0.72);
+  border-top: 1px solid var(--line);
+}
+
+.footer-links {
+  display: flex;
+  justify-content: center;
+}
+
+.footer-links a {
+  color: var(--accent-dark);
+  text-decoration: none;
+  font-weight: 700;
+}
+
 .hidden {
   display: none;
 }

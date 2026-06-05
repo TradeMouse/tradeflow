@@ -21,8 +21,8 @@ function resolvePath(url) {
   const requested = new URL(url, `http://localhost:${port}`);
   const pathname = requested.pathname === "/" ? "/index.html" : requested.pathname;
 
-  if (pathname === "/index.html" || pathname === "/ad-maker.html") {
-    return join(root, pathname.slice(1));
+  if (pathname === "/index.html" || pathname === "/ad-maker.html" || pathname === "/privacy.html" || pathname === "/privacy") {
+    return join(root, pathname.endsWith("/") ? pathname.slice(1) : pathname.replace(/\/privacy$/, "/privacy.html").slice(1));
   }
 
   if (pathname.startsWith("/src/")) {
