@@ -38,7 +38,7 @@ ZONE="us-central1-a"
 POOL_ID="github-actions"
 PROVIDER_ID="github"
 SERVICE_ACCOUNT_ID="tradeflow-github-deployer"
-REPO="OWNER/REPO"
+REPO="TradeMouse/tradeflow"
 ```
 
 Enable required APIs:
@@ -112,7 +112,7 @@ On the Compute Engine VM:
 sudo mkdir -p /opt/tradeflow /var/lib/tradeflow
 sudo chown -R "$USER:$USER" /opt/tradeflow /var/lib/tradeflow
 cd /opt/tradeflow
-git clone https://github.com/OWNER/REPO.git .
+git clone https://github.com/TradeMouse/tradeflow.git .
 cd deploy/vps-caddy
 cp .env.example .env
 ```
@@ -160,8 +160,8 @@ Actions -> Deploy backend to GCP VM -> Run workflow
 From your machine:
 
 ```bash
-curl -i https://api.example.com/health
-curl -i https://api.example.com/health/ready
+curl -i https://api.tradeflow-llc.com/health
+curl -i https://api.tradeflow-llc.com/health/ready
 ```
 
 From the mobile app on a physical Android device, set backend URL to your HTTPS domain, sign in, run connection check, then run the full job flow.

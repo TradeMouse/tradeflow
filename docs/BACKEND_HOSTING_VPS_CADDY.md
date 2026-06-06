@@ -34,7 +34,7 @@ Deployment templates live in:
 
 ## Server Prerequisites
 
-1. Point a DNS record such as `api.example.com` at the VPS public IP.
+1. Point a DNS record such as `api.tradeflow-llc.com` at the VPS public IP.
 2. Install Docker Engine and Docker Compose.
 3. Open firewall ports `80` and `443` only for public web traffic.
 4. Create a persistent data directory on the host:
@@ -56,7 +56,7 @@ cp .env.example .env
 Required production values:
 
 ```env
-TRADEFLOW_DOMAIN=api.example.com
+TRADEFLOW_DOMAIN=api.tradeflow-llc.com
 TRADEFLOW_BACKEND_PORT=4180
 TRADEFLOW_BACKEND_DATA_FILE=/var/lib/tradeflow/jobs.json
 TRADEFLOW_BACKEND_STORAGE_MODE=journal
@@ -94,8 +94,8 @@ docker compose logs -f backend
 Run these from any machine that can reach the domain:
 
 ```bash
-curl -i https://api.example.com/health
-curl -i https://api.example.com/health/ready
+curl -i https://api.tradeflow-llc.com/health
+curl -i https://api.tradeflow-llc.com/health/ready
 ```
 
 Expected result:
@@ -107,7 +107,7 @@ Expected result:
 Then verify authenticated API access:
 
 ```bash
-curl -i https://api.example.com/api/jobs \
+curl -i https://api.tradeflow-llc.com/api/jobs \
   -H "Authorization: Bearer <token-from-secret-store>" \
   -H "x-tradeflow-org: org-demo"
 ```
@@ -116,7 +116,7 @@ curl -i https://api.example.com/api/jobs \
 
 Use these backend URLs:
 
-- Physical Android device: `https://api.example.com`
+- Physical Android device: `https://api.tradeflow-llc.com`
 - Android emulator with local backend: `http://10.0.2.2:4180`
 - Desktop local browser/dev shell: `http://127.0.0.1:4180` or `http://localhost:4180`
 
@@ -151,7 +151,7 @@ npm run reliability:metrics-report
 npm run provider:dry-run
 ```
 
-Set `TRADEFLOW_METRICS_GATE_URL=https://api.example.com/metrics` and the matching auth token/org when running metrics commands outside the container.
+Set `TRADEFLOW_METRICS_GATE_URL=https://api.tradeflow-llc.com/metrics` and the matching auth token/org when running metrics commands outside the container.
 
 ## What Not To Do
 
