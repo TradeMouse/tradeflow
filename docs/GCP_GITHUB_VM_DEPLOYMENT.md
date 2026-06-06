@@ -71,6 +71,33 @@ gcloud projects add-iam-policy-binding "${PROJECT_ID}" \
 
 If the deploy account must run Docker through `sudo`, use `roles/compute.osAdminLogin` instead of `roles/compute.osLogin`, then keep the VM sudoers/docker-group policy tight. Prefer adding the VM login user to the `docker` group and avoiding sudo in the workflow.
 
+Enable OS Login on the target VM so `gcloud compute ssh` does not need to write temporary SSH keys to instance metadata:
+
+```bash
+GCP_VM_NAME="tradeflow-backend-vm"
+
+gcloud compute instances add-metadata "${GCP_VM_NAME}" \
+  --project "${PROJECT_ID}" \
+  --zone "${ZONE}" \
+  --metadata enable-oslogin=TRUE
+```
+
+If the VM has an attached service account, OS Login also checks whether the SSH caller can act as that VM service account. Grant the deploy service account `roles/iam.serviceAccountUser` on the attached VM service account:
+
+```bash
+VM_SERVICE_ACCOUNT_EMAIL="$(gcloud compute instances describe "${GCP_VM_NAME}" \
+  --project "${PROJECT_ID}" \
+  --zone "${ZONE}" \
+  --format="value(serviceAccounts[0].email)")"
+
+if [ -n "${VM_SERVICE_ACCOUNT_EMAIL}" ]; then
+  gcloud iam service-accounts add-iam-policy-binding "${VM_SERVICE_ACCOUNT_EMAIL}" \
+    --project "${PROJECT_ID}" \
+    --member "serviceAccount:${SERVICE_ACCOUNT_EMAIL}" \
+    --role "roles/iam.serviceAccountUser"
+fi
+```
+
 Create the Workload Identity Pool and Provider:
 
 ```bash
@@ -170,8 +197,14 @@ From the mobile app on a physical Android device, set backend URL to your HTTPS 
 
 ## Troubleshooting
 
+### SSH access fix for CI/CD deployments
+
+If GitHub Actions fails with `Could not add SSH key to instance metadata` and `compute.instances.setMetadata`, the deploy service account is trying to use metadata-based SSH keys. The recommended fix is to enable OS Login with the commands in the one-time setup section above.
+
+Do not grant broad metadata-write access by default. As a last resort, a role containing `compute.instances.setMetadata`, such as `roles/compute.instanceAdmin.v1`, lets `gcloud compute ssh` inject metadata keys, but that is broader than this deployment needs and weakens SSH key lifecycle control.
+
 - `PERMISSION_DENIED` during auth: confirm the repository attribute condition and `roles/iam.workloadIdentityUser` binding.
-- SSH fails: confirm OS Login roles, VM name, zone, project, and that `gcloud compute ssh` works locally with the same service account policy.
+- SSH fails: confirm OS Login is enabled, OS Login roles are granted to the deploy service account, `roles/iam.serviceAccountUser` is granted on the VM service account when applicable, and VM name/zone/project are correct.
 - Docker fails on VM: confirm Docker Engine and Compose are installed and the deploy user can run Docker.
 - `.env` missing: create `deploy/vps-caddy/.env` on the VM from `.env.example`.
 - App cannot connect from phone: use the Caddy HTTPS domain, not `localhost`, `127.0.0.1`, or `10.0.2.2`.
