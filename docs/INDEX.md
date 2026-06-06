@@ -18,6 +18,7 @@ This index keeps the active release docs easy to find while preserving historica
 
 - `docs/PHASE3_PROVIDER_SLO.md` - provider SLO/error-budget policy and probe guidance.
 - `docs/PHASE5_STEP2_RELIABILITY_RUNBOOKS.md` - provider/storage/send incident runbooks and redaction guidance.
+- `docs/BACKEND_HOSTING_VPS_CADDY.md` - VPS + Caddy deployment recipe for hosting the backend over HTTPS.
 - `docs/PHASE5_STEP2_SECURITY_REVIEW.md` - Phase 5 Step 2 security findings and closure notes.
 - `docs/PHASE5_CI_GOVERNANCE_FALLBACK.md` - contingency governance when platform-enforced checks are unavailable or changing.
 - `docs/PHASE5_MERGE_OPERATOR_CHECKLIST.md` - manual merge/release operator checklist schema.

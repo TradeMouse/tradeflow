@@ -17,6 +17,13 @@ npm start
 
 Default URL: `http://localhost:4180`
 
+## Production hosting
+
+For a physical Android pilot or production rollout, host the backend behind HTTPS. The recommended recipe is a VPS running Docker Compose with Caddy reverse-proxying to the backend container and a persistent host-mounted data directory.
+
+See docs/BACKEND_HOSTING_VPS_CADDY.md for the deployment template, Caddyfile, environment contract, and mobile backend URL guidance.
+
+
 Consistent env-backed startup (loads `apps/backend/.env` into process env, then starts backend):
 
 ```powershell

@@ -204,4 +204,5 @@ To use it, ensure GitHub Pages is enabled in repository settings and set to depl
 - `docs/POST_INITIAL_RELEASE_ROADMAP.md`: product roadmap after initial Android release.
 - `docs/PHASE5_ANDROID_RELEASE_GO_NO_GO_CHECKLIST.md`: blunt Android release go/no-go checklist.
 - `docs/PHASE5_STEP2_RELIABILITY_RUNBOOKS.md`: reliability runbooks and response workflows.
+- `docs/BACKEND_HOSTING_VPS_CADDY.md`: VPS + Caddy backend hosting recipe for HTTPS mobile access.
 - `docs/PHASE5_PLAY_FIRST_SUBMISSION_RUNBOOK.md`: Android Play first-submission runbook.

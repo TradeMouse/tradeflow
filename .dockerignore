@@ -1,0 +1,41 @@
+# dependencies
+node_modules/
+apps/*/node_modules/
+
+# local env and secrets
+.env
+.env.*
+apps/backend/.env
+apps/mobile/.env
+apps/mobile/.env.local
+apps/mobile/.env.*.local
+apps/mobile/credentials/
+*.jks
+*.keystore
+*.pem
+*.key
+*.p12
+*service-account*.json
+credentials.json
+
+# generated/runtime data
+apps/backend/data/
+apps/web/output/
+tmp/
+.expo/
+apps/mobile/.expo/
+.android/
+
+# local toolchains
+.tools/
+tools/node-v24.15.0/
+tools/android-sdk/
+tools/downloads/
+tools/expo-go/
+tools/jdk-21/
+
+# VCS and editor metadata
+.git/
+.github/
+.vscode/
+.idea/
