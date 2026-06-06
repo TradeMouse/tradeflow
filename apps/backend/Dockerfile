@@ -4,11 +4,10 @@ WORKDIR /app
 ENV NODE_ENV=production
 
 COPY package.json package-lock.json ./
-COPY packages/core/package.json ./packages/core/package.json
-COPY apps/backend/package.json ./apps/backend/package.json
-RUN npm ci --omit=dev --workspaces --include-workspace-root
+RUN npm ci --omit=dev
 
 COPY packages ./packages
+COPY apps/web/src ./apps/web/src
 COPY apps/backend ./apps/backend
 
 WORKDIR /app/apps/backend
