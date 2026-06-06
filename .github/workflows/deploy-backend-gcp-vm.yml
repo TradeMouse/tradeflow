@@ -1,0 +1,71 @@
+name: Deploy backend to GCP VM
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/deploy-backend-gcp-vm.yml"
+      - "apps/backend/**"
+      - "packages/**"
+      - "deploy/vps-caddy/**"
+      - "package.json"
+      - "package-lock.json"
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-backend-gcp-vm
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy backend to Compute Engine
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    env:
+      GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+      GCP_ZONE: ${{ secrets.GCP_ZONE }}
+      GCP_VM_NAME: ${{ secrets.GCP_VM_NAME }}
+      TRADEFLOW_DEPLOY_DIR: ${{ vars.TRADEFLOW_DEPLOY_DIR || '/opt/tradeflow' }}
+      TRADEFLOW_DEPLOY_BRANCH: main
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate deployment inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${GCP_PROJECT_ID}" || { echo "GCP_PROJECT_ID secret is required"; exit 1; }
+          test -n "${GCP_ZONE}" || { echo "GCP_ZONE secret is required"; exit 1; }
+          test -n "${GCP_VM_NAME}" || { echo "GCP_VM_NAME secret is required"; exit 1; }
+          test -n "${TRADEFLOW_DEPLOY_DIR}" || { echo "TRADEFLOW_DEPLOY_DIR variable is required"; exit 1; }
+          [[ "${GCP_ZONE}" =~ ^[a-z0-9-]+$ ]] || { echo "GCP_ZONE contains unsupported characters"; exit 1; }
+          [[ "${GCP_VM_NAME}" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "GCP_VM_NAME contains unsupported characters"; exit 1; }
+          [[ "${TRADEFLOW_DEPLOY_BRANCH}" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "TRADEFLOW_DEPLOY_BRANCH contains unsupported characters"; exit 1; }
+          [[ "${TRADEFLOW_DEPLOY_DIR}" =~ ^/[A-Za-z0-9._/-]+$ ]] || { echo "TRADEFLOW_DEPLOY_DIR must be an absolute safe path"; exit 1; }
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_DEPLOY_SERVICE_ACCOUNT }}
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Deploy backend on VM
+        shell: bash
+        run: |
+          set -euo pipefail
+          gcloud compute ssh "${GCP_VM_NAME}" \
+            --project "${GCP_PROJECT_ID}" \
+            --zone "${GCP_ZONE}" \
+            --quiet \
+            --command "cd '${TRADEFLOW_DEPLOY_DIR}' && git fetch origin '${TRADEFLOW_DEPLOY_BRANCH}' && git checkout '${TRADEFLOW_DEPLOY_BRANCH}' && git pull --ff-only origin '${TRADEFLOW_DEPLOY_BRANCH}' && TRADEFLOW_DEPLOY_SKIP_PULL=true bash deploy/vps-caddy/deploy-on-vm.sh"

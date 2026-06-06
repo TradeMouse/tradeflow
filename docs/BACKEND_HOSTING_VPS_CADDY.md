@@ -29,6 +29,7 @@ Deployment templates live in:
 - `deploy/vps-caddy/docker-compose.yml`
 - `deploy/vps-caddy/Caddyfile`
 - `deploy/vps-caddy/.env.example`
+- `deploy/vps-caddy/deploy-on-vm.sh`
 - `apps/backend/Dockerfile`
 
 ## Server Prerequisites
@@ -133,6 +134,12 @@ After configuring the app with the HTTPS backend URL:
 6. Approve and send.
 7. Confirm delivery metadata remains visible after send.
 
+
+## GitHub Actions Deployment
+
+After the VM is configured, GitHub can deploy backend changes automatically through Workload Identity Federation and `gcloud compute ssh`.
+
+Use `docs/GCP_GITHUB_VM_DEPLOYMENT.md` for the one-time Google Cloud IAM setup, required GitHub secrets, and the deployment workflow.
 ## Operations
 
 Use existing backend operations scripts after the service is reachable:
