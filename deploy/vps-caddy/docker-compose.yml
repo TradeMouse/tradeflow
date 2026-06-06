@@ -11,6 +11,12 @@ services:
       TRADEFLOW_BACKEND_DATA_FILE: ${TRADEFLOW_BACKEND_DATA_FILE:-/var/lib/tradeflow/jobs.json}
     volumes:
       - ${TRADEFLOW_DATA_DIR:-/var/lib/tradeflow}:/var/lib/tradeflow
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4180/health').then((res) => process.exit(res.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
     networks:
       - tradeflow
 
@@ -18,7 +24,8 @@ services:
     image: caddy:2-alpine
     restart: unless-stopped
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     ports:
       - "80:80"
       - "443:443"

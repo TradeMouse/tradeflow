@@ -20,7 +20,7 @@ flowchart LR
   Backend --> Providers["Deepgram + OpenAI"]
 ```
 
-Caddy handles public TLS. The backend should not be exposed directly to the internet on port `4180`.
+Caddy handles public TLS. The backend should not be exposed directly to the internet on port `4180`. The Compose backend service includes a Docker health check against `/health`, and Caddy waits for the API backend to become healthy before proxy startup.
 
 ## Files
 
@@ -137,9 +137,10 @@ After configuring the app with the HTTPS backend URL:
 
 ## GitHub Actions Deployment
 
-After the VM is configured, GitHub can deploy backend changes automatically through Workload Identity Federation and `gcloud compute ssh`.
+After the VM is configured, GitHub can deploy backend changes automatically through Workload Identity Federation and `gcloud compute ssh`. The deploy script stops existing Compose-managed containers without deleting volumes, then starts the API backend and Caddy again.
 
 Use `docs/GCP_GITHUB_VM_DEPLOYMENT.md` for the one-time Google Cloud IAM setup, required GitHub secrets, and the deployment workflow.
+
 ## Operations
 
 Use existing backend operations scripts after the service is reachable:

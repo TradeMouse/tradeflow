@@ -6,6 +6,8 @@ BRANCH="${TRADEFLOW_DEPLOY_BRANCH:-main}"
 COMPOSE_FILE="${TRADEFLOW_COMPOSE_FILE:-deploy/vps-caddy/docker-compose.yml}"
 ENV_FILE="${TRADEFLOW_COMPOSE_ENV_FILE:-deploy/vps-caddy/.env}"
 SKIP_PULL="${TRADEFLOW_DEPLOY_SKIP_PULL:-false}"
+HEALTH_RETRIES="${TRADEFLOW_DEPLOY_HEALTH_RETRIES:-30}"
+HEALTH_INTERVAL_SECONDS="${TRADEFLOW_DEPLOY_HEALTH_INTERVAL_SECONDS:-2}"
 
 cd "${REPO_DIR}"
 
@@ -27,7 +29,38 @@ fi
 
 docker compose version >/dev/null
 
-docker compose -f "${COMPOSE_FILE}" --env-file "${ENV_FILE}" up -d --build
-docker compose -f "${COMPOSE_FILE}" --env-file "${ENV_FILE}" ps
+compose() {
+  docker compose -f "${COMPOSE_FILE}" --env-file "${ENV_FILE}" "$@"
+}
 
-docker compose -f "${COMPOSE_FILE}" --env-file "${ENV_FILE}" exec -T backend node -e "const res = await fetch('http://127.0.0.1:4180/health'); if (!res.ok) process.exit(1); console.log(await res.text());"
+backend_health() {
+  compose exec -T backend node -e "const res = await fetch('http://127.0.0.1:4180/health'); const body = await res.text(); console.log(body); if (!res.ok) process.exit(1);"
+}
+
+backend_ready() {
+  compose exec -T backend node -e "const res = await fetch('http://127.0.0.1:4180/health/ready'); const body = await res.text(); console.log(res.status); console.log(body);"
+}
+
+printf 'Stopping existing Tradeflow backend and Caddy containers if present...\n'
+compose down --remove-orphans
+
+printf 'Starting Tradeflow API backend and Caddy with Docker Compose...\n'
+compose up -d --build --remove-orphans backend caddy
+compose ps
+
+printf 'Waiting for backend /health to pass...\n'
+for attempt in $(seq 1 "${HEALTH_RETRIES}"); do
+  if backend_health; then
+    printf 'Backend health check passed on attempt %s.\n' "${attempt}"
+    printf 'Backend readiness signal (/health/ready):\n'
+    backend_ready || true
+    exit 0
+  fi
+
+  printf 'Backend health check failed on attempt %s/%s; retrying in %ss...\n' "${attempt}" "${HEALTH_RETRIES}" "${HEALTH_INTERVAL_SECONDS}" >&2
+  sleep "${HEALTH_INTERVAL_SECONDS}"
+done
+
+printf 'Backend did not become healthy. Recent backend logs:\n' >&2
+compose logs --tail=120 backend >&2
+exit 1

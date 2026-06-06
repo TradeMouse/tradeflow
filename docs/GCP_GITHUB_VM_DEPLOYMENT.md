@@ -12,7 +12,7 @@ push to main
   -> Google Workload Identity Federation
   -> gcloud compute ssh
   -> /opt/tradeflow/deploy/vps-caddy/deploy-on-vm.sh
-  -> docker compose up -d --build
+  -> docker compose up -d --build --remove-orphans backend caddy
   -> Caddy exposes HTTPS backend URL
 ```
 
@@ -119,7 +119,7 @@ cp .env.example .env
 
 Edit `deploy/vps-caddy/.env` on the VM with real values. Keep this file on the VM only.
 
-Verify Docker works from the same user that `gcloud compute ssh` uses:
+Verify Docker works from the same user that `gcloud compute ssh` uses, then run the deploy script. The script stops any existing Compose-managed backend/Caddy containers without deleting volumes, starts/recreates the API backend and Caddy services, waits for backend `/health`, prints `/health/ready`, and shows backend logs if API startup fails. The Compose backend service also has a Docker health check for `/health`, and Caddy waits for that health check before proxy startup.
 
 ```bash
 docker compose version
