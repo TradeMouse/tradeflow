@@ -11,6 +11,7 @@ HEALTH_RETRIES="${TRADEFLOW_DEPLOY_HEALTH_RETRIES:-30}"
 HEALTH_INTERVAL_SECONDS="${TRADEFLOW_DEPLOY_HEALTH_INTERVAL_SECONDS:-2}"
 
 cd "${REPO_DIR}"
+git config --global --add safe.directory "${REPO_DIR}"
 
 if [[ "${SKIP_PULL}" != "true" ]]; then
   git fetch origin "${BRANCH}"

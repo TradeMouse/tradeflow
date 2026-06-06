@@ -107,4 +107,4 @@ jobs:
             --project "${GCP_PROJECT_ID}" \
             --zone "${GCP_ZONE}" \
             --quiet \
-            --command "cd '${TRADEFLOW_DEPLOY_DIR}' && git fetch origin '${TRADEFLOW_DEPLOY_BRANCH}' && git checkout '${TRADEFLOW_DEPLOY_BRANCH}' && git pull --ff-only origin '${TRADEFLOW_DEPLOY_BRANCH}' && TRADEFLOW_DEPLOY_SKIP_PULL=true bash deploy/vps-caddy/deploy-on-vm.sh"
+            --command "git config --global --add safe.directory '${TRADEFLOW_DEPLOY_DIR}' && cd '${TRADEFLOW_DEPLOY_DIR}' && git fetch origin '${TRADEFLOW_DEPLOY_BRANCH}' && git checkout '${TRADEFLOW_DEPLOY_BRANCH}' && git pull --ff-only origin '${TRADEFLOW_DEPLOY_BRANCH}' && TRADEFLOW_DEPLOY_SKIP_PULL=true bash deploy/vps-caddy/deploy-on-vm.sh"
