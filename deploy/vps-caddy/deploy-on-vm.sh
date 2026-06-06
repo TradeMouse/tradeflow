@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Test deploy trigger: safe no-op marker for GitHub Actions path-filter validation.
 
 REPO_DIR="${TRADEFLOW_DEPLOY_DIR:-/opt/tradeflow}"
 BRANCH="${TRADEFLOW_DEPLOY_BRANCH:-main}"
