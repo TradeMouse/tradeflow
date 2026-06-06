@@ -199,6 +199,20 @@ From the mobile app on a physical Android device, set backend URL to your HTTPS 
 
 ### SSH access fix for CI/CD deployments
 
+If GitHub Actions fails with `User does not have iam.serviceAccounts.actAs permission on the instance's service account`, grant the deploy service account `roles/iam.serviceAccountUser` on the VM's attached service account:
+
+```bash
+VM_SERVICE_ACCOUNT_EMAIL="$(gcloud compute instances describe "${GCP_VM_NAME}" \
+  --project "${PROJECT_ID}" \
+  --zone "${ZONE}" \
+  --format="value(serviceAccounts[0].email)")"
+
+gcloud iam service-accounts add-iam-policy-binding "${VM_SERVICE_ACCOUNT_EMAIL}" \
+  --project "${PROJECT_ID}" \
+  --member "serviceAccount:${SERVICE_ACCOUNT_EMAIL}" \
+  --role "roles/iam.serviceAccountUser"
+```
+
 If GitHub Actions fails with `Could not add SSH key to instance metadata` and `compute.instances.setMetadata`, the deploy service account is trying to use metadata-based SSH keys. The recommended fix is to enable OS Login with the commands in the one-time setup section above.
 
 Do not grant broad metadata-write access by default. As a last resort, a role containing `compute.instances.setMetadata`, such as `roles/compute.instanceAdmin.v1`, lets `gcloud compute ssh` inject metadata keys, but that is broader than this deployment needs and weakens SSH key lifecycle control.
