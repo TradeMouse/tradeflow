@@ -74,19 +74,19 @@ jobs:
           project_oslogin="$(printf '%s' "${project_oslogin}" | tr '[:lower:]' '[:upper:]')"
           if [[ "${instance_oslogin}" == "FALSE" ]]; then
             cat >&2 <<'MESSAGE'
-OS Login is disabled in instance metadata for this VM.
-Instance metadata overrides project metadata, so enable OS Login on the VM or remove the instance-level override.
-See docs/GCP_GITHUB_VM_DEPLOYMENT.md#ssh-access-fix-for-cicd-deployments.
-MESSAGE
+          OS Login is disabled in instance metadata for this VM.
+          Instance metadata overrides project metadata, so enable OS Login on the VM or remove the instance-level override.
+          See docs/GCP_GITHUB_VM_DEPLOYMENT.md#ssh-access-fix-for-cicd-deployments.
+          MESSAGE
             exit 1
           fi
           if [[ "${instance_oslogin}" != "TRUE" && "${project_oslogin}" != "TRUE" ]]; then
             cat >&2 <<'MESSAGE'
-OS Login is not enabled for this VM or project.
-The deploy service account is intentionally not granted compute.instances.setMetadata, so gcloud cannot inject SSH keys through VM metadata.
-Enable OS Login on the VM or project, then grant the deploy service account roles/compute.osLogin or roles/compute.osAdminLogin.
-See docs/GCP_GITHUB_VM_DEPLOYMENT.md#ssh-access-fix-for-cicd-deployments.
-MESSAGE
+          OS Login is not enabled for this VM or project.
+          The deploy service account is intentionally not granted compute.instances.setMetadata, so gcloud cannot inject SSH keys through VM metadata.
+          Enable OS Login on the VM or project, then grant the deploy service account roles/compute.osLogin or roles/compute.osAdminLogin.
+          See docs/GCP_GITHUB_VM_DEPLOYMENT.md#ssh-access-fix-for-cicd-deployments.
+          MESSAGE
             exit 1
           fi
 
