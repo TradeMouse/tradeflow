@@ -127,9 +127,9 @@ cd /opt/tradeflow
 deploy/vps-caddy/deploy-on-vm.sh
 ```
 
-## GitHub Secrets And Variables
+## GitHub Environment Secrets And Variables
 
-Add these repository secrets in GitHub Actions:
+The deploy workflow runs in the GitHub environment named `deployment`. Add these secrets in GitHub under `Settings -> Environments -> deployment -> Environment secrets`:
 
 ```text
 GCP_PROJECT_ID=your-gcp-project-id
@@ -139,11 +139,13 @@ GCP_WORKLOAD_IDENTITY_PROVIDER=projects/PROJECT_NUMBER/locations/global/workload
 GCP_DEPLOY_SERVICE_ACCOUNT=tradeflow-github-deployer@your-gcp-project-id.iam.gserviceaccount.com
 ```
 
-Optional repository variable:
+Optional environment variable:
 
 ```text
 TRADEFLOW_DEPLOY_DIR=/opt/tradeflow
 ```
+
+If you also keep repository-level copies of these secrets, the `deployment` environment can override them for this job. Environment protection rules, such as required reviewers, will gate the deploy job before Google Cloud authentication runs.
 
 Do not add backend provider keys, auth tokens, or encryption keys to this workflow unless you intentionally change the deployment model. Runtime backend secrets live in `deploy/vps-caddy/.env` on the VM.
 
