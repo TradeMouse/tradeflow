@@ -39,6 +39,7 @@ ensure_github_known_host() {
 }
 
 ensure_github_known_host
+export GIT_SSH_COMMAND="ssh -o UserKnownHostsFile=${HOME}/.ssh/known_hosts -o StrictHostKeyChecking=accept-new"
 
 if [[ "${SKIP_PULL}" != "true" ]]; then
   if [[ ! -w .git ]] || [[ -e .git/FETCH_HEAD && ! -w .git/FETCH_HEAD ]]; then
