@@ -239,6 +239,21 @@ git config --global --add safe.directory /opt/tradeflow
 
 Do not fix this with `sudo git pull`; it creates more root-owned Git files and the next CI deployment can fail the same way.
 
+### GitHub host key bootstrap for CI/CD deployments
+
+If the deploy script reaches `git fetch` and then fails with `Host key verification failed`, the VM user has not trusted `github.com` in `~/.ssh/known_hosts` yet. The deploy script now bootstraps that file automatically with `ssh-keyscan` before it fetches from the repo.
+
+If you want to repair the VM manually, run:
+
+```bash
+mkdir -p ~/.ssh
+chmod 700 ~/.ssh
+ssh-keyscan -t rsa,ecdsa,ed25519 github.com >> ~/.ssh/known_hosts
+chmod 600 ~/.ssh/known_hosts
+```
+
+If the VM is in a restricted network that cannot reach `github.com`, the deploy still cannot complete. In that case, fix outbound access first or preseed the correct GitHub host keys during VM provisioning.
+
 - `PERMISSION_DENIED` during auth: confirm the repository attribute condition and `roles/iam.workloadIdentityUser` binding.
 - SSH fails: confirm OS Login is enabled, OS Login roles are granted to the deploy service account, `roles/iam.serviceAccountUser` is granted on the VM service account when applicable, and VM name/zone/project are correct.
 - Docker fails on VM: confirm Docker Engine and Compose are installed and the deploy user can run Docker.

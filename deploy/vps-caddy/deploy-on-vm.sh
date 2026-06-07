@@ -13,6 +13,33 @@ HEALTH_INTERVAL_SECONDS="${TRADEFLOW_DEPLOY_HEALTH_INTERVAL_SECONDS:-2}"
 cd "${REPO_DIR}"
 git config --global --add safe.directory "${REPO_DIR}"
 
+printf 'Deploy user: '
+whoami
+id
+
+ensure_github_known_host() {
+  mkdir -p "${HOME}/.ssh"
+  chmod 700 "${HOME}/.ssh"
+  touch "${HOME}/.ssh/known_hosts"
+  chmod 600 "${HOME}/.ssh/known_hosts"
+
+  if ssh-keygen -F github.com -f "${HOME}/.ssh/known_hosts" >/dev/null 2>&1; then
+    return 0
+  fi
+
+  if ! command -v ssh-keyscan >/dev/null 2>&1; then
+    echo "ssh-keyscan is required to trust github.com for git fetch." >&2
+    exit 1
+  fi
+
+  if ! ssh-keyscan -t rsa,ecdsa,ed25519 github.com >> "${HOME}/.ssh/known_hosts" 2>/dev/null; then
+    echo "Unable to add github.com to known_hosts." >&2
+    exit 1
+  fi
+}
+
+ensure_github_known_host
+
 if [[ "${SKIP_PULL}" != "true" ]]; then
   if [[ ! -w .git ]] || [[ -e .git/FETCH_HEAD && ! -w .git/FETCH_HEAD ]]; then
     echo "Tradeflow deploy checkout is not writable by the current VM user." >&2
