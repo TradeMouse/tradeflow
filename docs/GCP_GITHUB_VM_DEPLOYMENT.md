@@ -258,10 +258,21 @@ chmod 600 ~/.ssh/tradeflow_github_known_hosts
 ```
 
 If the VM is in a restricted network that cannot reach `github.com`, the deploy still cannot complete. In that case, fix outbound access first or preseed the correct GitHub host keys during VM provisioning.
+### Docker socket permission denied
+
+If the deploy script reports `permission denied while trying to connect to the docker API at unix:///var/run/docker.sock`, the VM login user can reach the VM but cannot access Docker directly. The script first tries `docker compose`, then `sudo -n docker compose` if passwordless sudo is available.
+
+If neither path works, fix the VM user instead of changing the workflow:
+
+```bash
+sudo usermod -aG docker "$USER"
+```
+
+Then reconnect your SSH session so the new group membership takes effect. If you prefer sudo-based Docker access, grant OS Admin Login on the VM and keep the sudo policy narrow.
 
 - `PERMISSION_DENIED` during auth: confirm the repository attribute condition and `roles/iam.workloadIdentityUser` binding.
 - SSH fails: confirm OS Login is enabled, OS Login roles are granted to the deploy service account, `roles/iam.serviceAccountUser` is granted on the VM service account when applicable, and VM name/zone/project are correct.
-- Docker fails on VM: confirm Docker Engine and Compose are installed and the deploy user can run Docker.
+- Docker socket permission denied: if the deploy script reports `permission denied while trying to connect to the docker API at unix:///var/run/docker.sock`, either add the deploy user to the `docker` group and reconnect, or grant OS Admin Login so the script can fall back to `sudo -n docker compose` noninteractively.
 - `.env` missing: create `deploy/vps-caddy/.env` on the VM from `.env.example`.
 - App cannot connect from phone: use the Caddy HTTPS domain, not `localhost`, `127.0.0.1`, or `10.0.2.2`.
 

@@ -64,10 +64,19 @@ if ! command -v docker >/dev/null 2>&1; then
   exit 1
 fi
 
-docker compose version >/dev/null
+DOCKER_COMPOSE_COMMAND=(docker)
+if ! docker compose version >/dev/null 2>&1; then
+  if command -v sudo >/dev/null 2>&1 && sudo -n docker compose version >/dev/null 2>&1; then
+    DOCKER_COMPOSE_COMMAND=(sudo -n docker)
+  else
+    echo "Docker is installed, but the deploy user cannot access /var/run/docker.sock." >&2
+    echo "Add the deploy user to the docker group or grant passwordless sudo for docker compose (for example via OS Admin Login)." >&2
+    exit 1
+  fi
+fi
 
 compose() {
-  docker compose -f "${COMPOSE_FILE}" --env-file "${ENV_FILE}" "$@"
+  "${DOCKER_COMPOSE_COMMAND[@]}" compose -f "${COMPOSE_FILE}" --env-file "${ENV_FILE}" "$@"
 }
 
 backend_health() {
