@@ -243,17 +243,16 @@ Do not fix this with `sudo git pull`; it creates more root-owned Git files and t
 
 ### GitHub host key bootstrap for CI/CD deployments
 
-If the deploy script reaches `git fetch` and then fails with `Host key verification failed`, the VM user has not trusted `github.com` in `~/.ssh/known_hosts` yet. The deploy script now bootstraps that file automatically with `ssh-keyscan` before it fetches from the repo.
-
-The deploy script also exports `GIT_SSH_COMMAND` with `StrictHostKeyChecking=accept-new` and an explicit `UserKnownHostsFile` so the fetch does not depend on the remote shell inheriting any SSH defaults.
+If the deploy script reaches `git fetch` and then fails with `Host key verification failed`, the VM user has not trusted `github.com` for that run yet. The deploy script now creates a fresh per-run known-hosts file under `~/.ssh/tradeflow_github_known_hosts`, seeds it with `ssh-keyscan`, and exports `GIT_SSH_COMMAND` so the fetch does not depend on any preexisting SSH defaults or stale keys.
 
 If you want to repair the VM manually, run:
 
 ```bash
 mkdir -p ~/.ssh
 chmod 700 ~/.ssh
-ssh-keyscan -t rsa,ecdsa,ed25519 github.com >> ~/.ssh/known_hosts
-chmod 600 ~/.ssh/known_hosts
+rm -f ~/.ssh/tradeflow_github_known_hosts
+ssh-keyscan -T 5 -t rsa,ecdsa,ed25519 github.com >> ~/.ssh/tradeflow_github_known_hosts
+chmod 600 ~/.ssh/tradeflow_github_known_hosts
 ```
 
 If the VM is in a restricted network that cannot reach `github.com`, the deploy still cannot complete. In that case, fix outbound access first or preseed the correct GitHub host keys during VM provisioning.
