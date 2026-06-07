@@ -14,6 +14,13 @@ cd "${REPO_DIR}"
 git config --global --add safe.directory "${REPO_DIR}"
 
 if [[ "${SKIP_PULL}" != "true" ]]; then
+  if [[ ! -w .git ]] || [[ -e .git/FETCH_HEAD && ! -w .git/FETCH_HEAD ]]; then
+    echo "Tradeflow deploy checkout is not writable by the current VM user." >&2
+    echo "Run a one-time ownership fix for ${REPO_DIR} using the deploy user that runs this script." >&2
+    stat -c 'Checkout owner: %U:%G %n' "${REPO_DIR}" "${REPO_DIR}/.git" "${REPO_DIR}/.git/FETCH_HEAD" >&2 || true
+    exit 1
+  fi
+
   git fetch origin "${BRANCH}"
   git checkout "${BRANCH}"
   git pull --ff-only origin "${BRANCH}"

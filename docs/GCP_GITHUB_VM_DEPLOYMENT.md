@@ -217,6 +217,28 @@ If GitHub Actions fails with `Could not add SSH key to instance metadata` and `c
 
 Do not grant broad metadata-write access by default. As a last resort, a role containing `compute.instances.setMetadata`, such as `roles/compute.instanceAdmin.v1`, lets `gcloud compute ssh` inject metadata keys, but that is broader than this deployment needs and weakens SSH key lifecycle control.
 
+### Git checkout ownership fix for CI/CD deployments
+
+If GitHub Actions reaches SSH and then fails with `error: cannot open '.git/FETCH_HEAD': Permission denied`, SSH is working. The OS Login deploy user cannot write the existing checkout under `/opt/tradeflow`; this usually happens when the repo was cloned, pulled, or repaired as another Linux user or with `sudo`.
+
+Use the deploy workflow log to capture the printed `Deploy user` and `id` values, then run this one time on the VM as an admin:
+
+```bash
+TRADEFLOW_DEPLOY_DIR="/opt/tradeflow"
+DEPLOY_USER="<deploy-user-from-workflow-log>"
+DEPLOY_GROUP="<primary-group-from-id-output>"
+sudo chown -R "${DEPLOY_USER}:${DEPLOY_GROUP}" "${TRADEFLOW_DEPLOY_DIR}"
+```
+
+If you are SSHed in as the same deploy user that GitHub Actions uses, this shorter form is safe:
+
+```bash
+sudo chown -R "$(id -u):$(id -g)" /opt/tradeflow
+git config --global --add safe.directory /opt/tradeflow
+```
+
+Do not fix this with `sudo git pull`; it creates more root-owned Git files and the next CI deployment can fail the same way.
+
 - `PERMISSION_DENIED` during auth: confirm the repository attribute condition and `roles/iam.workloadIdentityUser` binding.
 - SSH fails: confirm OS Login is enabled, OS Login roles are granted to the deploy service account, `roles/iam.serviceAccountUser` is granted on the VM service account when applicable, and VM name/zone/project are correct.
 - Docker fails on VM: confirm Docker Engine and Compose are installed and the deploy user can run Docker.
