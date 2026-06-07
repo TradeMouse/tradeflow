@@ -103,8 +103,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          archive_path="${RUNNER_TEMP}/tradeflow-source.tar.gz"
+          git archive --format=tar HEAD | gzip -9 > "${archive_path}"
+          gcloud compute scp \
+            "${archive_path}" \
+            "${GCP_VM_NAME}:/tmp/tradeflow-source.tar.gz" \
+            --project "${GCP_PROJECT_ID}" \
+            --zone "${GCP_ZONE}" \
+            --quiet
           gcloud compute ssh "${GCP_VM_NAME}" \
             --project "${GCP_PROJECT_ID}" \
             --zone "${GCP_ZONE}" \
             --quiet \
-            --command "bash '${TRADEFLOW_DEPLOY_DIR}/deploy/vps-caddy/deploy-on-vm.sh'"
+            --command "set -euo pipefail; mkdir -p '${TRADEFLOW_DEPLOY_DIR}'; tar -xzf /tmp/tradeflow-source.tar.gz -C '${TRADEFLOW_DEPLOY_DIR}'; rm -f /tmp/tradeflow-source.tar.gz; TRADEFLOW_DEPLOY_SKIP_PULL=true bash '${TRADEFLOW_DEPLOY_DIR}/deploy/vps-caddy/deploy-on-vm.sh'"

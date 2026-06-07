@@ -39,9 +39,9 @@ ensure_github_known_host() {
   export GIT_SSH_COMMAND="ssh -o UserKnownHostsFile=${GITHUB_KNOWN_HOSTS} -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes"
 }
 
-ensure_github_known_host
-
 if [[ "${SKIP_PULL}" != "true" ]]; then
+  ensure_github_known_host
+
   if [[ ! -w .git ]] || [[ -e .git/FETCH_HEAD && ! -w .git/FETCH_HEAD ]]; then
     echo "Tradeflow deploy checkout is not writable by the current VM user." >&2
     echo "Run a one-time ownership fix for ${REPO_DIR} using the deploy user that runs this script." >&2

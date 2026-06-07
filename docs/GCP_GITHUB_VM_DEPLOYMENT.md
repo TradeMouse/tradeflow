@@ -10,6 +10,7 @@ Use this path for the current Android pilot because the backend still uses file-
 push to main
   -> GitHub Actions
   -> Google Workload Identity Federation
+  -> git archive + gcloud compute scp
   -> gcloud compute ssh
   -> /opt/tradeflow/deploy/vps-caddy/deploy-on-vm.sh
   -> docker compose up -d --build --remove-orphans backend caddy
@@ -17,6 +18,7 @@ push to main
 ```
 
 The workflow does not store a Google service-account JSON key in GitHub. It uses short-lived credentials through GitHub OIDC and Google Workload Identity Federation.
+The GitHub Actions deploy job packages the checked-out source on the runner, copies that snapshot to the VM, and then runs the VM script with `TRADEFLOW_DEPLOY_SKIP_PULL=true`, so the CI path does not depend on GitHub SSH connectivity from the VM.
 
 ## Files
 
@@ -154,7 +156,7 @@ cd /opt/tradeflow
 deploy/vps-caddy/deploy-on-vm.sh
 ```
 
-The GitHub Actions workflow calls the same script by absolute path so it does not depend on the remote shell starting in `/opt/tradeflow`. If you run it manually over SSH, either `cd /opt/tradeflow` first or use the absolute path directly.
+The GitHub Actions workflow copies a fresh source snapshot to the VM and calls the script with `TRADEFLOW_DEPLOY_SKIP_PULL=true`, so it does not depend on the remote shell starting in `/opt/tradeflow` or on the VM reaching GitHub. If you run it manually over SSH, either `cd /opt/tradeflow` first or use the absolute path directly.
 
 ## GitHub Environment Secrets And Variables
 
