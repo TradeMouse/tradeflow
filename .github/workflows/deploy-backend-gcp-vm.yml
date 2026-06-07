@@ -107,4 +107,4 @@ jobs:
             --project "${GCP_PROJECT_ID}" \
             --zone "${GCP_ZONE}" \
             --quiet \
-            --command "bash deploy/vps-caddy/deploy-on-vm.sh"
+            --command "bash '${TRADEFLOW_DEPLOY_DIR}/deploy/vps-caddy/deploy-on-vm.sh'"

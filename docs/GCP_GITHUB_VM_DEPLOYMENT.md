@@ -154,6 +154,8 @@ cd /opt/tradeflow
 deploy/vps-caddy/deploy-on-vm.sh
 ```
 
+The GitHub Actions workflow calls the same script by absolute path so it does not depend on the remote shell starting in `/opt/tradeflow`. If you run it manually over SSH, either `cd /opt/tradeflow` first or use the absolute path directly.
+
 ## GitHub Environment Secrets And Variables
 
 The deploy workflow runs in the GitHub environment named `deployment`. Add these secrets in GitHub under `Settings -> Environments -> deployment -> Environment secrets`:
