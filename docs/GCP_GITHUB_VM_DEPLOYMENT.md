@@ -243,7 +243,7 @@ Do not fix this with `sudo git pull`; it creates more root-owned Git files and t
 
 ### GitHub host key bootstrap for CI/CD deployments
 
-If the deploy script reaches `git fetch` and then fails with `Host key verification failed`, the VM user has not trusted `github.com` for that run yet. The deploy script now creates a fresh per-run known-hosts file under `~/.ssh/tradeflow_github_known_hosts`, seeds it with `ssh-keyscan`, and exports `GIT_SSH_COMMAND` so the fetch does not depend on any preexisting SSH defaults or stale keys.
+If the deploy script reaches `git fetch` and then fails with `Host key verification failed`, the VM user has not trusted `github.com` for that run yet, or a stale system-wide SSH host key is still being consulted. The deploy script now creates a fresh per-run known-hosts file under `~/.ssh/tradeflow_github_known_hosts`, seeds it with `ssh-keyscan`, and exports `GIT_SSH_COMMAND` with `GlobalKnownHostsFile=/dev/null` so the fetch does not depend on any preexisting SSH defaults or stale keys.
 
 If you want to repair the VM manually, run:
 

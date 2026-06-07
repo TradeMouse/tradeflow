@@ -36,7 +36,7 @@ ensure_github_known_host() {
     exit 1
   fi
 
-  export GIT_SSH_COMMAND="ssh -o UserKnownHostsFile=${GITHUB_KNOWN_HOSTS} -o StrictHostKeyChecking=yes"
+  export GIT_SSH_COMMAND="ssh -o UserKnownHostsFile=${GITHUB_KNOWN_HOSTS} -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes"
 }
 
 ensure_github_known_host
