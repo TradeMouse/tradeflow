@@ -1,4 +1,4 @@
-# NEXT STEPS
+﻿# NEXT STEPS
 
 Updated: 2026-05-29
 Project root: `C:\Users\Nick\Documents\tradeflow`
@@ -256,6 +256,7 @@ Step 2 follow-ups from security review (`docs/PHASE5_STEP2_SECURITY_REVIEW.md`):
 - Execution update (2026-05-26): service-account credentials are now configured and non-interactive EAS build+submit flow is wired. Android app-bundle build succeeded (`7964c527-571b-4377-b11b-30952c59d56f`) and submission job was created (`8fbdbaa4-120c-47db-bf45-417493a474dd`), but Google Play rejected automated submission because this app has not had its first manual Play Console upload yet (expected Play API first-submission limitation).
 - Execution update (2026-05-27): local preflight path is now validated end-to-end for submit credentials. `apps/mobile/eas.json` resolves `./credentials/google-play-service-account.json`, and the service-account file has been staged at `apps/mobile/credentials/google-play-service-account.json` (gitignored) for non-interactive submit use after first manual Play upload.
 - Execution update (2026-05-27): required status-check branch-protection rules are now available under the upgraded account posture; CI governance fallback remains documented as contingency controls.
+- Execution update (2026-06-08): GitHub Actions Android release workflow scaffold exists at `.github/workflows/android-release.yml` and uses the `deployment` environment for release secrets; the live submit path still depends on the Google Play first-upload and release-permission prerequisites.
 - Immediate unblock: perform one manual first upload/release setup in Google Play Console (Internal track is sufficient), then rerun scripted EAS submit path.
 - Runbook: `docs/PHASE5_PLAY_FIRST_SUBMISSION_RUNBOOK.md`
 - iOS disclosure submission/runtime scope remains paused and deferred until after Android rollout/release.

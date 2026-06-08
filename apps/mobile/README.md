@@ -1,4 +1,4 @@
-# Tradeflow Mobile (Phase 4 Foundation - Slice 1)
+﻿# Tradeflow Mobile (Phase 4 Foundation - Slice 1)
 
 This folder now contains a practical Expo + React Native baseline wired to existing Tradeflow backend contracts.
 
@@ -245,6 +245,21 @@ Prerequisites (required for non-interactive EAS commands):
   - `npm run release:android:submit:internal`
 - Run build + submit in sequence:
   - `npm run release:android:internal`
+
+
+## GitHub Actions Android Release Pipeline
+
+- Workflow file: `.github/workflows/android-release.yml`
+- Trigger: manual `workflow_dispatch`
+- Environment: `deployment`
+- Required secrets:
+  - `EXPO_TOKEN`
+  - `GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_JSON`
+  - optional `SENTRY_AUTH_TOKEN`
+- Behavior:
+  - Builds the `playInternal` Android release profile.
+  - When `submit_after_build` is enabled, writes the Play service-account JSON at runtime and auto-submits with the `internal` EAS submit profile.
+  - Still depends on the one-time Play Console first-upload prerequisite and the Play Console release permission already documented in the runbooks.
 
 iOS release flow remains deferred and is not part of this runtime/release slice.
 

@@ -1,0 +1,83 @@
+﻿name: Android Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      submit_after_build:
+        description: Auto-submit the release build to Google Play Internal Testing after the EAS build completes.
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-submit:
+    runs-on: ubuntu-latest
+    environment: deployment
+    timeout-minutes: 120
+
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/mobile
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.15.0'
+          cache: npm
+          cache-dependency-path: apps/mobile/package-lock.json
+
+      - name: Install mobile dependencies
+        run: npm ci
+
+      - name: Prepare Play service account key
+        if: ${{ inputs.submit_after_build }}
+        env:
+          GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_JSON }}
+        run: |
+          if [ -z "${GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_JSON}" ]; then
+            echo "GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_JSON is required when submit_after_build is enabled."
+            exit 1
+          fi
+
+          mkdir -p credentials
+          printf '%s' "${GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_JSON}" > credentials/google-play-service-account.json
+
+      - name: Build release artifact
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          NODE_OPTIONS: --dns-result-order=ipv4first
+        run: |
+          if [ -z "${EXPO_TOKEN}" ]; then
+            echo "EXPO_TOKEN is required for EAS release builds."
+            exit 1
+          fi
+
+          build_args=(
+            eas-cli
+            build
+            --platform
+            android
+            --profile
+            playInternal
+            --non-interactive
+            --wait
+          )
+
+          if [ "${{ inputs.submit_after_build }}" = "true" ]; then
+            build_args+=(--auto-submit-with-profile internal)
+          fi
+
+          npx --yes "${build_args[@]}"

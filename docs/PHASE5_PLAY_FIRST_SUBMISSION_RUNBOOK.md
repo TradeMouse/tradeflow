@@ -1,4 +1,4 @@
-# PHASE 5 Play First Submission Runbook (Android)
+﻿# PHASE 5 Play First Submission Runbook (Android)
 
 Updated: 2026-05-27  
 Scope: One-time Google Play first manual submission prerequisite, then return to scripted EAS submit flow.
@@ -95,6 +95,20 @@ For build + submit in one command:
 $env:EXPO_TOKEN = "<expo_token>"
 C:\Users\Nick\Documents\tradeflow\tools\node-v24.15.0\npx.cmd eas-cli build --platform android --profile playInternal --auto-submit-with-profile internal --non-interactive --wait
 ```
+
+
+## GitHub Actions CI/CD path
+
+Use the GitHub Actions workflow when you want the release to build and submit from CI instead of a local shell session:
+
+1. Open `.github/workflows/android-release.yml` in the repository.
+2. Run it with `workflow_dispatch` and keep `submit_after_build` enabled for the normal release path.
+3. Make sure the `deployment` environment provides these secrets:
+   - `EXPO_TOKEN`
+   - `GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_JSON`
+   - optional `SENTRY_AUTH_TOKEN`
+4. The workflow writes the Play service-account JSON to `apps/mobile/credentials/google-play-service-account.json` at runtime, then runs the existing EAS build profile `playInternal` and auto-submits with the `internal` submit profile.
+5. The same one-time Play Console first-upload prerequisite still applies, along with the Play Console release permission that the submit service account needs.
 
 ## Expected success signal
 
