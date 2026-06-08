@@ -7,11 +7,17 @@
       "distribution": "internal",
       "android": {
         "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_TRADEFLOW_MANAGED_BASE_URL": "https://api.tradeflow-llc.com"
       }
     },
     "playInternal": {
       "android": {
         "buildType": "app-bundle"
+      },
+      "env": {
+        "EXPO_PUBLIC_TRADEFLOW_MANAGED_BASE_URL": "https://api.tradeflow-llc.com"
       }
     }
   },

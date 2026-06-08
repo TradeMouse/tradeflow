@@ -10,9 +10,12 @@ import { sanitizeString } from "../utils/sanitize.js";
 import { normalizeSessionAuth } from "../utils/session-auth.js";
 
 const STORAGE_KEY = "tradeflow_mobile_backend_config_v1";
-const DEFAULT_RUNTIME_MANAGED_BASE_URL = Platform.OS === "android"
-  ? "http://10.0.2.2:4180"
-  : DEFAULT_BACKEND_POLICY.managedBaseUrl;
+const EXPO_MANAGED_BASE_URL = sanitizeString(process.env.EXPO_PUBLIC_TRADEFLOW_MANAGED_BASE_URL, "");
+const DEFAULT_RUNTIME_MANAGED_BASE_URL = EXPO_MANAGED_BASE_URL || (
+  Platform.OS === "android"
+    ? "http://10.0.2.2:4180"
+    : DEFAULT_BACKEND_POLICY.managedBaseUrl
+);
 const DEFAULT_RUNTIME_POLICY = {
   ...DEFAULT_BACKEND_POLICY,
   managedBaseUrl: DEFAULT_RUNTIME_MANAGED_BASE_URL

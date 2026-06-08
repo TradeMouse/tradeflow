@@ -16,6 +16,11 @@ This folder now contains a practical Expo + React Native baseline wired to exist
   - `draft -> recording_added -> transcribing -> extracting -> ready_for_review`
   - `POST /api/providers/transcribe` + `POST /api/providers/extract`
 
+## Release backend config
+
+- Release builds inject `EXPO_PUBLIC_TRADEFLOW_MANAGED_BASE_URL` via `apps/mobile/eas.json`, so the app opens against the hosted backend by default.
+- Local Android development still rewrites loopback URLs to the emulator host (`http://10.0.2.2:4180`).
+- If you need a different backend, override the env var at build time or use the Backend Config screen's enterprise custom profile.
 ## Not implemented yet (intentional)
 
 - Authentication UX beyond direct token entry
