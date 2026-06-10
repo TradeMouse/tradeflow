@@ -979,6 +979,37 @@ test("mobile client signInWithAccessCode rejects invalid session payloads", asyn
   }
 });
 
+test("mobile client preserves backend error payload details", async () => {
+  const client = createTradeflowClient({
+    baseUrl: "https://backend.test",
+    authToken: "token-mobile",
+    orgId: "org-mobile"
+  });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () =>
+    createJsonResponse(503, {
+      error: "Provider request failed",
+      detail: "deepgram_http_400"
+    });
+
+  try {
+    await assert.rejects(
+      async () => client.listJobs(),
+      (error) => {
+        assert.equal(error.name, "ApiError");
+        assert.equal(error.status, 503);
+        assert.equal(error.responseDetail, "deepgram_http_400");
+        assert.equal(error.responsePayload?.detail, "deepgram_http_400");
+        assert.equal(error.responsePayload?.error, "Provider request failed");
+        return true;
+      }
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("mobile client refreshes session token once on 401 and retries request", async () => {
   const requests = [];
   const sessionUpdates = [];

@@ -55,6 +55,15 @@ export function toUserFacingErrorMessage(error, { context = "default" } = {}) {
     return "Some required details are missing. Review and try again.";
   }
 
+  if (context === "voice_capture" && (status === 502 || status === 503)) {
+    const voiceFailureDetail = resolveVoiceFailureDetail(error, rawMessage);
+    if (voiceFailureDetail) {
+      return `Voice processing failed: ${voiceFailureDetail}. Please retry.`;
+    }
+
+    return defaultMessage;
+  }
+
   if (status === 400) {
     if (rawMessage.includes("backend url") || rawMessage.includes("http or https") || rawMessage.includes("insecure")) {
       return "Connection settings look invalid. Open Settings and try again.";
@@ -78,6 +87,7 @@ export function logUiError(context, error) {
     name: normalize(error?.name),
     status: Number.isFinite(Number(error?.status)) ? Number(error.status) : null,
     message: summarizeErrorMessage(error?.message),
+    responseDetail: summarizeErrorMessage(error?.responseDetail || error?.responsePayload?.detail || error?.responsePayload?.error),
     hasApprovedJob: Boolean(error?.approvedJob)
   };
   console.warn(`[tradeflow-mobile][${context}]`, details);
@@ -103,6 +113,45 @@ function isNetworkLikeError(error, messageLower) {
 
 function normalize(value) {
   return typeof value === "string" ? value.trim() : "";
+}
+
+function resolveVoiceFailureDetail(error, rawMessage) {
+  const candidates = [
+    error?.responseDetail,
+    error?.responsePayload?.detail,
+    error?.responsePayload?.error,
+    error?.message
+  ];
+
+  for (const candidate of candidates) {
+    const detail = summarizeErrorMessage(candidate);
+    if (isUsefulVoiceFailureDetail(detail, rawMessage)) {
+      return detail;
+    }
+  }
+
+  return "";
+}
+
+function isUsefulVoiceFailureDetail(detail, rawMessage) {
+  const normalized = normalize(detail).toLowerCase();
+  if (!normalized) {
+    return false;
+  }
+
+  if (normalized === "provider request failed") {
+    return false;
+  }
+
+  if (normalized === `request failed (${normalized.match(/\d+/)?.[0] || ""})`) {
+    return false;
+  }
+
+  if (normalized === rawMessage && (normalized === "service is temporarily unavailable. please retry." || normalized === "voice processing is temporarily unavailable. please retry.")) {
+    return false;
+  }
+
+  return true;
 }
 
 function summarizeErrorMessage(value) {

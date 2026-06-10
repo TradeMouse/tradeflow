@@ -4,11 +4,13 @@ import { normalizeSessionAuth } from "../utils/session-auth.js";
 import { recordApiBreadcrumb } from "../telemetry/crash-reporting.js";
 
 class ApiError extends Error {
-  constructor(message, status) {
+  constructor(message, status, { responsePayload = null, responseDetail = "" } = {}) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.approvedJob = null;
+    this.responsePayload = responsePayload;
+    this.responseDetail = sanitizeString(responseDetail, "");
   }
 }
 
@@ -188,7 +190,10 @@ export function createTradeflowClient(config) {
           authTokenOverride: sanitizeString(sessionAuth?.accessToken, "")
         });
       }
-      throw new ApiError(resolveErrorMessage(payload, response.status), response.status);
+      throw new ApiError(resolveErrorMessage(payload, response.status), response.status, {
+        responsePayload: payload,
+        responseDetail: resolveResponseDetail(payload)
+      });
     }
 
     return payload;
@@ -737,6 +742,20 @@ function resolveErrorMessage(payload, status) {
   }
 
   return `Request failed (${status})`;
+}
+
+function resolveResponseDetail(payload) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return "";
+  }
+
+  const detail = sanitizeString(payload.detail, "");
+  if (detail) {
+    return detail;
+  }
+
+  const error = sanitizeString(payload.error, "");
+  return error || "";
 }
 
 async function safeJson(response) {

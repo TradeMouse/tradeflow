@@ -33,6 +33,34 @@ test("maps network-like errors without backend internals", () => {
   assert.equal(message.toLowerCase().includes("internal endpoint"), false);
 });
 
+test("surfaces sanitized backend detail for voice capture provider failures", () => {
+  const message = toUserFacingErrorMessage(
+    {
+      name: "ApiError",
+      status: 503,
+      message: "Provider request failed",
+      responseDetail: "deepgram_http_400"
+    },
+    { context: "voice_capture" }
+  );
+
+  assert.equal(message, "Voice processing failed: deepgram_http_400. Please retry.");
+});
+
+test("falls back to generic voice capture message when backend detail is not useful", () => {
+  const message = toUserFacingErrorMessage(
+    {
+      name: "ApiError",
+      status: 503,
+      message: "Provider request failed",
+      responseDetail: "Provider request failed"
+    },
+    { context: "voice_capture" }
+  );
+
+  assert.equal(message, "Voice processing is temporarily unavailable. Please retry.");
+});
+
 test("falls back to context default for uncategorized errors", () => {
   const message = toUserFacingErrorMessage(
     { name: "Error", message: "Unexpected runtime branch", status: NaN },
