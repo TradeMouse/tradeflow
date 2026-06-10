@@ -46,6 +46,39 @@ test("provider pipeline maps Deepgram response into validated transcript", async
   assert.equal(calls[0].init.headers["Content-Type"], "audio/wav");
 });
 
+test("provider pipeline normalizes m4a transcription mime type to audio/mp4", async () => {
+  const calls = [];
+  const pipeline = createProviderPipeline({
+    env: {
+      TRADEFLOW_DEEPGRAM_API_KEY: "deepgram-key"
+    },
+    fetchImpl: async (url, init = {}) => {
+      calls.push({ url, init });
+      return createJsonResponse(200, {
+        results: {
+          channels: [
+            {
+              alternatives: [
+                { transcript: "repaired outdoor faucet and tested pressure" }
+              ]
+            }
+          ]
+        }
+      });
+    }
+  });
+
+  const result = await pipeline.transcribe({
+    audioBase64: Buffer.from("fake-audio-bytes").toString("base64"),
+    mimeType: "audio/m4a"
+  });
+
+  assert.equal(result.meta.usedFallback, false);
+  assert.equal(result.meta.source, "provider");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].init.headers["Content-Type"], "audio/mp4");
+});
+
 test("provider pipeline accepts custom https Deepgram URL", async () => {
   const calls = [];
   const pipeline = createProviderPipeline({

@@ -674,7 +674,12 @@ function sanitizeMimeType(value) {
     return "";
   }
 
-  return normalized.toLowerCase();
+  const mimeType = normalized.toLowerCase();
+  if (mimeType === "audio/m4a" || mimeType === "audio/x-m4a") {
+    return "audio/mp4";
+  }
+
+  return mimeType;
 }
 
 function normalizeFallbackJob(job, transcript) {
