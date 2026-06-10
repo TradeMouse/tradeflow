@@ -1,12 +1,12 @@
 ﻿# PHASE 5 Play First Submission Runbook (Android)
 
 Updated: 2026-05-27  
-Scope: One-time Google Play first manual submission prerequisite, then return to scripted EAS submit flow.
+Scope: Historical record of the one-time Google Play first manual submission prerequisite. The prerequisite is complete; scripted EAS submit flow is now active.
 
 ## Why this exists
 
 Google Play requires one manual first app submission before API-based submission can succeed.  
-Current status: EAS build + submit automation is configured, but automated submit is blocked until this one-time manual step is complete.
+Current status: EAS build + submit automation is configured, and the one-time manual step has already been completed.
 
 ## Inputs
 
@@ -78,6 +78,8 @@ This command is documented as the next build-only path; it is not executed by th
 3. Go to Internal testing and create a release.
 4. Upload the AAB manually (download it from the Expo artifact URL above if needed).
 5. Save and roll out the internal release.
+
+These manual steps are kept for reference only. The first-upload prerequisite is already complete in the current project state.
 6. Wait for Play processing to complete.
 
 ## Resume automated submit after manual first release
@@ -108,7 +110,7 @@ Use the GitHub Actions workflow when you want the release to build and submit fr
    - `GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_JSON`
    - optional `SENTRY_AUTH_TOKEN`
 4. The workflow writes the Play service-account JSON to `apps/mobile/credentials/google-play-service-account.json` at runtime, then runs the existing EAS build profile `playInternal` and auto-submits with the `internal` submit profile.
-5. The same one-time Play Console first-upload prerequisite still applies, along with the Play Console release permission that the submit service account needs.
+5. The first-upload prerequisite is already satisfied; the remaining Play Console requirement is the release permission that the submit service account needs.
 
 ## Expected success signal
 

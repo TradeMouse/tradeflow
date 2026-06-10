@@ -159,11 +159,11 @@ As of 2026-06-10:
 - CI baseline is in place with lint/typecheck/test/coverage and split backend/mobile/provider jobs.
 - Reliability and security hardening slices are implemented, including metrics gates and runbooks.
 - Backend deployment is live behind Caddy on `api.tradeflow-llc.com` for Android release builds and release QA.
+- Google Play first-manual-upload prerequisite is complete, and the Android internal build/release path is unblocked.
 - Android voice capture compatibility is aligned end-to-end: the mobile client and backend both normalize `.m4a` recordings to `audio/mp4` before transcription.
 
 ## What Still Needs To Be Done
 
-- Complete Google Play first-manual-upload requirement, then rerun automated submit flow.
 - Continue reliability operations cadence (scheduled metrics snapshots + trend review).
 - Capture any remaining follow-up runtime evidence where noted in phase reports.
 - Re-open iOS scope after Android rollout/release stabilization (currently deferred by plan).
