@@ -2,7 +2,7 @@
   "expo": {
     "name": "Tradeflow",
     "slug": "tradeflow",
-    "version": "0.2.2",
+    "version": "0.2.3",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "splash": {
@@ -32,7 +32,7 @@
     },
     "android": {
       "package": "com.tradeflow.mobile",
-      "versionCode": 2.10,
+      "versionCode": 3,
       "permissions": [
         "android.permission.RECORD_AUDIO",
         "android.permission.CAMERA"
