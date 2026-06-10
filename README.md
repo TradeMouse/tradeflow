@@ -17,7 +17,7 @@ It helps a worker capture job details quickly, turn voice notes into an editable
 ## Current Architecture
 
 - `apps/mobile/`: React Native/Expo Android client.
-- `apps/backend/`: Node backend APIs for auth, jobs, media, providers, and observability.
+- `apps/backend/`: Node backend APIs for auth, jobs, media, providers, observability, and hosted deployment.
 - `apps/web/`: browser demo/client shell.
 - `packages/core/`: shared domain model and use-cases used across clients.
 - `tests/`: backend, mobile, provider-contract, persistence, and reliability coverage.
@@ -32,12 +32,15 @@ flowchart LR
   Web["apps/web (browser client)"]
   Core["packages/core (domain + use-cases)"]
   Backend["apps/backend (Node API + orchestration)"]
+  Hosted["GCP VM + Caddy\napi.tradeflow-llc.com"]
   Providers["Provider APIs (Deepgram + OpenAI)"]
   Storage["Backend storage (snapshot/journal)"]
   Metrics["Observability (/metrics, logs, reliability reports)"]
 
   Mobile --> Backend
   Web --> Backend
+  Mobile --> Hosted
+  Hosted --> Backend
   Mobile -. imports .-> Core
   Web -. imports .-> Core
   Backend --> Providers
@@ -50,11 +53,11 @@ flowchart LR
 ```mermaid
 flowchart TD
   A["Create quick draft"] --> B["Capture voice + optional photos"]
-  B --> C["Upload media (POST /api/media)"]
-  C --> D["Set status: recording_added -> transcribing"]
-  D --> E["Transcribe (POST /api/providers/transcribe)"]
+  B --> C["Upload media to backend (POST /api/media)"]
+  C --> D["Backend persists staged job and delivery metadata"]
+  D --> E["Normalize voice audio and transcribe (POST /api/providers/transcribe)"]
   E --> F["Set status: extracting"]
-  F --> G["Extract structure (POST /api/providers/extract)"]
+  F --> G["Extract structure with provider schema validation (POST /api/providers/extract)"]
   G --> H["Persist editable review draft"]
   H --> I["Approve (PUT /api/jobs/:id)"]
   I --> J["Send (POST /api/jobs/:id/send)"]
@@ -98,6 +101,7 @@ flowchart TD
 
 - Transcription: Deepgram path with validated output contract and deterministic fallback behavior.
 - Extraction: OpenAI structured output path with schema normalization and guarded fallback behavior.
+- Android audio captures are normalized server-side so `.m4a` uploads are treated as `audio/mp4` before transcription.
 - Strict provider controls:
   - `TRADEFLOW_PROVIDER_STRICT_MODE`
   - `TRADEFLOW_PROVIDER_URL_STRICT_MODE`
@@ -121,6 +125,7 @@ flowchart TD
 - Mobile queue persists pending operations for retry.
 - Backoff/retry logic is implemented with conflict visibility and clear-conflict actions.
 - Queue/auth context protections are implemented for Android-first rollout scope.
+- Release builds default to the hosted backend URL `https://api.tradeflow-llc.com`; the Android emulator can still use the local backend path during development.
 
 ### Observability and operations
 
@@ -144,7 +149,7 @@ flowchart TD
 
 ## What We Have Completed
 
-As of 2026-05-27:
+As of 2026-06-10:
 
 - Phase 0-1: platform scaffolding + shared core extraction completed.
 - Phase 2: backend authority completed (auth/org scoping, durable persistence modes, strict readiness gates).
@@ -153,6 +158,8 @@ As of 2026-05-27:
 - Phase 5 Slices A-F: Android-first product hardening completed (plain-language UX, guided setup flow, quick-draft editing, session auth, offline queue/conflict controls, admin profile controls).
 - CI baseline is in place with lint/typecheck/test/coverage and split backend/mobile/provider jobs.
 - Reliability and security hardening slices are implemented, including metrics gates and runbooks.
+- Backend deployment is live behind Caddy on `api.tradeflow-llc.com` for Android release builds and release QA.
+- Android voice capture compatibility is aligned end-to-end: the mobile client and backend both normalize `.m4a` recordings to `audio/mp4` before transcription.
 
 ## What Still Needs To Be Done
 
