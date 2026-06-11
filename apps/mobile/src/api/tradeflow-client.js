@@ -1,4 +1,4 @@
-import { sanitizeString } from "../utils/sanitize.js";
+﻿import { sanitizeString } from "../utils/sanitize.js";
 
 import { normalizeSessionAuth } from "../utils/session-auth.js";
 import { recordApiBreadcrumb } from "../telemetry/crash-reporting.js";
@@ -693,7 +693,8 @@ function resolveDeliveryTarget(job) {
 function buildSendIdempotencyKey(job, message) {
   const jobId = sanitizeString(job?.id, "job");
   const text = sanitizeString(message, "");
-  return `mobile-send-${jobId}-${hashString(`${jobId}|${text}`)}`;
+  const requestId = buildClientRequestId();
+  return `mobile-send-${jobId}-${hashString(`${jobId}|${text}|${requestId}`)}`;
 }
 
 function hashString(value) {
@@ -851,3 +852,4 @@ function asApprovedSendError(error, approvedJob) {
   wrapped.approvedJob = approvedJob;
   return wrapped;
 }
+

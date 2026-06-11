@@ -82,7 +82,7 @@ All `/api/jobs*`, `/api/providers/*`, and `/metrics` endpoints require auth + or
 
 Send endpoint notes:
 
-- `POST /api/jobs/:id/send` records outbound delivery metadata on the job.
+- `POST /api/jobs/:id/send` sends via Twilio SMS when the job has a phone number and via Resend email when the job only has an email address, then records outbound delivery metadata on the job.
 - Supports idempotent replay via request header `Idempotency-Key` or payload `idempotencyKey`.
 
 ## Persistence
@@ -109,8 +109,8 @@ Durability hardening:
 
 Readiness endpoints:
 
-- `GET /health` remains a compatibility/status endpoint and always responds `200`; it now includes persistence metadata plus `providerReadiness` details.
-- `GET /health/ready` is the strict readiness probe: it returns `503` when strict persistence mode is on and durability is degraded, or when provider strict mode is enabled and provider configuration is not ready; it returns `200` otherwise.
+- `GET /health` remains a compatibility/status endpoint and always responds `200`; it now includes persistence metadata plus `providerReadiness` and `deliveryReadiness` details.
+- `GET /health/ready` is the strict readiness probe: it returns `503` when strict persistence mode is on and durability is degraded, or when provider strict mode or delivery strict mode is enabled and the relevant configuration is not ready; it returns `200` otherwise.
 
 Observability endpoints and headers:
 
@@ -272,6 +272,16 @@ See `docs/PHASE3_PROVIDER_SLO.md` for current SLO/error-budget policy.
 - `TRADEFLOW_PROVIDER_URL_STRICT_MODE` (optional, default `true`; set `false` only for controlled local debugging)
 - `TRADEFLOW_PROVIDER_ALLOW_LOCALHOST_HTTP` (optional, default `true`; set `false` outside local development)
 - `TRADEFLOW_PROVIDER_ALLOWED_HOSTS` (optional allowlist of approved provider hosts; comma/space/newline separated)
+- `TRADEFLOW_DELIVERY_STRICT_MODE` (optional, default `false`; set `true` for fail-closed Twilio/Resend delivery behavior when provider configuration is missing)
+- `TRADEFLOW_SMS_TWILIO_ACCOUNT_SID` (Twilio account SID for SMS sends)
+- `TRADEFLOW_SMS_TWILIO_AUTH_TOKEN` (Twilio auth token for SMS sends)
+- `TRADEFLOW_SMS_TWILIO_FROM_NUMBER` (Twilio sender number in E.164 format)
+- `TRADEFLOW_SMS_TWILIO_URL` (optional, default `https://api.twilio.com/2010-04-01/Accounts/<ACCOUNT_SID>/Messages.json`)
+- `TRADEFLOW_SMS_TWILIO_TIMEOUT_MS` (optional, default `20000`)
+- `TRADEFLOW_EMAIL_RESEND_API_KEY` (Resend API key for email sends)
+- `TRADEFLOW_EMAIL_RESEND_FROM_ADDRESS` (verified Resend sender address)
+- `TRADEFLOW_EMAIL_RESEND_URL` (optional, default `https://api.resend.com/emails`)
+- `TRADEFLOW_EMAIL_RESEND_TIMEOUT_MS` (optional, default `20000`)
 - `TRADEFLOW_BACKEND_PERSISTENCE_STRICT_MODE` (optional, default `false`; set `true` for fail-closed backend writes when durable persistence is degraded)
 - `TRADEFLOW_BACKEND_PORT`
 - `TRADEFLOW_BACKEND_DATA_FILE`

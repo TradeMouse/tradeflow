@@ -1,4 +1,4 @@
-import test from "node:test";
+﻿import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -547,7 +547,12 @@ test("send endpoint persists delivery metadata on the job record", async () => {
     assert.equal(body.delivery?.attemptCount, 1);
     assert.equal(Array.isArray(body.delivery?.attempts), true);
     assert.equal(body.delivery?.attempts?.length, 1);
+    assert.equal(body.delivery?.provider, "simulated");
+    assert.equal(body.delivery?.providerStatusCode, 200);
+    assert.equal(body.delivery?.providerStatus, "sent");
+    assert.match(body.delivery?.providerMessageId || "", /^sim_/);
     assert.equal(body.delivery?.attempts?.[0]?.idempotencyKey, "send-happy-key-1");
+    assert.equal(body.delivery?.attempts?.[0]?.provider, "simulated");
     assert.equal(body.persistence?.persisted, true);
 
     const findResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(job.id)}`, {
@@ -609,6 +614,8 @@ test("send endpoint is idempotent for repeated requests with the same key", asyn
     assert.equal(replayBody.delivery?.attemptCount, 1);
     assert.equal(replayBody.delivery?.attempts?.length, 1);
     assert.equal(replayBody.delivery?.attempts?.[0]?.attemptId, firstAttemptId);
+    assert.equal(replayBody.delivery?.provider, "simulated");
+    assert.equal(replayBody.delivery?.providerStatusCode, 200);
     assert.equal(replayBody.delivery?.channel, "sms");
     assert.equal(replayBody.delivery?.recipient, "+15550004444");
     assert.equal(replayBody.delivery?.message, "First send body should win.");
@@ -2257,3 +2264,4 @@ test("backend persists jobs durably across restarts with no temporary file leaka
     await secondBackend.stop();
   }
 });
+

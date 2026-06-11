@@ -1,9 +1,10 @@
-import { createServer } from "node:http";
+﻿import { createServer } from "node:http";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createProviderPipeline, ProviderRequestError } from "./provider-pipeline.js";
+import { createDeliveryPipeline } from "./delivery-pipeline.js";
 import { createBackendObservability, inferRoutePattern } from "./observability.js";
 import { JournalBackedJobStore } from "./storage/journal-backed-job-store.js";
 import {
@@ -83,6 +84,7 @@ const sessionStore = createSessionStore({
   refreshTtlMs: sessionRefreshTtlMs
 });
 const providerPipeline = createProviderPipeline({ env: process.env, fetchImpl: globalThis.fetch });
+const deliveryPipeline = createDeliveryPipeline({ env: process.env, fetchImpl: globalThis.fetch });
 const providerRequestLimiter = createProviderRequestLimiter({
   maxRequests: readProviderRateLimit(process.env.TRADEFLOW_PROVIDER_RATE_LIMIT_REQUESTS, 20, {
     min: 1,
@@ -122,33 +124,37 @@ const server = createServer(async (request, response) => {
     if (request.method === "GET" && url.pathname === "/health/ready") {
       const readiness = await getStore().getReadinessStatus();
       const providerReadiness = providerPipeline.getReadinessSnapshot();
+      const deliveryReadiness = deliveryPipeline.getReadinessSnapshot();
       const persistenceReady = !persistenceStrictMode || readiness.persistence.persisted;
       const providerReady = !providerReadiness.strictMode || providerReadiness.ready;
-      const ready = persistenceReady && providerReady;
+      const deliveryReady = !deliveryReadiness.strictMode || deliveryReadiness.ready;
+      const ready = persistenceReady && providerReady && deliveryReady;
       writeJson(response, ready ? 200 : 503, {
         ready,
         service: "tradeflow-backend",
         time: new Date().toISOString(),
         persistenceStrictMode,
         persistence: readiness.persistence,
-        providerReadiness
+        providerReadiness,
+        deliveryReadiness
       });
       return;
     }
 
     if (request.method === "GET" && url.pathname === "/health") {
       const providerReadiness = providerPipeline.getReadinessSnapshot();
+      const deliveryReadiness = deliveryPipeline.getReadinessSnapshot();
       writeJson(response, 200, {
         ok: true,
         service: "tradeflow-backend",
         time: new Date().toISOString(),
         persistenceStrictMode,
         persistence: getStore().getPersistenceSnapshot(),
-        providerReadiness
+        providerReadiness,
+        deliveryReadiness
       });
       return;
     }
-
     if (url.pathname === "/api/auth/sign-in" || url.pathname === "/api/auth/session/sign-in") {
       if (request.method !== "POST") {
         writeJson(response, 405, { error: "Method not allowed" });
@@ -376,7 +382,8 @@ const server = createServer(async (request, response) => {
       await handleJobSendRequest(request, response, {
         orgId: orgResolution.orgId,
         jobId: jobSendId,
-        requestContext
+        requestContext,
+        deliveryPipeline
       });
       return;
     }
@@ -694,7 +701,7 @@ async function handleMediaReadRequest(response, { orgId, mediaFileName }) {
   response.end(content);
 }
 
-async function handleJobSendRequest(request, response, { orgId, jobId, requestContext }) {
+async function handleJobSendRequest(request, response, { orgId, jobId, requestContext, deliveryPipeline }) {
   let payload;
   try {
     payload = await readJsonBody(request);
@@ -740,9 +747,10 @@ async function handleJobSendRequest(request, response, { orgId, jobId, requestCo
   const existingDelivery = normalizeDelivery(lookupResult.job.delivery);
   const existingAttempt = findDeliveryAttemptByIdempotencyKey(existingDelivery?.attempts, idempotencyKey);
   if (existingAttempt) {
-    observability.recordSendCall({ success: true, replayed: true });
+    const replayStatus = resolveDeliveryAttemptResponseStatus(existingAttempt);
+    observability.recordSendCall({ success: replayStatus < 400, replayed: true });
 
-    writeJson(response, 200, {
+    const replayBody = {
       job: lookupResult.job,
       delivery: lookupResult.job.delivery || null,
       idempotency: {
@@ -750,12 +758,29 @@ async function handleJobSendRequest(request, response, { orgId, jobId, requestCo
         replayed: true
       },
       persistence: lookupResult.persistence
-    });
+    };
+    if (replayStatus >= 400) {
+      replayBody.error = sanitizeString(existingAttempt.error || existingAttempt.lastError, 512) || "Delivery send failed";
+    }
+
+    writeJson(response, replayStatus, replayBody);
     return;
   }
 
   const now = new Date().toISOString();
   const existingAttempts = Array.isArray(existingDelivery?.attempts) ? existingDelivery.attempts : [];
+  const providerResult = await safeSendDelivery(deliveryPipeline, {
+    channel,
+    recipient,
+    message,
+    job: lookupResult.job,
+    idempotencyKey
+  });
+  const attemptStatus = providerResult.ok ? "sent" : "failed";
+  const providerStatusCode = sanitizePositiveInteger(providerResult.statusCode) || (providerResult.ok ? 200 : 502);
+  const providerStatus = sanitizeString(providerResult.providerStatus, 64) || (providerResult.ok ? "sent" : "failed");
+  const providerMessageId = sanitizeString(providerResult.providerMessageId, 256) || "";
+  const providerError = providerResult.ok ? "" : sanitizeString(providerResult.error, 512) || "Delivery send failed";
   const nextAttempt = {
     idempotencyKey,
     attemptId: createDeliveryAttemptId(jobId, idempotencyKey),
@@ -764,19 +789,29 @@ async function handleJobSendRequest(request, response, { orgId, jobId, requestCo
     channel,
     recipient,
     message,
-    status: "sent",
-    provider: "simulated"
+    status: attemptStatus,
+    provider: sanitizeString(providerResult.provider, 64) || "simulated",
+    providerStatusCode,
+    providerStatus,
+    providerMessageId,
+    error: providerError,
+    lastError: providerError
   };
-  const firstAttemptAt = existingDelivery?.firstAttemptAt || now;
   const nextDelivery = {
     channel,
     recipient,
     message,
-    status: "sent",
+    status: attemptStatus,
     idempotencyKey,
     attemptCount: existingAttempts.length + 1,
-    firstAttemptAt,
+    firstAttemptAt: existingDelivery?.firstAttemptAt || now,
     lastAttemptAt: now,
+    provider: sanitizeString(providerResult.provider, 64) || "simulated",
+    providerStatusCode,
+    providerStatus,
+    providerMessageId,
+    error: providerError,
+    lastError: providerError,
     attempts: [...existingAttempts, nextAttempt]
   };
 
@@ -797,12 +832,31 @@ async function handleJobSendRequest(request, response, { orgId, jobId, requestCo
 
     writeJson(response, saveResult.status, {
       error: saveResult.error,
+      delivery: nextDelivery,
+      idempotency: {
+        key: idempotencyKey,
+        replayed: false
+      },
       persistence: saveResult.persistence
     });
     return;
   }
 
-  observability.recordSendCall({ success: true, replayed: false });
+  observability.recordSendCall({ success: providerResult.ok, replayed: false });
+
+  if (!providerResult.ok) {
+    writeJson(response, providerStatusCode, {
+      error: providerError,
+      job: saveResult.job,
+      delivery: saveResult.job.delivery || nextDelivery,
+      idempotency: {
+        key: idempotencyKey,
+        replayed: false
+      },
+      persistence: saveResult.persistence
+    });
+    return;
+  }
 
   writeJson(response, 200, {
     job: saveResult.job,
@@ -813,6 +867,22 @@ async function handleJobSendRequest(request, response, { orgId, jobId, requestCo
     },
     persistence: saveResult.persistence
   });
+}
+
+function safeSendDelivery(deliveryPipeline, request) {
+  if (!deliveryPipeline || typeof deliveryPipeline.send !== "function") {
+    return Promise.resolve({
+      ok: false,
+      provider: request.channel === "sms" ? "twilio" : request.channel === "email" ? "resend" : "simulated",
+      channel: request.channel,
+      statusCode: 503,
+      error: "Delivery pipeline is unavailable",
+      providerStatus: "unavailable",
+      providerMessageId: ""
+    });
+  }
+
+  return deliveryPipeline.send(request);
 }
 
 function handleProviderError(response, error) {
@@ -1713,6 +1783,15 @@ function findDeliveryAttemptByIdempotencyKey(attempts, idempotencyKey) {
   return null;
 }
 
+function resolveDeliveryAttemptResponseStatus(attempt) {
+  const status = (sanitizeString(attempt?.status, 64) || "").toLowerCase();
+  if (status === "failed") {
+    return sanitizePositiveInteger(attempt?.providerStatusCode) || 502;
+  }
+
+  return 200;
+}
+
 function normalizeJob(rawJob) {
   if (!rawJob || typeof rawJob !== "object") {
     return null;
@@ -1859,22 +1938,54 @@ function normalizeDelivery(value) {
   }
 
   const attempts = normalizeDeliveryAttempts(value.attempts);
+  const latestAttempt = attempts[attempts.length - 1] || null;
   const firstAttemptAt =
     sanitizeString(value.firstAttemptAt, 64) || sanitizeString(attempts[0]?.attemptedAt, 64) || "";
   const lastAttemptAt =
     sanitizeString(value.lastAttemptAt, 64) ||
-    sanitizeString(attempts[attempts.length - 1]?.attemptedAt, 64) ||
+    sanitizeString(latestAttempt?.attemptedAt, 64) ||
     "";
+  const status = sanitizeString(value.status, 64) || sanitizeString(latestAttempt?.status, 64) || "sent";
+  const provider =
+    sanitizeString(value.provider, 64)
+    || sanitizeString(latestAttempt?.provider, 64)
+    || "simulated";
+  const providerStatusCode =
+    sanitizePositiveInteger(value.providerStatusCode)
+    || sanitizePositiveInteger(latestAttempt?.providerStatusCode)
+    || null;
+  const providerStatus =
+    sanitizeString(value.providerStatus, 64)
+    || sanitizeString(latestAttempt?.providerStatus, 64)
+    || (status === "failed" ? "failed" : "sent");
+  const providerMessageId =
+    sanitizeString(value.providerMessageId, 256)
+    || sanitizeString(latestAttempt?.providerMessageId, 256)
+    || "";
+  const error =
+    sanitizeString(value.error, 512)
+    || sanitizeString(latestAttempt?.error, 512)
+    || "";
+  const lastError =
+    sanitizeString(value.lastError, 512)
+    || sanitizeString(latestAttempt?.lastError, 512)
+    || error;
 
   return {
     channel,
     recipient,
     message: sanitizeString(value.message, 4_000) || "",
-    status: sanitizeString(value.status, 64) || "sent",
+    status,
     idempotencyKey: sanitizeString(value.idempotencyKey, 256) || "",
     attemptCount: attempts.length,
     firstAttemptAt,
     lastAttemptAt,
+    provider,
+    providerStatusCode,
+    providerStatus,
+    providerMessageId,
+    error,
+    lastError,
     attempts
   };
 }
@@ -1918,7 +2029,12 @@ function normalizeDeliveryAttempts(value) {
       recipient,
       message: sanitizeString(item.message, 4_000) || "",
       status,
-      provider: sanitizeString(item.provider, 64) || "simulated"
+      provider: sanitizeString(item.provider, 64) || "simulated",
+      providerStatusCode: sanitizePositiveInteger(item.providerStatusCode) || null,
+      providerStatus: sanitizeString(item.providerStatus, 64) || (status === "failed" ? "failed" : "sent"),
+      providerMessageId: sanitizeString(item.providerMessageId, 256) || "",
+      error: sanitizeString(item.error, 512) || "",
+      lastError: sanitizeString(item.lastError, 512) || sanitizeString(item.error, 512) || ""
     });
   }
 
@@ -2324,3 +2440,6 @@ function clone(value) {
 
   return JSON.parse(JSON.stringify(value));
 }
+
+
+

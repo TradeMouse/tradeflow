@@ -93,7 +93,7 @@ Current mobile sequence for draft processing:
 7. Persist extracted summary/line items/recommended follow-up and set `ready_for_review`.
 8. Finalize with approve/send flow:
    - `PUT /api/jobs/:id` (`status: approved`)
-   - `POST /api/jobs/:id/send` (delivery metadata + idempotency key where applicable)
+   - `POST /api/jobs/:id/send` (SMS when a phone number exists, otherwise email; backend stores delivery metadata + idempotency key where applicable)
 
 ### Verification
 
