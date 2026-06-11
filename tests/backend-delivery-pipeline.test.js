@@ -87,6 +87,54 @@ test("delivery pipeline sends SMS through Twilio when configured", async () => {
   assert.equal(result.statusCode, 201);
 });
 
+test("delivery pipeline sends SMS through Twilio API key auth when configured", async () => {
+  const calls = [];
+  const pipeline = createDeliveryPipeline({
+    env: {
+      TRADEFLOW_SMS_TWILIO_ACCOUNT_SID: "AC1234567890",
+      TRADEFLOW_SMS_TWILIO_API_KEY_SID: "SK1234567890",
+      TRADEFLOW_SMS_TWILIO_API_KEY_SECRET: "twilio-api-secret",
+      TRADEFLOW_SMS_TWILIO_FROM_NUMBER: "+15551234567"
+    },
+    fetchImpl: async (url, init) => {
+      calls.push({ url, init });
+      return makeJsonResponse(true, 201, {
+        sid: "SM9876543210",
+        status: "queued"
+      });
+    }
+  });
+
+  const result = await pipeline.send({
+    channel: "sms",
+    recipient: "+15550003333",
+    message: "Approved estimate attached.",
+    idempotencyKey: "sms-key-2",
+    job: { id: "job-sms-2", customer: { name: "Casey" }, tradeType: "estimate" }
+  });
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "https://api.twilio.com/2010-04-01/Accounts/AC1234567890/Messages.json");
+  assert.equal(calls[0].init.method, "POST");
+  assert.equal(
+    calls[0].init.headers.Authorization,
+    `Basic ${Buffer.from("SK1234567890:twilio-api-secret", "utf8").toString("base64")}`
+  );
+  assert.equal(calls[0].init.headers["Content-Type"], "application/x-www-form-urlencoded;charset=UTF-8");
+  assert.equal(calls[0].init.headers["X-Tradeflow-Idempotency-Key"], "sms-key-2");
+
+  const formBody = new URLSearchParams(String(calls[0].init.body));
+  assert.equal(formBody.get("From"), "+15551234567");
+  assert.equal(formBody.get("To"), "+15550003333");
+  assert.equal(formBody.get("Body"), "Approved estimate attached.");
+
+  assert.equal(result.ok, true);
+  assert.equal(result.provider, "twilio");
+  assert.equal(result.providerStatus, "queued");
+  assert.equal(result.providerMessageId, "SM9876543210");
+  assert.equal(result.statusCode, 201);
+});
+
 test("delivery pipeline sends email through Resend when configured", async () => {
   const calls = [];
   const pipeline = createDeliveryPipeline({

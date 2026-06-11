@@ -9,6 +9,8 @@ export function createDeliveryPipeline({ env = process.env, fetchImpl = globalTh
   const smsClient = createTwilioSmsClient({
     fetchImpl,
     accountSid: env.TRADEFLOW_SMS_TWILIO_ACCOUNT_SID,
+    apiKeySid: env.TRADEFLOW_SMS_TWILIO_API_KEY_SID,
+    apiKeySecret: env.TRADEFLOW_SMS_TWILIO_API_KEY_SECRET,
     authToken: env.TRADEFLOW_SMS_TWILIO_AUTH_TOKEN,
     fromNumber: env.TRADEFLOW_SMS_TWILIO_FROM_NUMBER,
     url: env.TRADEFLOW_SMS_TWILIO_URL,
@@ -139,6 +141,8 @@ export function createDeliveryPipeline({ env = process.env, fetchImpl = globalTh
 function createTwilioSmsClient({
   fetchImpl,
   accountSid,
+  apiKeySid,
+  apiKeySecret,
   authToken,
   fromNumber,
   url,
@@ -149,15 +153,21 @@ function createTwilioSmsClient({
   }
 
   const normalizedAccountSid = sanitizeString(accountSid, 128) || "";
+  const normalizedApiKeySid = sanitizeString(apiKeySid, 128) || "";
+  const normalizedApiKeySecret = sanitizeString(apiKeySecret, 256) || "";
   const normalizedAuthToken = sanitizeString(authToken, 256) || "";
   const normalizedFromNumber = sanitizeString(fromNumber, 64) || "";
-  if (!normalizedAccountSid || !normalizedAuthToken || !normalizedFromNumber) {
+  const hasApiKeyAuth = Boolean(normalizedApiKeySid && normalizedApiKeySecret);
+  const hasAuthToken = Boolean(normalizedAuthToken);
+  if (!normalizedAccountSid || !normalizedFromNumber || (!hasApiKeyAuth && !hasAuthToken)) {
     return null;
   }
 
   const endpoint = sanitizeString(url, 2_000) || `${TWILIO_DEFAULT_URL}/${normalizedAccountSid}/Messages.json`;
   const timeout = parseTimeout(timeoutMs, DEFAULT_TIMEOUT_MS);
-  const basicAuthToken = Buffer.from(`${normalizedAccountSid}:${normalizedAuthToken}`, "utf8").toString("base64");
+  const basicAuthUsername = hasApiKeyAuth ? normalizedApiKeySid : normalizedAccountSid;
+  const basicAuthPassword = hasApiKeyAuth ? normalizedApiKeySecret : normalizedAuthToken;
+  const basicAuthToken = Buffer.from(`${basicAuthUsername}:${basicAuthPassword}`, "utf8").toString("base64");
 
   return {
     async send({ recipient, message, idempotencyKey }) {
