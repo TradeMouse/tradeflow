@@ -46,6 +46,66 @@ test("provider pipeline maps Deepgram response into validated transcript", async
   assert.equal(calls[0].init.headers["Content-Type"], "audio/wav");
 });
 
+test("provider pipeline defaults Deepgram language to en when unset", async () => {
+  const calls = [];
+  const pipeline = createProviderPipeline({
+    env: {
+      TRADEFLOW_DEEPGRAM_API_KEY: "deepgram-key"
+    },
+    fetchImpl: async (url, init = {}) => {
+      calls.push({ url, init });
+      return createJsonResponse(200, {
+        results: {
+          channels: [
+            {
+              alternatives: [
+                { transcript: "transcribed speech" }
+              ]
+            }
+          ]
+        }
+      });
+    }
+  });
+
+  const result = await pipeline.transcribe({
+    audioBase64: Buffer.from("fake-audio-bytes").toString("base64"),
+    mimeType: "audio/wav"
+  });
+
+  assert.equal(result.transcript, "transcribed speech");
+  assert.match(calls[0].url, /language=en/);
+});
+
+test("provider pipeline finds transcript in later Deepgram alternatives when the first is empty", async () => {
+  const pipeline = createProviderPipeline({
+    env: {
+      TRADEFLOW_DEEPGRAM_API_KEY: "deepgram-key"
+    },
+    fetchImpl: async () =>
+      createJsonResponse(200, {
+        results: {
+          channels: [
+            {
+              alternatives: [
+                { transcript: "" },
+                { transcript: "  repaired outdoor faucet and tested pressure  " }
+              ]
+            }
+          ]
+        }
+      })
+  });
+
+  const result = await pipeline.transcribe({
+    audioBase64: Buffer.from("fake-audio-bytes").toString("base64"),
+    mimeType: "audio/wav"
+  });
+
+  assert.equal(result.transcript, "repaired outdoor faucet and tested pressure");
+  assert.equal(result.meta.usedFallback, false);
+});
+
 test("provider pipeline normalizes m4a transcription mime type to audio/mp4", async () => {
   const calls = [];
   const pipeline = createProviderPipeline({

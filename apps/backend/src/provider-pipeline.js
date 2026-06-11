@@ -7,6 +7,7 @@ import {
 const DEFAULT_TIMEOUT_MS = 20_000;
 const DEEPGRAM_DEFAULT_URL = "https://api.deepgram.com/v1/listen";
 const DEEPGRAM_DEFAULT_MODEL = "nova-3";
+const DEEPGRAM_DEFAULT_LANGUAGE = "en";
 const OPENAI_DEFAULT_URL = "https://api.openai.com/v1/chat/completions";
 const OPENAI_DEFAULT_MODEL = "gpt-4o-mini";
 const DEFAULT_PROVIDER_URL_POLICY = {
@@ -366,7 +367,7 @@ function createDeepgramTranscriptionClient({
     return null;
   }
   const resolvedModel = sanitizeString(model, 128) || DEEPGRAM_DEFAULT_MODEL;
-  const resolvedLanguage = sanitizeString(language, 64) || "";
+  const resolvedLanguage = sanitizeString(language, 64) || DEEPGRAM_DEFAULT_LANGUAGE;
   const resolvedSmartFormat = parseBooleanEnv(smartFormat, true);
   const timeout = parseTimeout(timeoutMs, DEFAULT_TIMEOUT_MS);
 
@@ -634,17 +635,83 @@ function buildOpenAiMessages({ job, transcript, orgId }) {
 }
 
 function extractDeepgramTranscript(payload) {
-  const channels = payload?.results?.channels;
-  if (!Array.isArray(channels) || channels.length === 0) {
+  return sanitizeString(findDeepgramTranscriptCandidate(payload), 64_000) || "";
+}
+
+function findDeepgramTranscriptCandidate(value, visited = new Set()) {
+  if (!value || typeof value !== "object") {
     return "";
   }
 
-  const alternatives = channels[0]?.alternatives;
-  if (!Array.isArray(alternatives) || alternatives.length === 0) {
+  if (visited.has(value)) {
+    return "";
+  }
+  visited.add(value);
+
+  if (typeof value.transcript === "string" && value.transcript.trim()) {
+    return value.transcript;
+  }
+
+  const wordTranscript = joinDeepgramWordTranscript(value.words);
+  if (wordTranscript) {
+    return wordTranscript;
+  }
+
+  if (Array.isArray(value.alternatives)) {
+    for (const alternative of value.alternatives) {
+      const candidate = findDeepgramTranscriptCandidate(alternative, visited);
+      if (candidate) {
+        return candidate;
+      }
+    }
+  }
+
+  if (Array.isArray(value.channels)) {
+    for (const channel of value.channels) {
+      const candidate = findDeepgramTranscriptCandidate(channel, visited);
+      if (candidate) {
+        return candidate;
+      }
+    }
+  }
+
+  if (Array.isArray(value.utterances)) {
+    for (const utterance of value.utterances) {
+      const candidate = findDeepgramTranscriptCandidate(utterance, visited);
+      if (candidate) {
+        return candidate;
+      }
+    }
+  }
+
+  for (const nestedValue of Object.values(value)) {
+    if (!nestedValue || typeof nestedValue !== "object") {
+      continue;
+    }
+
+    const candidate = findDeepgramTranscriptCandidate(nestedValue, visited);
+    if (candidate) {
+      return candidate;
+    }
+  }
+
+  return "";
+}
+
+function joinDeepgramWordTranscript(words) {
+  if (!Array.isArray(words) || words.length === 0) {
     return "";
   }
 
-  return sanitizeString(alternatives[0]?.transcript, 64_000) || "";
+  const spokenWords = [];
+  for (const word of words) {
+    const token = sanitizeString(word?.word, "");
+    if (token) {
+      spokenWords.push(token);
+    }
+  }
+
+  return spokenWords.join(" ").trim();
 }
 
 function decodeBase64Audio(value) {
