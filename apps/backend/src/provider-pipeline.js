@@ -18,7 +18,7 @@ const DEFAULT_PROVIDER_URL_POLICY = {
 const EXTRACTION_RESPONSE_SCHEMA = Object.freeze({
   type: "object",
   additionalProperties: false,
-  required: ["summary", "lineItems", "recommendedFollowUp", "customerMessage"],
+  required: ["summary", "lineItems", "recommendedFollowUp", "customerMessage", "customer"],
   properties: {
     summary: { type: "string" },
     lineItems: {
@@ -39,8 +39,9 @@ const EXTRACTION_RESPONSE_SCHEMA = Object.freeze({
     recommendedFollowUp: { type: "string" },
     customerMessage: { type: "string" },
     customer: {
-      type: "object",
+      type: ["object", "null"],
       additionalProperties: false,
+      required: ["name", "phone", "address", "email"],
       properties: {
         name: { type: "string" },
         phone: { type: "string" },
@@ -622,7 +623,7 @@ function buildOpenAiMessages({ job, transcript, orgId }) {
         "You convert field-service job transcripts into structured estimate/invoice drafts.",
         "Return only JSON that matches the supplied schema.",
         "Line item totals should be implied by quantity * unitPrice; do not hallucinate fields.",
-        "If the transcript states a customer name, phone number, email address, or job address, include only those spoken values under optional customer; omit customer fields when not stated."
+        "If the transcript states customer details, include a customer object with name, phone, address, and email fields. If no customer details are stated, return customer as null. If some customer fields are unknown, use empty strings instead of omitting required keys."
       ].join(" ")
     },
     {

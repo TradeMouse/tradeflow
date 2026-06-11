@@ -392,6 +392,9 @@ test("provider pipeline maps OpenAI structured output into validated extraction"
   assert.equal(body.response_format.type, "json_schema");
   assert.equal(body.response_format.json_schema.strict, true);
   assert.ok(body.response_format.json_schema.schema.properties.customer);
+  assert.ok(body.response_format.json_schema.schema.required.includes("customer"));
+  assert.deepEqual(body.response_format.json_schema.schema.properties.customer.type, ["object", "null"]);
+  assert.deepEqual(body.response_format.json_schema.schema.properties.customer.required, ["name", "phone", "address", "email"]);
 });
 
 test("provider pipeline falls back to heuristic extraction when OpenAI output is invalid", async () => {
