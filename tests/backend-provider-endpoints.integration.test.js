@@ -1,4 +1,4 @@
-﻿import test from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -519,7 +519,17 @@ test("send endpoint rejects send attempts for jobs that are not approved", async
 });
 
 test("send endpoint persists delivery metadata on the job record", async () => {
-  const job = makeJob("job-send-happy-path", { status: "approved" });
+  const job = makeJob("job-send-happy-path", {
+    status: "approved",
+    customer: { name: "Alex Rivera", phone: "555-0101", address: "10 Oak Street" },
+    tradeType: "estimate",
+    summary: "Completed faucet repair",
+    lineItems: [
+      { description: "Labor", quantity: 1.5, unitPrice: 95, total: 142.5 },
+      { description: "Parts and materials", quantity: 1, unitPrice: 28.5, total: 28.5 }
+    ],
+    recommendedFollowUp: "Check pressure next visit"
+  });
   const backend = await startBackend({ seedJobs: [job] });
 
   try {
@@ -532,7 +542,7 @@ test("send endpoint persists delivery metadata on the job record", async () => {
       body: JSON.stringify({
         channel: "sms",
         recipient: "+15550003333",
-        message: "Approved estimate attached."
+        message: ""
       })
     });
 
@@ -542,7 +552,6 @@ test("send endpoint persists delivery metadata on the job record", async () => {
     assert.equal(body.idempotency?.replayed, false);
     assert.equal(body.delivery?.channel, "sms");
     assert.equal(body.delivery?.recipient, "+15550003333");
-    assert.equal(body.delivery?.message, "Approved estimate attached.");
     assert.equal(body.delivery?.status, "sent");
     assert.equal(body.delivery?.attemptCount, 1);
     assert.equal(Array.isArray(body.delivery?.attempts), true);

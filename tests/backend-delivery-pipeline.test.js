@@ -45,6 +45,17 @@ test("delivery pipeline falls back to simulated send when config is missing", as
 
 test("delivery pipeline sends SMS through Twilio when configured", async () => {
   const calls = [];
+  const job = {
+    id: "job-sms-1",
+    customer: { name: "Alex", address: "42 Service Lane" },
+    tradeType: "estimate",
+    summary: "Replace the damaged valve and verify pressure.",
+    lineItems: [
+      { description: "Valve replacement", quantity: 1, unitPrice: 125, total: 125 },
+      { description: "Labor", quantity: 1.5, unitPrice: 95, total: 142.5 }
+    ],
+    recommendedFollowUp: "Review the estimate and approve when ready."
+  };
   const pipeline = createDeliveryPipeline({
     env: {
       TRADEFLOW_SMS_TWILIO_ACCOUNT_SID: "AC1234567890",
@@ -65,7 +76,7 @@ test("delivery pipeline sends SMS through Twilio when configured", async () => {
     recipient: "+15550002222",
     message: "Approved estimate attached.",
     idempotencyKey: "sms-key-1",
-    job: { id: "job-sms-1", customer: { name: "Alex" }, tradeType: "estimate" }
+    job
   });
 
   assert.equal(calls.length, 1);
@@ -78,7 +89,18 @@ test("delivery pipeline sends SMS through Twilio when configured", async () => {
   const formBody = new URLSearchParams(String(calls[0].init.body));
   assert.equal(formBody.get("From"), "+15551234567");
   assert.equal(formBody.get("To"), "+15550002222");
-  assert.equal(formBody.get("Body"), "Approved estimate attached.");
+  assert.equal(
+    formBody.get("Body"),
+    [
+      "Tradeflow estimate for Alex",
+      "Site: 42 Service Lane",
+      "Summary: Replace the damaged valve and verify pressure.",
+      "Line items:\n- Valve replacement: 1 x $125.00 = $125.00\n- Labor: 1.50 x $95.00 = $142.50",
+      "Estimate total: $267.50",
+      "Recommended follow-up: Review the estimate and approve when ready.",
+      "Customer message:\nApproved estimate attached."
+    ].join("\n\n")
+  );
 
   assert.equal(result.ok, true);
   assert.equal(result.provider, "twilio");
@@ -89,6 +111,17 @@ test("delivery pipeline sends SMS through Twilio when configured", async () => {
 
 test("delivery pipeline sends SMS through Twilio API key auth when configured", async () => {
   const calls = [];
+  const job = {
+    id: "job-sms-2",
+    customer: { name: "Casey", address: "118 Oak Street" },
+    tradeType: "estimate",
+    summary: "Replace the shutoff valve and flush the system.",
+    lineItems: [
+      { description: "Shutoff valve", quantity: 1, unitPrice: 80, total: 80 },
+      { description: "Labor", quantity: 2, unitPrice: 95, total: 190 }
+    ],
+    recommendedFollowUp: "Schedule installation for next week."
+  };
   const pipeline = createDeliveryPipeline({
     env: {
       TRADEFLOW_SMS_TWILIO_ACCOUNT_SID: "AC1234567890",
@@ -110,7 +143,7 @@ test("delivery pipeline sends SMS through Twilio API key auth when configured", 
     recipient: "+15550003333",
     message: "Approved estimate attached.",
     idempotencyKey: "sms-key-2",
-    job: { id: "job-sms-2", customer: { name: "Casey" }, tradeType: "estimate" }
+    job
   });
 
   assert.equal(calls.length, 1);
@@ -126,7 +159,18 @@ test("delivery pipeline sends SMS through Twilio API key auth when configured", 
   const formBody = new URLSearchParams(String(calls[0].init.body));
   assert.equal(formBody.get("From"), "+15551234567");
   assert.equal(formBody.get("To"), "+15550003333");
-  assert.equal(formBody.get("Body"), "Approved estimate attached.");
+  assert.equal(
+    formBody.get("Body"),
+    [
+      "Tradeflow estimate for Casey",
+      "Site: 118 Oak Street",
+      "Summary: Replace the shutoff valve and flush the system.",
+      "Line items:\n- Shutoff valve: 1 x $80.00 = $80.00\n- Labor: 2 x $95.00 = $190.00",
+      "Estimate total: $270.00",
+      "Recommended follow-up: Schedule installation for next week.",
+      "Customer message:\nApproved estimate attached."
+    ].join("\n\n")
+  );
 
   assert.equal(result.ok, true);
   assert.equal(result.provider, "twilio");
@@ -137,6 +181,17 @@ test("delivery pipeline sends SMS through Twilio API key auth when configured", 
 
 test("delivery pipeline sends email through Resend when configured", async () => {
   const calls = [];
+  const job = {
+    id: "job-email-1",
+    customer: { name: "Sam", address: "8 Pine Court" },
+    tradeType: "estimate",
+    summary: "Replace the disposer and verify the sink drain.",
+    lineItems: [
+      { description: "Disposer", quantity: 1, unitPrice: 190, total: 190 },
+      { description: "Labor", quantity: 1.5, unitPrice: 95, total: 142.5 }
+    ],
+    recommendedFollowUp: "Confirm approval before Friday."
+  };
   const pipeline = createDeliveryPipeline({
     env: {
       TRADEFLOW_EMAIL_RESEND_API_KEY: "re_abc123",
@@ -156,7 +211,7 @@ test("delivery pipeline sends email through Resend when configured", async () =>
     recipient: "customer@example.com",
     message: "Estimate attached.",
     idempotencyKey: "email-key-1",
-    job: { id: "job-email-1", customer: { name: "Sam" }, tradeType: "estimate" }
+    job
   });
 
   assert.equal(calls.length, 1);
@@ -170,13 +225,136 @@ test("delivery pipeline sends email through Resend when configured", async () =>
   assert.equal(body.from, "Tradeflow <no-reply@tradeflow.com>");
   assert.deepEqual(body.to, ["customer@example.com"]);
   assert.equal(body.subject, "Tradeflow estimate for Sam");
-  assert.equal(body.text, "Estimate attached.");
+  assert.equal(
+    body.text,
+    [
+      "Tradeflow estimate for Sam",
+      "Site: 8 Pine Court",
+      "Summary: Replace the disposer and verify the sink drain.",
+      "Line items:\n- Disposer: 1 x $190.00 = $190.00\n- Labor: 1.50 x $95.00 = $142.50",
+      "Estimate total: $332.50",
+      "Reply if you would like to review the estimate.",
+      "Recommended follow-up: Confirm approval before Friday.",
+      "Customer message:\nEstimate attached."
+    ].join("\n\n")
+  );
 
   assert.equal(result.ok, true);
   assert.equal(result.provider, "resend");
   assert.equal(result.providerStatus, "queued");
   assert.equal(result.providerMessageId, "email_123");
   assert.equal(result.statusCode, 202);
+});
+
+test("delivery pipeline renders a customer-facing SMS summary when message is blank", async () => {
+  const calls = [];
+  const pipeline = createDeliveryPipeline({
+    env: {
+      TRADEFLOW_SMS_TWILIO_ACCOUNT_SID: "AC1234567890",
+      TRADEFLOW_SMS_TWILIO_AUTH_TOKEN: "twilio-secret",
+      TRADEFLOW_SMS_TWILIO_FROM_NUMBER: "+15551234567"
+    },
+    fetchImpl: async (url, init) => {
+      calls.push({ url, init });
+      return makeJsonResponse(true, 201, {
+        sid: "SM2222222222",
+        status: "queued"
+      });
+    }
+  });
+
+  const job = {
+    id: "job-sms-template",
+    customer: { name: "Alex Rivera" },
+    tradeType: "estimate",
+    summary: "Completed faucet repair",
+    lineItems: [
+      { description: "Labor", quantity: 1.5, unitPrice: 95, total: 142.5 },
+      { description: "Parts and materials", quantity: 1, unitPrice: 28.5, total: 28.5 }
+    ],
+    recommendedFollowUp: "Check pressure next visit"
+  };
+
+  const result = await pipeline.send({
+    channel: "sms",
+    recipient: "+15550004444",
+    message: "",
+    idempotencyKey: "sms-template-key-1",
+    job
+  });
+
+  const formBody = new URLSearchParams(String(calls[0].init.body));
+  assert.equal(
+    formBody.get("Body"),
+    [
+      "Tradeflow estimate for Alex Rivera",
+      "Summary: Completed faucet repair",
+      "Line items:\n- Labor: 1.50 x $95.00 = $142.50\n- Parts and materials: 1 x $28.50 = $28.50",
+      "Estimate total: $171.00",
+      "Recommended follow-up: Check pressure next visit"
+    ].join("\n\n")
+  );
+
+  assert.equal(result.ok, true);
+  assert.equal(result.provider, "twilio");
+  assert.equal(result.providerStatus, "queued");
+  assert.equal(result.providerMessageId, "SM2222222222");
+});
+
+test("delivery pipeline renders a customer-facing email summary when message is blank", async () => {
+  const calls = [];
+  const pipeline = createDeliveryPipeline({
+    env: {
+      TRADEFLOW_EMAIL_RESEND_API_KEY: "re_abc123",
+      TRADEFLOW_EMAIL_RESEND_FROM_ADDRESS: "Tradeflow <no-reply@tradeflow.com>"
+    },
+    fetchImpl: async (url, init) => {
+      calls.push({ url, init });
+      return makeJsonResponse(true, 202, {
+        id: "email_456",
+        status: "queued"
+      });
+    }
+  });
+
+  const job = {
+    id: "job-email-template",
+    customer: { name: "Sam Taylor" },
+    tradeType: "estimate",
+    summary: "Completed faucet repair",
+    lineItems: [
+      { description: "Labor", quantity: 1.5, unitPrice: 95, total: 142.5 },
+      { description: "Parts and materials", quantity: 1, unitPrice: 28.5, total: 28.5 }
+    ],
+    recommendedFollowUp: "Check pressure next visit"
+  };
+
+  const result = await pipeline.send({
+    channel: "email",
+    recipient: "customer@example.com",
+    message: "",
+    idempotencyKey: "email-template-key-1",
+    job
+  });
+
+  const body = JSON.parse(calls[0].init.body);
+  assert.equal(body.subject, "Tradeflow estimate for Sam Taylor");
+  assert.equal(
+    body.text,
+    [
+      "Tradeflow estimate for Sam Taylor",
+      "Summary: Completed faucet repair",
+      "Line items:\n- Labor: 1.50 x $95.00 = $142.50\n- Parts and materials: 1 x $28.50 = $28.50",
+      "Estimate total: $171.00",
+      "Reply if you would like to review the estimate.",
+      "Recommended follow-up: Check pressure next visit"
+    ].join("\n\n")
+  );
+
+  assert.equal(result.ok, true);
+  assert.equal(result.provider, "resend");
+  assert.equal(result.providerStatus, "queued");
+  assert.equal(result.providerMessageId, "email_456");
 });
 
 test("strict delivery readiness requires both sms and email configuration", async () => {

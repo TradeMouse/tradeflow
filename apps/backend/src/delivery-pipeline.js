@@ -351,16 +351,22 @@ function buildSimulatedMessageId({ channel, recipient, message, idempotencyKey }
 
 function resolveDeliveryMessage({ channel, message, job }) {
   const explicitMessage = sanitizeString(message, 4_000) || "";
+  const customerSummary = buildCustomerFacingDeliveryMessage({ job, channel });
+
+  if (explicitMessage && customerSummary) {
+    return `${customerSummary}\n\nCustomer message:\n${explicitMessage}`;
+  }
+
+  if (customerSummary) {
+    return customerSummary;
+  }
+
   if (explicitMessage) {
     return explicitMessage;
   }
 
   const customerName = sanitizeString(job?.customer?.name, 128) || "Customer";
   const tradeType = sanitizeString(job?.tradeType, 128) || "estimate";
-  if (channel === "email") {
-    return `Your Tradeflow ${tradeType} is ready for ${customerName}.`;
-  }
-
   return `Your Tradeflow ${tradeType} is ready, ${customerName}.`;
 }
 
@@ -368,6 +374,84 @@ function buildEmailSubject(job) {
   const customerName = sanitizeString(job?.customer?.name, 128) || "Customer";
   const tradeType = sanitizeString(job?.tradeType, 128) || "estimate";
   return `Tradeflow ${tradeType} for ${customerName}`;
+}
+
+function buildCustomerFacingDeliveryMessage({ job, channel }) {
+  const customerName = sanitizeString(job?.customer?.name, 128) || "Customer";
+  const tradeType = sanitizeString(job?.tradeType, 128) || "estimate";
+  const customerAddress = sanitizeString(job?.customer?.address, 2_000) || "";
+  const summary = sanitizeString(job?.summary, 16_000) || "Summary unavailable";
+  const recommendedFollowUp = sanitizeString(job?.recommendedFollowUp, 16_000) || "";
+  const lineItems = Array.isArray(job?.lineItems) ? job.lineItems : [];
+  const lineItemLines = [];
+  let lineItemsTotal = 0;
+
+  for (const item of lineItems) {
+    const description = sanitizeString(item?.description, 256) || "";
+    const quantity = toFiniteNumber(item?.quantity, NaN);
+    const unitPrice = toFiniteNumber(item?.unitPrice, NaN);
+
+    if (!description) {
+      continue;
+    }
+
+    const lineTotal = Number.isFinite(quantity) && Number.isFinite(unitPrice)
+      ? roundMoney(quantity * unitPrice)
+      : toFiniteNumber(item?.total, NaN);
+    if (!Number.isFinite(lineTotal)) {
+      continue;
+    }
+
+    lineItemsTotal = roundMoney(lineItemsTotal + lineTotal);
+    lineItemLines.push(
+      Number.isFinite(quantity) && Number.isFinite(unitPrice)
+        ? `- ${description}: ${formatQuantity(quantity)} x ${formatMoney(unitPrice)} = ${formatMoney(lineTotal)}`
+        : `- ${description}: ${formatMoney(lineTotal)}`
+    );
+  }
+
+  const sections = [
+    `Tradeflow ${tradeType} for ${customerName}`,
+    customerAddress ? `Site: ${customerAddress}` : "",
+    `Summary: ${summary}`,
+    lineItemLines.length ? `Line items:\n${lineItemLines.join("\n")}` : "Line items: None provided",
+    `Estimate total: ${formatMoney(lineItemsTotal)}`,
+    channel === "email" ? "Reply if you would like to review the estimate." : ""
+  ];
+
+  if (recommendedFollowUp) {
+    sections.push(`Recommended follow-up: ${recommendedFollowUp}`);
+  }
+
+  return sections.filter(Boolean).join("\n\n");
+}
+
+function formatQuantity(value) {
+  const rounded = roundMoney(value);
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2);
+}
+
+function formatMoney(value) {
+  const rounded = roundMoney(value);
+  if (!Number.isFinite(rounded)) {
+    return "$0.00";
+  }
+
+  return `$${rounded.toFixed(2)}`;
+}
+
+function roundMoney(value) {
+  const number = toFiniteNumber(value, NaN);
+  if (!Number.isFinite(number)) {
+    return NaN;
+  }
+
+  return Math.round(number * 100) / 100;
+}
+
+function toFiniteNumber(value, fallback) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : fallback;
 }
 
 function extractProviderErrorMessage(payload, fallback) {
