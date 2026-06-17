@@ -96,6 +96,23 @@ Acceptance:
 - Workers can see prior jobs before sending a new estimate.
 - Customer history remains org-scoped and protected by existing auth boundaries.
 
+## Phase R3.5 - Supplier Pricing And Vendor Lookup
+
+Target: Help contractors price supplies more accurately without leaving the job flow.
+
+Goals:
+
+- Let users attach a supply item and optionally open an external supplier pricing source.
+- Support a searchable vendor catalog or deep link for current pricing when adding supplies.
+- Keep manual price entry available when external pricing is unavailable or out of date.
+- Preserve the current editable review screen so pricing suggestions remain optional.
+
+Acceptance:
+
+- Users can compare or fetch supplier pricing while entering supplies.
+- Manual price overrides remain available before send.
+- Any external pricing integration is optional and can be enabled per workflow or org policy.
+
 ## Phase R4 - Dispatch And Scheduling
 
 Target: Support small-team operational workflows.

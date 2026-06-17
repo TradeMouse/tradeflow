@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Platform, SafeAreaView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Alert, BackHandler, Platform, SafeAreaView, StyleSheet, Text, View } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { createTradeflowClient } from "./src/api/tradeflow-client";
 import { buildQuickDraftJob } from "./src/jobs/create-job-draft";
@@ -52,6 +52,7 @@ export default function App() {
   const [offlineQueueFlushing, setOfflineQueueFlushing] = useState(false);
   const [offlineQueueContextSyncing, setOfflineQueueContextSyncing] = useState(false);
   const backendConfigRef = useRef(null);
+  const screenHistoryRef = useRef([]);
 
   const offlineQueue = useMemo(
     () => createOfflineOperationQueue({ storage: AsyncStorage }),
@@ -82,6 +83,36 @@ export default function App() {
     backendConfigRef.current = backendConfig;
   }, [backendConfig]);
 
+  const navigateTo = useCallback((nextScreen) => {
+    setScreen((current) => {
+      if (current !== nextScreen) {
+        screenHistoryRef.current = [...screenHistoryRef.current, current];
+      }
+      return nextScreen;
+    });
+  }, []);
+
+  const goBackWithinApp = useCallback(() => {
+    const history = screenHistoryRef.current;
+    if (history.length > 0) {
+      const previousScreen = history[history.length - 1];
+      screenHistoryRef.current = history.slice(0, -1);
+      setScreen(previousScreen);
+      return true;
+    }
+
+    return true;
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS !== "android") {
+      return undefined;
+    }
+
+    const subscription = BackHandler.addEventListener("hardwareBackPress", goBackWithinApp);
+    return () => subscription.remove();
+  }, [goBackWithinApp]);
+
   const handleSessionAuthChanged = useCallback(async (nextSessionAuth) => {
     const normalizedSessionAuth = normalizeSessionAuth(nextSessionAuth);
     const currentConfig = backendConfigRef.current;
@@ -103,9 +134,9 @@ export default function App() {
     }
 
     if (!normalizedSessionAuth) {
-      setScreen(SCREEN.CONFIG);
+      navigateTo(SCREEN.CONFIG);
     }
-  }, [syncOfflineQueueContext]);
+  }, [navigateTo, syncOfflineQueueContext]);
 
   const client = useMemo(
     () => (backendConfig
@@ -134,7 +165,7 @@ export default function App() {
       backendConfigRef.current = config;
       setBackendConfig(config);
       if (!hasUsableAuth(config)) {
-        setScreen(SCREEN.CONFIG);
+        navigateTo(SCREEN.CONFIG);
       }
       setBootstrapping(false);
     })();
@@ -142,7 +173,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [syncOfflineQueueContext]);
+  }, [navigateTo, syncOfflineQueueContext]);
 
   const upsertJobInState = useCallback((job) => {
     if (!job || !job.id) {
@@ -294,11 +325,11 @@ export default function App() {
     } catch (error) {
       logUiError("jobs_list", error);
       setJobsError(toUserFacingErrorMessage(error, { context: "jobs_list" }));
-      maybeRedirectToConfigForSession(error, setScreen);
+      maybeRedirectToConfigForSession(error, navigateTo);
     } finally {
       setJobsLoading(false);
     }
-  }, [client]);
+  }, [client, navigateTo]);
 
   useEffect(() => {
     if (!client) {
@@ -325,17 +356,17 @@ export default function App() {
       }
 
       setSelectedJob(payload.job);
-      setScreen(SCREEN.DETAIL);
+      navigateTo(SCREEN.DETAIL);
     } catch (error) {
       logUiError("job_detail", error);
       const message = toUserFacingErrorMessage(error, { context: "job_detail" });
       setDetailError(message);
       Alert.alert("Can't Open Job", message);
-      maybeRedirectToConfigForSession(error, setScreen);
+      maybeRedirectToConfigForSession(error, navigateTo);
     } finally {
       setDetailLoading(false);
     }
-  }, [client]);
+  }, [client, navigateTo]);
 
   const refreshSelectedJob = useCallback(async () => {
     if (!client || !selectedJob?.id) {
@@ -356,11 +387,11 @@ export default function App() {
     } catch (error) {
       logUiError("job_refresh", error);
       setDetailError(toUserFacingErrorMessage(error, { context: "job_refresh" }));
-      maybeRedirectToConfigForSession(error, setScreen);
+      maybeRedirectToConfigForSession(error, navigateTo);
     } finally {
       setDetailLoading(false);
     }
-  }, [client, selectedJob?.id]);
+  }, [client, navigateTo, selectedJob?.id]);
 
   const handleProcessVoiceCapture = useCallback(async ({ job, uri, mimeType, durationMillis }) => {
     const jobForProcessing = job && job.id ? job : selectedJob;
@@ -394,11 +425,11 @@ export default function App() {
       setCaptureStatusText("");
       setDetailError(message);
       Alert.alert("Voice Note", message);
-      maybeRedirectToConfigForSession(error, setScreen);
+      maybeRedirectToConfigForSession(error, navigateTo);
     } finally {
       setCaptureProcessing(false);
     }
-  }, [client, selectedJob, upsertJobInState]);
+  }, [client, navigateTo, selectedJob, upsertJobInState]);
 
   const handleAttachPhoto = useCallback(async ({ uri, width, height }) => {
     if (!client || !selectedJob?.id || !uri) {
@@ -451,11 +482,11 @@ export default function App() {
       setCaptureStatusText("");
       setDetailError(message);
       Alert.alert("Photo", message);
-      maybeRedirectToConfigForSession(error, setScreen);
+      maybeRedirectToConfigForSession(error, navigateTo);
     } finally {
       setCaptureProcessing(false);
     }
-  }, [client, selectedJob, upsertJobInState]);
+  }, [client, navigateTo, selectedJob, upsertJobInState]);
 
   const handleApproveAndSend = useCallback(async (job, customerMessage) => {
     if (!client) {
@@ -511,11 +542,11 @@ export default function App() {
       const message = toUserFacingErrorMessage(error, { context: "approve_send" });
       setDetailError(message);
       Alert.alert("Send Job", message);
-      maybeRedirectToConfigForSession(error, setScreen);
+      maybeRedirectToConfigForSession(error, navigateTo);
     } finally {
       setApproveLoading(false);
     }
-  }, [client, queueOperationFromFailure]);
+  }, [client, navigateTo, queueOperationFromFailure]);
 
   const handleSaveJobChanges = useCallback(async (job) => {
     if (!client || !job?.id) {
@@ -561,12 +592,12 @@ export default function App() {
       const message = toUserFacingErrorMessage(error, { context: "job_save" });
       setDetailError(message);
       Alert.alert("Save Job", message);
-      maybeRedirectToConfigForSession(error, setScreen);
+      maybeRedirectToConfigForSession(error, navigateTo);
       return false;
     } finally {
       setSavingJobDetails(false);
     }
-  }, [client, queueOperationFromFailure, upsertJobInState]);
+  }, [client, navigateTo, queueOperationFromFailure, upsertJobInState]);
 
   const handleSaveConfig = useCallback(async (value) => {
     setSavingConfig(true);
@@ -576,11 +607,11 @@ export default function App() {
       await syncOfflineQueueContext(saved);
       backendConfigRef.current = saved;
       setBackendConfig(saved);
-      setScreen(SCREEN.JOBS);
+      navigateTo(SCREEN.JOBS);
     } finally {
       setSavingConfig(false);
     }
-  }, [syncOfflineQueueContext]);
+  }, [navigateTo, syncOfflineQueueContext]);
 
   const handleValidateConnection = useCallback(async (value) => {
     try {
@@ -651,7 +682,7 @@ export default function App() {
     backendConfigRef.current = nextConfig;
     setBackendConfig(nextConfig);
     return { ok: true };
-  }, [backendConfig, syncOfflineQueueContext]);
+  }, [backendConfig, navigateTo, syncOfflineQueueContext]);
 
   const createDraftJob = useCallback(async (jobDraft, context = "create_job") => {
     if (!client) {
@@ -672,7 +703,7 @@ export default function App() {
       setDetailError("");
       setCaptureStatusText("");
       setCaptureResultText("");
-      setScreen(SCREEN.DETAIL);
+      navigateTo(SCREEN.DETAIL);
       return true;
     } catch (error) {
       logUiError(context, error);
@@ -690,7 +721,7 @@ export default function App() {
         setCaptureStatusText("");
         setCaptureResultText(queueMessage);
         setJobsError(queueMessage);
-        setScreen(SCREEN.DETAIL);
+        navigateTo(SCREEN.DETAIL);
         Alert.alert("Create Job", queueMessage);
         return true;
       }
@@ -703,7 +734,7 @@ export default function App() {
         setCaptureResultText("");
         setDetailError(queueMessage);
         setJobsError(queueMessage);
-        setScreen(SCREEN.DETAIL);
+        navigateTo(SCREEN.DETAIL);
         Alert.alert("Create Job", queueMessage);
         return true;
       }
@@ -715,7 +746,7 @@ export default function App() {
     } finally {
       setCreatingJob(false);
     }
-  }, [client, queueOperationFromFailure, upsertJobInState]);
+  }, [client, navigateTo, queueOperationFromFailure, upsertJobInState]);
 
   const handleCreateQuickDraft = useCallback(() => {
     const draft = buildQuickDraftJob();
@@ -775,8 +806,8 @@ export default function App() {
         mediaHeaders={buildMediaRequestHeaders(backendConfig)}
         onAddPhoto={handleAttachPhoto}
         onApprove={handleApproveAndSend}
-        onBack={() => setScreen(SCREEN.JOBS)}
-        onOpenConfig={() => setScreen(SCREEN.CONFIG)}
+        onBack={goBackWithinApp}
+        onOpenConfig={() => navigateTo(SCREEN.CONFIG)}
         onProcessVoiceCapture={handleProcessVoiceCapture}
         onRefresh={refreshSelectedJob}
         onClearJobConflicts={handleClearJobConflicts}
@@ -805,7 +836,7 @@ export default function App() {
         loading={jobsLoading}
         onCreateJob={handleStartCreateJob}
         onClearAllConflicts={handleClearAllConflicts}
-        onOpenConfig={() => setScreen(SCREEN.CONFIG)}
+        onOpenConfig={() => navigateTo(SCREEN.CONFIG)}
         onRefresh={refreshJobs}
         onRetryOfflineQueue={handleRetryOfflineQueue}
         onSelectJob={openJobDetail}
@@ -913,7 +944,7 @@ function buildOfflineQueueContextFingerprint(config) {
   });
 }
 
-function maybeRedirectToConfigForSession(error, setScreen) {
+function maybeRedirectToConfigForSession(error, navigateTo) {
   const status = Number(error?.status);
   const message = sanitizeString(error?.message, "").toLowerCase();
   if (status !== 401) {
@@ -925,7 +956,7 @@ function maybeRedirectToConfigForSession(error, setScreen) {
     || message.includes("sign in again")
     || message.includes("sign-in")
   ) {
-    setScreen(SCREEN.CONFIG);
+    navigateTo(SCREEN.CONFIG);
   }
 }
 
