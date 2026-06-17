@@ -22,20 +22,23 @@ Scope: User-facing flow improvements after Android rollout/release stabilization
 2. Product default is a managed Tradeflow backend URL per environment (and optionally per org/tenant).
 3. Advanced/custom backend endpoints are an enterprise admin-only path.
 4. Non-localhost mobile endpoints must use `https://`.
+5. Workspace onboarding should use a short-lived access code or invite link that boots session auth, not a long-lived raw token.
 
 ## Post-release improvement tracks
 
 ### PR-01 - Guided first-run connection onboarding
 
-- Objective: Replace free-form connection setup with a guided wizard.
+- Objective: Replace free-form connection setup with a guided join-workspace flow.
 - Acceptance:
-  - New users connect without editing raw backend/auth fields.
+  - New users join with an invite link or access code without editing raw backend/auth fields.
+  - Standard users land on a managed-default backend path automatically.
 
 ### PR-02 - Sign-in and session-backed auth
 
-- Objective: Replace static token entry with account sign-in/session handling.
+- Objective: Replace static token entry with account sign-in/session handling after bootstrap.
 - Acceptance:
   - Users sign in once and continue without manual bearer-token copy/paste.
+  - Access codes are exchange-only bootstrap credentials, not recurring app credentials.
 
 ### PR-03 - Voice-first editable job draft
 
@@ -170,6 +173,10 @@ Scope: User-facing flow improvements after Android rollout/release stabilization
 5. Slice D
 6. Slice E
 7. Slice F
+
+## Related planning docs
+
+- `docs/ACCESS_TOKEN_ONBOARDING_PLAN.md` - concrete access-code bootstrap onboarding plan.
 
 ## Execution status
 
