@@ -19,10 +19,11 @@ const mimeTypes = {
 
 function resolvePath(url) {
   const requested = new URL(url, `http://localhost:${port}`);
-  const pathname = requested.pathname === "/" ? "/index.html" : requested.pathname;
+  const pathname = requested.pathname === "/" ? "/index.html" : requested.pathname.replace(/\/+$/, "") || "/";
+  const documentFile = resolveDocumentFile(pathname);
 
-  if (pathname === "/index.html" || pathname === "/ad-maker.html" || pathname === "/privacy.html" || pathname === "/privacy") {
-    return join(root, pathname.endsWith("/") ? pathname.slice(1) : pathname.replace(/\/privacy$/, "/privacy.html").slice(1));
+  if (documentFile) {
+    return join(root, documentFile);
   }
 
   if (pathname.startsWith("/src/")) {
@@ -38,6 +39,23 @@ function resolvePath(url) {
   }
 
   throw new Error("Not found");
+}
+
+function resolveDocumentFile(pathname) {
+  switch (pathname) {
+    case "/index.html":
+      return "index.html";
+    case "/ad-maker.html":
+      return "ad-maker.html";
+    case "/privacy":
+    case "/privacy.html":
+      return "privacy.html";
+    case "/signoff":
+    case "/signoff.html":
+      return "signoff.html";
+    default:
+      return null;
+  }
 }
 
 function readBody(request) {

@@ -54,6 +54,9 @@ test("delivery pipeline sends SMS through Twilio when configured", async () => {
       { description: "Valve replacement", quantity: 1, unitPrice: 125, total: 125 },
       { description: "Labor", quantity: 1.5, unitPrice: 95, total: 142.5 }
     ],
+    customerSignOff: {
+      signOffUrl: "https://customer.tradeflow.test/signoff?token=sms-token-1"
+    },
     recommendedFollowUp: "Review the estimate and approve when ready."
   };
   const pipeline = createDeliveryPipeline({
@@ -97,6 +100,7 @@ test("delivery pipeline sends SMS through Twilio when configured", async () => {
       "Summary: Replace the damaged valve and verify pressure.",
       "Line items:\n- Valve replacement: 1 x $125.00 = $125.00\n- Labor: 1.50 x $95.00 = $142.50",
       "Estimate total: $267.50",
+      "Review and sign off: https://customer.tradeflow.test/signoff?token=sms-token-1",
       "Recommended follow-up: Review the estimate and approve when ready.",
       "Customer message:\nApproved estimate attached."
     ].join("\n\n")
@@ -120,6 +124,9 @@ test("delivery pipeline sends SMS through Twilio API key auth when configured", 
       { description: "Shutoff valve", quantity: 1, unitPrice: 80, total: 80 },
       { description: "Labor", quantity: 2, unitPrice: 95, total: 190 }
     ],
+    customerSignOff: {
+      signOffUrl: "https://customer.tradeflow.test/signoff?token=sms-token-2"
+    },
     recommendedFollowUp: "Schedule installation for next week."
   };
   const pipeline = createDeliveryPipeline({
@@ -167,6 +174,7 @@ test("delivery pipeline sends SMS through Twilio API key auth when configured", 
       "Summary: Replace the shutoff valve and flush the system.",
       "Line items:\n- Shutoff valve: 1 x $80.00 = $80.00\n- Labor: 2 x $95.00 = $190.00",
       "Estimate total: $270.00",
+      "Review and sign off: https://customer.tradeflow.test/signoff?token=sms-token-2",
       "Recommended follow-up: Schedule installation for next week.",
       "Customer message:\nApproved estimate attached."
     ].join("\n\n")
@@ -190,6 +198,9 @@ test("delivery pipeline sends email through Resend when configured", async () =>
       { description: "Disposer", quantity: 1, unitPrice: 190, total: 190 },
       { description: "Labor", quantity: 1.5, unitPrice: 95, total: 142.5 }
     ],
+    customerSignOff: {
+      signOffUrl: "https://customer.tradeflow.test/signoff?token=email-token-1"
+    },
     recommendedFollowUp: "Confirm approval before Friday."
   };
   const pipeline = createDeliveryPipeline({
@@ -233,6 +244,7 @@ test("delivery pipeline sends email through Resend when configured", async () =>
       "Summary: Replace the disposer and verify the sink drain.",
       "Line items:\n- Disposer: 1 x $190.00 = $190.00\n- Labor: 1.50 x $95.00 = $142.50",
       "Estimate total: $332.50",
+      "Review and sign off: https://customer.tradeflow.test/signoff?token=email-token-1",
       "Reply if you would like to review the estimate.",
       "Recommended follow-up: Confirm approval before Friday.",
       "Customer message:\nEstimate attached."
@@ -272,6 +284,9 @@ test("delivery pipeline renders a customer-facing SMS summary when message is bl
       { description: "Labor", quantity: 1.5, unitPrice: 95, total: 142.5 },
       { description: "Parts and materials", quantity: 1, unitPrice: 28.5, total: 28.5 }
     ],
+    customerSignOff: {
+      signOffUrl: "https://customer.tradeflow.test/signoff?token=sms-template-token"
+    },
     recommendedFollowUp: "Check pressure next visit"
   };
 
@@ -291,6 +306,7 @@ test("delivery pipeline renders a customer-facing SMS summary when message is bl
       "Summary: Completed faucet repair",
       "Line items:\n- Labor: 1.50 x $95.00 = $142.50\n- Parts and materials: 1 x $28.50 = $28.50",
       "Estimate total: $171.00",
+      "Review and sign off: https://customer.tradeflow.test/signoff?token=sms-template-token",
       "Recommended follow-up: Check pressure next visit"
     ].join("\n\n")
   );
@@ -326,6 +342,9 @@ test("delivery pipeline renders a customer-facing email summary when message is 
       { description: "Labor", quantity: 1.5, unitPrice: 95, total: 142.5 },
       { description: "Parts and materials", quantity: 1, unitPrice: 28.5, total: 28.5 }
     ],
+    customerSignOff: {
+      signOffUrl: "https://customer.tradeflow.test/signoff?token=email-template-token"
+    },
     recommendedFollowUp: "Check pressure next visit"
   };
 
@@ -346,6 +365,7 @@ test("delivery pipeline renders a customer-facing email summary when message is 
       "Summary: Completed faucet repair",
       "Line items:\n- Labor: 1.50 x $95.00 = $142.50\n- Parts and materials: 1 x $28.50 = $28.50",
       "Estimate total: $171.00",
+      "Review and sign off: https://customer.tradeflow.test/signoff?token=email-template-token",
       "Reply if you would like to review the estimate.",
       "Recommended follow-up: Check pressure next visit"
     ].join("\n\n")

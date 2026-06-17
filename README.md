@@ -11,6 +11,7 @@ It helps a worker capture job details quickly, turn voice notes into an editable
 - Sends audio/text through backend transcription and structured extraction.
 - Builds an editable draft (customer, phone, email, address, scope, line items, and message).
 - Supports approve-and-send with persisted delivery metadata.
+- Supports tokenized customer estimate sign-off links after send and records approval metadata.
 - Supports offline queueing, retry, and conflict handling for mobile sync.
 - Uses managed backend defaults with admin-gated advanced backend profile controls.
 
@@ -84,6 +85,11 @@ flowchart TD
   - `GET /api/jobs`
   - `PUT /api/jobs/:id`
   - `POST /api/jobs/:id/send`
+- Customer sign-off:
+  - `GET /api/customer-signoffs?token=...`
+  - `POST /api/customer-signoffs?token=...`
+  - `GET /api/public/customer-signoffs/:token`
+  - `POST /api/public/customer-signoffs/:token/approve`
 - Media and providers:
   - `POST /api/media`
   - `POST /api/providers/transcribe`
@@ -149,7 +155,7 @@ flowchart TD
 
 ## What We Have Completed
 
-As of 2026-06-10:
+As of 2026-06-17:
 
 - Phase 0-1: platform scaffolding + shared core extraction completed.
 - Phase 2: backend authority completed (auth/org scoping, durable persistence modes, strict readiness gates).
@@ -161,6 +167,7 @@ As of 2026-06-10:
 - Backend deployment is live behind Caddy on `api.tradeflow-llc.com` for Android release builds and release QA.
 - Google Play first-manual-upload prerequisite is complete, and the Android internal build/release path is unblocked.
 - Android voice capture compatibility is aligned end-to-end: the mobile client and backend both normalize `.m4a` recordings to `audio/mp4` before transcription.
+- Customer estimate sign-off is implemented with tokenized public approval links, mobile-friendly approval UI, and worker-side visibility for approval metadata.
 
 ## What Still Needs To Be Done
 
@@ -171,7 +178,7 @@ As of 2026-06-10:
 ## Future Features We Can Add
 
 - Fully guided first-run onboarding with less technical setup exposure.
-- Customer estimate sign-off and acceptance workflow.
+- Customer portal enhancements and estimate history.
 - Richer voice-edit commands for direct field updates (for example, "change labor rate to 145").
 - Customer and CRM integrations (contacts, job history, follow-up reminders).
 - Dispatch/scheduling and team assignment workflows.

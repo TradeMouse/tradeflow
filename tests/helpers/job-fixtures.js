@@ -15,7 +15,26 @@ export function makeBackendJob(id, overrides = {}) {
     lineItems: [],
     recommendedFollowUp: "",
     customerMessage: "",
+    customerSignOff: null,
     createdAt: "2026-05-14T00:00:00.000Z",
+    ...overrides
+  };
+}
+
+export function makeCustomerSignOff(overrides = {}) {
+  return {
+    tokenHash: "signoff-token-hash",
+    issuedAt: "2026-05-14T00:00:00.000Z",
+    expiresAt: "2026-05-21T00:00:00.000Z",
+    status: "pending",
+    viewedAt: "",
+    signedOffAt: "",
+    approvedAt: "",
+    approvedByName: "",
+    approvalNote: "",
+    note: "",
+    updatedAt: "2026-05-14T00:00:00.000Z",
+    deliveryChannel: "sms",
     ...overrides
   };
 }
@@ -53,6 +72,7 @@ export function makeHttpRepositoryJob(overrides = {}) {
     ],
     recommendedFollowUp: overrides.recommendedFollowUp || "Inspect in 30 days.",
     customerMessage: overrides.customerMessage || "Work complete.",
+    customerSignOff: overrides.customerSignOff ?? null,
     createdAt: overrides.createdAt || "2026-05-14T00:00:00.000Z"
   };
 }
@@ -73,6 +93,7 @@ export function makeMobileJob(id = "job-mobile-1", overrides = {}) {
     recommendedFollowUp: "",
     customerMessage: "Default message",
     rawTranscript: "",
+    customerSignOff: null,
     photos: [],
     createdAt: new Date().toISOString(),
     ...overrides

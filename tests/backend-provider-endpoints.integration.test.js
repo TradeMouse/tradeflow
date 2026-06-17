@@ -11,6 +11,10 @@ import {
 } from "./helpers/encryption-test-helpers.js";
 import { makeBackendJob as makeJob, makeWalUpsertEntry } from "./helpers/job-fixtures.js";
 
+function extractCustomerSignOffToken(signOffUrl) {
+  return new URL(signOffUrl).searchParams.get("token");
+}
+
 test("provider endpoints require bearer auth", async () => {
   const backend = await startBackend();
 
@@ -530,7 +534,13 @@ test("send endpoint persists delivery metadata on the job record", async () => {
     ],
     recommendedFollowUp: "Check pressure next visit"
   });
-  const backend = await startBackend({ seedJobs: [job] });
+  const backend = await startBackend({
+    seedJobs: [job],
+    envOverrides: {
+      TRADEFLOW_CUSTOMER_SIGNOFF_PAGE_BASE_URL: "https://customer.tradeflow.test/signoff",
+      TRADEFLOW_CUSTOMER_SIGNOFF_TOKEN_TTL_MS: "60000"
+    }
+  });
 
   try {
     const response = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(job.id)}/send`, {
@@ -562,7 +572,14 @@ test("send endpoint persists delivery metadata on the job record", async () => {
     assert.match(body.delivery?.providerMessageId || "", /^sim_/);
     assert.equal(body.delivery?.attempts?.[0]?.idempotencyKey, "send-happy-key-1");
     assert.equal(body.delivery?.attempts?.[0]?.provider, "simulated");
+    assert.equal(body.job?.customerSignOff?.status, "pending");
+    assert.match(body.job?.customerSignOff?.tokenHash || "", /^[a-f0-9]{64}$/);
+    assert.match(body.job?.customerSignOff?.signOffUrl || "", /^https:\/\/customer\.tradeflow\.test\/signoff\?token=/);
     assert.equal(body.persistence?.persisted, true);
+
+    const signOffToken = extractCustomerSignOffToken(body.job?.customerSignOff?.signOffUrl || "");
+    assert.equal(typeof signOffToken, "string");
+    assert.equal(signOffToken?.length > 0, true);
 
     const findResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(job.id)}`, {
       method: "GET",
@@ -573,6 +590,17 @@ test("send endpoint persists delivery metadata on the job record", async () => {
     assert.equal(findBody.job?.delivery?.attemptCount, 1);
     assert.equal(findBody.job?.delivery?.attempts?.length, 1);
     assert.equal(findBody.job?.delivery?.idempotencyKey, "send-happy-key-1");
+    assert.equal(findBody.job?.delivery?.message, "");
+    assert.equal(findBody.job?.customerSignOff?.status, "pending");
+    assert.equal(findBody.job?.customerSignOff?.tokenHash, body.job?.customerSignOff?.tokenHash);
+
+    const storeText = await readFile(backend.workspace.dataFile, "utf8");
+    assert.equal(storeText.includes(signOffToken), false);
+    const storedStore = JSON.parse(storeText);
+    const storedJob = (storedStore.jobs || []).find((entry) => entry?.job?.id === job.id);
+    assert.ok(storedJob);
+    assert.equal(storedJob.job?.customerSignOff?.tokenHash, body.job?.customerSignOff?.tokenHash);
+    assert.equal(storedJob.job?.customerSignOff?.signOffUrl, undefined);
   } finally {
     await backend.stop();
   }
@@ -638,6 +666,266 @@ test("send endpoint is idempotent for repeated requests with the same key", asyn
     assert.equal(findBody.job?.delivery?.attemptCount, 1);
     assert.equal(findBody.job?.delivery?.attempts?.length, 1);
     assert.equal(findBody.job?.delivery?.message, "First send body should win.");
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("public customer sign-off lookup and approval persist approval metadata", async () => {
+  const job = makeJob("job-public-signoff", {
+    status: "approved",
+    customer: { name: "Jordan Lee", phone: "555-0102", address: "12 Maple Road" },
+    tradeType: "estimate",
+    summary: "Replace the faucet cartridge",
+    lineItems: [
+      { description: "Cartridge", quantity: 1, unitPrice: 45, total: 45 },
+      { description: "Labor", quantity: 1, unitPrice: 110, total: 110 }
+    ],
+    recommendedFollowUp: "Schedule a quick pressure check"
+  });
+  const backend = await startBackend({
+    seedJobs: [job],
+    envOverrides: {
+      TRADEFLOW_CUSTOMER_SIGNOFF_PAGE_BASE_URL: "https://customer.tradeflow.test/signoff",
+      TRADEFLOW_CUSTOMER_SIGNOFF_TOKEN_TTL_MS: "60000"
+    }
+  });
+
+  try {
+    const sendResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(job.id)}/send`, {
+      method: "POST",
+      headers: {
+        ...authHeaders(),
+        "Idempotency-Key": "public-signoff-send-key"
+      },
+      body: JSON.stringify({
+        channel: "sms",
+        recipient: "+15550005555",
+        message: ""
+      })
+    });
+    assert.equal(sendResponse.status, 200);
+    const sendBody = await sendResponse.json();
+    const token = extractCustomerSignOffToken(sendBody.job?.customerSignOff?.signOffUrl || "");
+    assert.equal(typeof token, "string");
+    assert.equal(token.length > 0, true);
+
+    const lookupResponse = await fetch(`${backend.baseUrl}/api/public/customer-signoffs/${encodeURIComponent(token)}`);
+    assert.equal(lookupResponse.status, 200);
+    const lookupBody = await lookupResponse.json();
+    assert.equal(lookupBody.estimate?.customerName, "Jordan Lee");
+    assert.equal(lookupBody.estimate?.tradeType, "estimate");
+    assert.equal(lookupBody.estimate?.total, 155);
+    assert.equal(lookupBody.customerSignOff?.status, "viewed");
+    assert.equal(lookupBody.customerSignOff?.approvedAt, "");
+    assert.equal(lookupBody.customerSignOff?.approvalNote, "");
+    assert.equal("tokenHash" in lookupBody.customerSignOff, false);
+
+    const approvalResponse = await fetch(`${backend.baseUrl}/api/public/customer-signoffs/${encodeURIComponent(token)}/approve`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        approvalNote: "Looks good to me"
+      })
+    });
+    assert.equal(approvalResponse.status, 200);
+    const approvalBody = await approvalResponse.json();
+    assert.equal(approvalBody.customerSignOff?.status, "approved");
+    assert.equal(approvalBody.customerSignOff?.approvalNote, "Looks good to me");
+    assert.equal(approvalBody.customerSignOff?.approvedByName, "Jordan Lee");
+    assert.equal(typeof approvalBody.customerSignOff?.approvedAt, "string");
+    assert.equal(approvalBody.estimate?.customerName, "Jordan Lee");
+
+    const replayResponse = await fetch(`${backend.baseUrl}/api/public/customer-signoffs/${encodeURIComponent(token)}/approve`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        approvalNote: "Second approval should be rejected"
+      })
+    });
+    assert.equal(replayResponse.status, 409);
+    const replayBody = await replayResponse.json();
+    assert.match(replayBody.error, /already completed/i);
+
+    const findResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(job.id)}`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(findResponse.status, 200);
+    const findBody = await findResponse.json();
+    assert.equal(findBody.job?.status, "customer_signed_off");
+    assert.equal(findBody.job?.customerSignOff?.status, "approved");
+    assert.equal(findBody.job?.customerSignOff?.approvalNote, "Looks good to me");
+    assert.equal(findBody.job?.customerSignOff?.approvedByName, "Jordan Lee");
+    assert.equal(findBody.job?.delivery?.message, "");
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("public customer sign-off query route supports customer-page lookup and approval", async () => {
+  const job = makeJob("job-public-signoff-query", {
+    status: "approved",
+    customer: { name: "Jordan Lee", phone: "555-0102", address: "12 Maple Road" },
+    tradeType: "estimate",
+    summary: "Replace the faucet cartridge",
+    lineItems: [
+      { description: "Cartridge", quantity: 1, unitPrice: 45, total: 45 },
+      { description: "Labor", quantity: 1, unitPrice: 110, total: 110 }
+    ],
+    recommendedFollowUp: "Schedule a quick pressure check"
+  });
+  const backend = await startBackend({
+    seedJobs: [job],
+    envOverrides: {
+      TRADEFLOW_CUSTOMER_SIGNOFF_PAGE_BASE_URL: "https://customer.tradeflow.test/signoff",
+      TRADEFLOW_CUSTOMER_SIGNOFF_TOKEN_TTL_MS: "60000"
+    }
+  });
+
+  try {
+    const sendResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(job.id)}/send`, {
+      method: "POST",
+      headers: {
+        ...authHeaders(),
+        "Idempotency-Key": "public-signoff-query-send-key"
+      },
+      body: JSON.stringify({
+        channel: "sms",
+        recipient: "+15550005555",
+        message: ""
+      })
+    });
+    assert.equal(sendResponse.status, 200);
+    const sendBody = await sendResponse.json();
+    const signOffUrl = sendBody.job?.customerSignOff?.signOffUrl || "";
+    const token = extractCustomerSignOffToken(signOffUrl);
+    assert.equal(typeof token, "string");
+    assert.equal(token.length > 0, true);
+    assert.equal(new URL(signOffUrl).searchParams.get("api"), `${backend.baseUrl}/api/customer-signoffs`);
+
+    const lookupResponse = await fetch(
+      `${backend.baseUrl}/api/customer-signoffs?token=${encodeURIComponent(token)}`
+    );
+    assert.equal(lookupResponse.status, 200);
+    const lookupBody = await lookupResponse.json();
+    assert.equal(lookupBody.estimate?.customerName, "Jordan Lee");
+    assert.equal(lookupBody.customerSignOff?.status, "viewed");
+    assert.equal(typeof lookupBody.customerSignOff?.viewedAt, "string");
+    assert.equal(lookupBody.customerSignOff?.viewedAt.length > 0, true);
+    assert.equal(lookupBody.customerSignOff?.note, "");
+
+    const approvalResponse = await fetch(
+      `${backend.baseUrl}/api/customer-signoffs?token=${encodeURIComponent(token)}`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          approvalNote: "Looks good to me"
+        })
+      }
+    );
+    assert.equal(approvalResponse.status, 200);
+    const approvalBody = await approvalResponse.json();
+    assert.equal(approvalBody.customerSignOff?.status, "approved");
+    assert.equal(approvalBody.customerSignOff?.note, "Looks good to me");
+    assert.equal(approvalBody.customerSignOff?.approvalNote, "Looks good to me");
+    assert.equal(approvalBody.customerSignOff?.approvedByName, "Jordan Lee");
+    assert.equal(typeof approvalBody.customerSignOff?.signedOffAt, "string");
+    assert.equal(approvalBody.estimate?.customerName, "Jordan Lee");
+
+    const replayResponse = await fetch(
+      `${backend.baseUrl}/api/customer-signoffs?token=${encodeURIComponent(token)}`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          approvalNote: "Second approval should be rejected"
+        })
+      }
+    );
+    assert.equal(replayResponse.status, 409);
+    const replayBody = await replayResponse.json();
+    assert.match(replayBody.error, /already completed/i);
+
+    const findResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(job.id)}`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(findResponse.status, 200);
+    const findBody = await findResponse.json();
+    assert.equal(findBody.job?.status, "customer_signed_off");
+    assert.equal(findBody.job?.customerSignOff?.status, "approved");
+    assert.equal(findBody.job?.customerSignOff?.approvalNote, "Looks good to me");
+    assert.equal(findBody.job?.customerSignOff?.approvedByName, "Jordan Lee");
+    assert.equal(findBody.job?.delivery?.message, "");
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("public customer sign-off rejects expired tokens", async () => {
+  const job = makeJob("job-expired-signoff", {
+    status: "approved",
+    customer: { name: "Taylor Chen", phone: "555-0103", address: "14 Birch Lane" },
+    summary: "Replace the shower valve",
+    lineItems: [{ description: "Valve", quantity: 1, unitPrice: 75, total: 75 }]
+  });
+  const backend = await startBackend({
+    seedJobs: [job],
+    envOverrides: {
+      TRADEFLOW_CUSTOMER_SIGNOFF_PAGE_BASE_URL: "https://customer.tradeflow.test/signoff",
+      TRADEFLOW_CUSTOMER_SIGNOFF_TOKEN_TTL_MS: "50"
+    }
+  });
+
+  try {
+    const sendResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(job.id)}/send`, {
+      method: "POST",
+      headers: {
+        ...authHeaders(),
+        "Idempotency-Key": "expired-signoff-send-key"
+      },
+      body: JSON.stringify({
+        channel: "email",
+        recipient: "customer@example.com",
+        message: ""
+      })
+    });
+    assert.equal(sendResponse.status, 200);
+    const sendBody = await sendResponse.json();
+    const token = extractCustomerSignOffToken(sendBody.job?.customerSignOff?.signOffUrl || "");
+    assert.equal(typeof token, "string");
+    assert.equal(token.length > 0, true);
+
+    await wait(100);
+
+    const lookupResponse = await fetch(`${backend.baseUrl}/api/public/customer-signoffs/${encodeURIComponent(token)}`);
+    assert.equal(lookupResponse.status, 410);
+    const lookupBody = await lookupResponse.json();
+    assert.match(lookupBody.error, /expired/i);
+    assert.equal(lookupBody.customerSignOff?.status, "viewed");
+
+    const approvalResponse = await fetch(`${backend.baseUrl}/api/public/customer-signoffs/${encodeURIComponent(token)}/approve`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        approvalNote: "Too late"
+      })
+    });
+    assert.equal(approvalResponse.status, 410);
+    const approvalBody = await approvalResponse.json();
+    assert.match(approvalBody.error, /expired/i);
   } finally {
     await backend.stop();
   }

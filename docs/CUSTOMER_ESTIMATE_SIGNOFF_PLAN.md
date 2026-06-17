@@ -1,11 +1,22 @@
 # Customer Estimate Sign-Off Plan
 
-Updated: 2026-06-03
+Updated: 2026-06-17
 Scope: Post-initial-release enhancement for customer approval of an estimate after it is sent.
 
 ## Objective
 
 Add a customer-facing sign-off step so a sent estimate can be reviewed and accepted by the customer before the job is treated as fully authorized.
+
+## Current Implementation
+
+The sign-off flow is now implemented in the current codebase:
+
+- Backend sends tokenized approval links and stores only hashed approval metadata on the job record.
+- Customer approval is handled by a mobile-friendly public page at `apps/web/signoff.html`.
+- Worker UI shows sign-off state through the delivery metadata card.
+- Backend and UI regression tests cover the lookup, approval, and status display paths.
+
+Follow-up work should focus on security review, release notes, and any deployment/configuration hardening that is still needed for production rollout.
 
 ## Why This Matters
 
@@ -120,4 +131,3 @@ Add tests for:
 - Should sign-off happen through SMS/email only, or should the app also support a QR/code flow?
 - Should customer approval be treated as a legal signature or a simple acceptance record?
 - Should deposits be blocked until sign-off is complete, or only recommended after sign-off?
-

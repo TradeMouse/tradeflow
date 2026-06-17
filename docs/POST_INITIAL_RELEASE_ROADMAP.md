@@ -1,6 +1,6 @@
 # Post-Initial Release Roadmap
 
-Updated: 2026-06-03
+Updated: 2026-06-17
 Scope: Android-first roadmap after the initial Google Play release is live.
 
 ## Current Project Status
@@ -15,6 +15,7 @@ Tradeflow is ready for Android release closeout, with the core product flow impl
 - Session auth, managed backend defaults, and admin-gated custom backend settings.
 - Offline queue, retry, conflict visibility, and clear-conflict actions.
 - Backend observability, metrics gates, CI checks, and reliability runbooks.
+- Customer estimate sign-off is implemented with tokenized approval links, a mobile-friendly public approval page, and worker-side visibility for approval metadata.
 
 The active release blocker is external: Google Play still requires one first manual Internal Testing upload before scripted EAS submit can complete. iOS remains deferred until after Android rollout/release stabilization.
 
@@ -185,7 +186,6 @@ Acceptance:
 Highest priority after initial release:
 
 - Pilot stabilization and setup recovery.
-- Customer estimate sign-off and approval workflow.
 - Voice edit commands.
 - Customer/job history.
 

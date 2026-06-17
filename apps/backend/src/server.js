@@ -1,4 +1,4 @@
-﻿import { createServer } from "node:http";
+import { createServer } from "node:http";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";
@@ -25,7 +25,8 @@ const STATUS_SEQUENCE = Object.freeze([
   "transcribing",
   "extracting",
   "ready_for_review",
-  "approved"
+  "approved",
+  "customer_signed_off"
 ]);
 const SENSITIVE_JOB_FIELDS = Object.freeze([
   "customer.phone",
@@ -40,6 +41,12 @@ const requestBodyLimit = readRequestBodyLimit(process.env.TRADEFLOW_REQUEST_BODY
 const mediaUploadByteLimit = readMediaUploadLimit(process.env.TRADEFLOW_BACKEND_MEDIA_MAX_UPLOAD_BYTES);
 const transcriptPersistenceMode = readTranscriptPersistenceMode(process.env.TRADEFLOW_BACKEND_TRANSCRIPT_POLICY);
 const persistenceStrictMode = readBooleanFlag(process.env.TRADEFLOW_BACKEND_PERSISTENCE_STRICT_MODE);
+const customerSignOffPageBaseUrl = sanitizeString(process.env.TRADEFLOW_CUSTOMER_SIGNOFF_PAGE_BASE_URL, 2_000) || "";
+const customerSignOffTokenTtlMs = readDurationMs(
+  process.env.TRADEFLOW_CUSTOMER_SIGNOFF_TOKEN_TTL_MS,
+  604_800_000,
+  { min: 1, max: 2_592_000_000 }
+);
 const encryptionKey = readEncryptionKey(process.env.TRADEFLOW_BACKEND_ENCRYPTION_KEY);
 const encryptionKeyRing = readEncryptionKeyRing(process.env.TRADEFLOW_BACKEND_ENCRYPTION_KEY_RING);
 const decryptionKeys = buildDecryptionKeys({ primaryKey: encryptionKey, keyRing: encryptionKeyRing });
@@ -155,6 +162,32 @@ const server = createServer(async (request, response) => {
       });
       return;
     }
+
+    const publicCustomerSignOffRoute = parsePublicCustomerSignOffRoute(url.pathname);
+    if (publicCustomerSignOffRoute) {
+      if (publicCustomerSignOffRoute.action === "lookup") {
+        if (request.method !== "GET") {
+          writeJson(response, 405, { error: "Method not allowed" });
+          return;
+        }
+
+        await handlePublicCustomerSignOffLookupRequest(response, {
+          token: publicCustomerSignOffRoute.token
+        });
+        return;
+      }
+
+      if (request.method !== "POST") {
+        writeJson(response, 405, { error: "Method not allowed" });
+        return;
+      }
+
+      await handlePublicCustomerSignOffApprovalRequest(request, response, {
+        token: publicCustomerSignOffRoute.token
+      });
+      return;
+    }
+
     if (url.pathname === "/api/auth/sign-in" || url.pathname === "/api/auth/session/sign-in") {
       if (request.method !== "POST") {
         writeJson(response, 405, { error: "Method not allowed" });
@@ -342,6 +375,43 @@ const server = createServer(async (request, response) => {
       return;
     }
 
+    if (url.pathname === "/api/customer-signoffs") {
+      const token = sanitizeString(url.searchParams.get("token"), 256) || "";
+      if (!token) {
+        writeJson(response, 422, { error: "Customer sign-off token is required" });
+        return;
+      }
+
+      if (request.method === "GET") {
+        await handlePublicCustomerSignOffLookupRequest(response, {
+          token
+        });
+        return;
+      }
+
+      if (request.method === "POST") {
+        await handlePublicCustomerSignOffApprovalRequest(request, response, {
+          token
+        });
+        return;
+      }
+
+      writeJson(response, 405, { error: "Method not allowed" });
+      return;
+    }
+
+    if (url.pathname === "/api/customer-signoffs/approve" && request.method === "POST") {
+      const token = sanitizeString(url.searchParams.get("token"), 256) || "";
+      if (!token) {
+        writeJson(response, 422, { error: "Customer sign-off token is required" });
+        return;
+      }
+
+      await handlePublicCustomerSignOffApprovalRequest(request, response, {
+        token
+      });
+      return;
+    }
     if (url.pathname === "/api/jobs" && request.method === "GET") {
       const auth = authenticate(request, tokenMap, sessionStore);
       if (!auth.ok) {
@@ -767,6 +837,10 @@ async function handleJobSendRequest(request, response, { orgId, jobId, requestCo
     return;
   }
 
+  const customerSignOffIssue = createCustomerSignOffIssue({
+    requestOrigin: resolveRequestOrigin(request),
+    channel
+  });
   const now = new Date().toISOString();
   const existingAttempts = Array.isArray(existingDelivery?.attempts) ? existingDelivery.attempts : [];
   const providerResult = await safeSendDelivery(deliveryPipeline, {
@@ -774,7 +848,8 @@ async function handleJobSendRequest(request, response, { orgId, jobId, requestCo
     recipient,
     message,
     job: lookupResult.job,
-    idempotencyKey
+    idempotencyKey,
+    customerSignOffUrl: customerSignOffIssue.signOffUrl
   });
   const attemptStatus = providerResult.ok ? "sent" : "failed";
   const providerStatusCode = sanitizePositiveInteger(providerResult.statusCode) || (providerResult.ok ? 200 : 502);
@@ -814,9 +889,16 @@ async function handleJobSendRequest(request, response, { orgId, jobId, requestCo
     lastError: providerError,
     attempts: [...existingAttempts, nextAttempt]
   };
+  const nextCustomerSignOff = createCustomerSignOffRecord({
+    tokenHash: customerSignOffIssue.tokenHash,
+    issuedAt: customerSignOffIssue.issuedAt,
+    expiresAt: customerSignOffIssue.expiresAt,
+    deliveryChannel: channel
+  });
 
   const saveResult = await getStore().upsert(orgId, {
     ...lookupResult.job,
+    customerSignOff: nextCustomerSignOff,
     delivery: nextDelivery
   });
 
@@ -837,6 +919,10 @@ async function handleJobSendRequest(request, response, { orgId, jobId, requestCo
         key: idempotencyKey,
         replayed: false
       },
+      customerSignOff: {
+        ...nextCustomerSignOff,
+        signOffUrl: customerSignOffIssue.signOffUrl
+      },
       persistence: saveResult.persistence
     });
     return;
@@ -844,27 +930,149 @@ async function handleJobSendRequest(request, response, { orgId, jobId, requestCo
 
   observability.recordSendCall({ success: providerResult.ok, replayed: false });
 
+  const responseJob = {
+    ...saveResult.job,
+    customerSignOff: {
+      ...(saveResult.job.customerSignOff || {}),
+      signOffUrl: customerSignOffIssue.signOffUrl
+    }
+  };
+
   if (!providerResult.ok) {
     writeJson(response, providerStatusCode, {
       error: providerError,
-      job: saveResult.job,
+      job: responseJob,
       delivery: saveResult.job.delivery || nextDelivery,
       idempotency: {
         key: idempotencyKey,
         replayed: false
       },
+      customerSignOff: responseJob.customerSignOff,
       persistence: saveResult.persistence
     });
     return;
   }
 
   writeJson(response, 200, {
-    job: saveResult.job,
+    job: responseJob,
     delivery: saveResult.job.delivery || null,
     idempotency: {
       key: idempotencyKey,
       replayed: false
     },
+    customerSignOff: responseJob.customerSignOff,
+    persistence: saveResult.persistence
+  });
+}
+
+async function handlePublicCustomerSignOffLookupRequest(response, { token }) {
+  const tokenHash = hashCustomerSignOffToken(token);
+  const lookupResult = await getStore().findByCustomerSignOffTokenHash(tokenHash);
+  const customerSignOff = normalizeCustomerSignOff(lookupResult.job?.customerSignOff);
+
+  if (!lookupResult.job || !customerSignOff) {
+    writeJson(response, 404, { error: "Customer sign-off not found" });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  const viewedCustomerSignOff = customerSignOff.status === "approved" || customerSignOff.viewedAt
+    ? customerSignOff
+    : {
+        ...customerSignOff,
+        status: "viewed",
+        viewedAt: now,
+        updatedAt: now
+      };
+
+  if (isCustomerSignOffExpired(viewedCustomerSignOff) && viewedCustomerSignOff.status !== "approved") {
+    writeJson(response, 410, {
+      error: "Customer sign-off link expired",
+      estimate: buildPublicCustomerEstimate(lookupResult.job),
+      customerSignOff: buildPublicCustomerSignOffView(viewedCustomerSignOff)
+    });
+    return;
+  }
+
+  writeJson(response, 200, {
+    estimate: buildPublicCustomerEstimate(lookupResult.job),
+    customerSignOff: buildPublicCustomerSignOffView(viewedCustomerSignOff)
+  });
+}
+
+async function handlePublicCustomerSignOffApprovalRequest(request, response, { token }) {
+  let payload;
+  try {
+    payload = await readOptionalJsonBody(request);
+  } catch (error) {
+    writeJson(response, 400, { error: error.message });
+    return;
+  }
+
+  const tokenHash = hashCustomerSignOffToken(token);
+  const lookupResult = await getStore().findByCustomerSignOffTokenHash(tokenHash);
+  const customerSignOff = normalizeCustomerSignOff(lookupResult.job?.customerSignOff);
+
+  if (!lookupResult.job || !customerSignOff) {
+    writeJson(response, 404, { error: "Customer sign-off not found" });
+    return;
+  }
+
+  if (customerSignOff.status === "approved" || lookupResult.job.status === "customer_signed_off") {
+    writeJson(response, 409, {
+      error: "Customer sign-off already completed",
+      estimate: buildPublicCustomerEstimate(lookupResult.job),
+      customerSignOff: buildPublicCustomerSignOffView(customerSignOff)
+    });
+    return;
+  }
+
+  if (isCustomerSignOffExpired(customerSignOff)) {
+    writeJson(response, 410, {
+      error: "Customer sign-off link expired",
+      estimate: buildPublicCustomerEstimate(lookupResult.job),
+      customerSignOff: buildPublicCustomerSignOffView(customerSignOff)
+    });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  const approvedByName =
+    sanitizeString(payload?.approvedByName, 128)
+    || sanitizeString(payload?.name, 128)
+    || sanitizeString(lookupResult.job.customer?.name, 128)
+    || "Customer";
+  const approvalNote = sanitizeString(payload?.approvalNote, 2_000) || "";
+  const nextCustomerSignOff = {
+    ...customerSignOff,
+    status: "approved",
+    viewedAt: customerSignOff.viewedAt || now,
+    signedOffAt: now,
+    approvedAt: now,
+    approvedByName,
+    approvalNote,
+    note: approvalNote,
+    updatedAt: now
+  };
+  const saveResult = await getStore().upsert(lookupResult.orgId, {
+    ...lookupResult.job,
+    status: "customer_signed_off",
+    customerSignOff: nextCustomerSignOff
+  });
+
+  if (!saveResult.ok) {
+    writeJson(response, saveResult.status, {
+      error: saveResult.error,
+      estimate: buildPublicCustomerEstimate(lookupResult.job),
+      customerSignOff: buildPublicCustomerSignOffView(nextCustomerSignOff),
+      persistence: saveResult.persistence
+    });
+    return;
+  }
+
+  writeJson(response, 200, {
+    estimate: buildPublicCustomerEstimate(saveResult.job),
+    customerSignOff: buildPublicCustomerSignOffView(saveResult.job.customerSignOff),
     persistence: saveResult.persistence
   });
 }
@@ -1019,6 +1227,35 @@ class FileBackedJobStore {
 
     return {
       job: matchesRequest ? clone(record.job) : null,
+      persistence: clone(this.#lastPersistence)
+    };
+  }
+
+  async findByCustomerSignOffTokenHash(tokenHash) {
+    await this.#ensureLoaded();
+
+    const normalizedTokenHash = sanitizeString(tokenHash, 128);
+    if (!normalizedTokenHash) {
+      return {
+        orgId: null,
+        job: null,
+        persistence: clone(this.#lastPersistence)
+      };
+    }
+
+    for (const record of this.#records.values()) {
+      if (sanitizeString(record.job?.customerSignOff?.tokenHash, 128) === normalizedTokenHash) {
+        return {
+          orgId: record.orgId,
+          job: clone(record.job),
+          persistence: clone(this.#lastPersistence)
+        };
+      }
+    }
+
+    return {
+      orgId: null,
+      job: null,
       persistence: clone(this.#lastPersistence)
     };
   }
@@ -1358,6 +1595,20 @@ function readSessionDurationMs(value, defaultSeconds, { min, max }) {
   }
 
   return rounded * 1_000;
+}
+
+function readDurationMs(value, fallbackMs, { min, max }) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) {
+    return fallbackMs;
+  }
+
+  const rounded = Math.floor(parsed);
+  if (rounded < min || rounded > max) {
+    return fallbackMs;
+  }
+
+  return rounded;
 }
 
 function readStorageMode(value) {
@@ -1743,6 +1994,50 @@ async function readJsonBody(request) {
   }
 }
 
+async function readOptionalJsonBody(request) {
+  const chunks = [];
+  let size = 0;
+  const limit = requestBodyLimit;
+
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > limit) {
+      throw new Error("Request body too large");
+    }
+    chunks.push(chunk);
+  }
+
+  if (chunks.length === 0) {
+    return {};
+  }
+
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw new Error("Request body must be valid JSON");
+  }
+}
+
+function parsePublicCustomerSignOffRoute(pathname) {
+  const approveMatch = /^\/api\/public\/customer-signoffs\/([^/]+)\/approve$/.exec(pathname);
+  if (approveMatch) {
+    return {
+      action: "approve",
+      token: sanitizeString(decodeURIComponent(approveMatch[1]), 256) || ""
+    };
+  }
+
+  const lookupMatch = /^\/api\/public\/customer-signoffs\/([^/]+)$/.exec(pathname);
+  if (lookupMatch) {
+    return {
+      action: "lookup",
+      token: sanitizeString(decodeURIComponent(lookupMatch[1]), 256) || ""
+    };
+  }
+
+  return null;
+}
+
 function resolveSendIdempotencyKey(request, payload, { jobId, channel, recipient, message }) {
   const headerKey = sanitizeString(request.headers["idempotency-key"], 256);
   if (headerKey) {
@@ -1792,6 +2087,163 @@ function resolveDeliveryAttemptResponseStatus(attempt) {
   return 200;
 }
 
+function createCustomerSignOffIssue({ requestOrigin, channel }) {
+  const token = createCustomerSignOffToken();
+  const issuedAt = new Date().toISOString();
+  return {
+    token,
+    tokenHash: hashCustomerSignOffToken(token),
+    issuedAt,
+    expiresAt: new Date(Date.now() + customerSignOffTokenTtlMs).toISOString(),
+    signOffUrl: buildCustomerSignOffPageUrl({ requestOrigin, token }),
+    deliveryChannel: sanitizeString(channel, 64) || ""
+  };
+}
+
+function createCustomerSignOffToken() {
+  return randomBytes(32).toString("base64url");
+}
+
+function hashCustomerSignOffToken(token) {
+  return createHash("sha256").update(sanitizeString(token, 256) || "", "utf8").digest("hex");
+}
+
+function buildCustomerSignOffPageUrl({ requestOrigin, token }) {
+  const baseUrl = customerSignOffPageBaseUrl || `${sanitizeString(requestOrigin, 2_000) || "http://localhost"}/customer-signoff`;
+  const resolved = new URL(baseUrl);
+  resolved.searchParams.set("token", token);
+  if (!resolved.searchParams.has("api")) {
+    resolved.searchParams.set(
+      "api",
+      `${sanitizeString(requestOrigin, 2_000) || "http://localhost"}/api/customer-signoffs`
+    );
+  }
+  return resolved.toString();
+}
+
+function createCustomerSignOffRecord({ tokenHash, issuedAt, expiresAt, deliveryChannel }) {
+  return {
+    tokenHash: sanitizeString(tokenHash, 128) || "",
+    issuedAt,
+    expiresAt,
+    status: "pending",
+    viewedAt: "",
+    signedOffAt: "",
+    approvedAt: "",
+    approvedByName: "",
+    approvalNote: "",
+    note: "",
+    updatedAt: issuedAt,
+    deliveryChannel: sanitizeString(deliveryChannel, 64) || ""
+  };
+}
+
+function normalizeCustomerSignOff(value) {
+  if (!value || typeof value !== "object") {
+    return null;
+  }
+
+  const tokenHash = sanitizeString(value.tokenHash, 128);
+  const issuedAt = sanitizeString(value.issuedAt, 64) || "";
+  const expiresAt = sanitizeString(value.expiresAt, 64);
+  if (!tokenHash || !expiresAt) {
+    return null;
+  }
+
+  const viewedAt = sanitizeString(value.viewedAt, 64) || sanitizeString(value.viewed_at, 64) || "";
+  const approvedAt = sanitizeString(value.approvedAt, 64) || sanitizeString(value.approved_at, 64) || "";
+  const signedOffAt = sanitizeString(value.signedOffAt, 64) || sanitizeString(value.signed_off_at, 64) || approvedAt;
+  const note = sanitizeString(
+    value.note
+    || value.customerNote
+    || value.message
+    || value.customerMessage
+    || value.approvalNote,
+    2_000
+  ) || "";
+
+  return {
+    tokenHash,
+    issuedAt,
+    expiresAt,
+    status: sanitizeString(value.status, 64) || "pending",
+    viewedAt,
+    signedOffAt,
+    approvedAt,
+    approvedByName: sanitizeString(value.approvedByName, 128) || "",
+    approvalNote: sanitizeString(value.approvalNote, 2_000) || note,
+    note,
+    updatedAt: sanitizeString(value.updatedAt, 64) || sanitizeString(value.updated_at, 64) || "",
+    deliveryChannel: sanitizeString(value.deliveryChannel, 64) || ""
+  };
+}
+
+function buildPublicCustomerEstimate(job) {
+  const customerName = sanitizeString(job?.customer?.name, 128) || "Customer";
+  const tradeType = sanitizeString(job?.tradeType, 128) || "estimate";
+  const summary = sanitizeString(job?.summary, 16_000) || "Summary unavailable";
+  const recommendedFollowUp = sanitizeString(job?.recommendedFollowUp, 16_000) || "";
+  const lineItems = Array.isArray(job?.lineItems) ? job.lineItems : [];
+  const publicLineItems = [];
+  let total = 0;
+
+  for (const item of lineItems) {
+    const description = sanitizeString(item?.description, 256) || "";
+    const quantity = toFiniteNumber(item?.quantity, NaN);
+    const unitPrice = toFiniteNumber(item?.unitPrice, NaN);
+    const lineTotal = Number.isFinite(quantity) && Number.isFinite(unitPrice)
+      ? roundMoney(quantity * unitPrice)
+      : toFiniteNumber(item?.total, NaN);
+
+    if (!description || !Number.isFinite(lineTotal)) {
+      continue;
+    }
+
+    total = roundMoney(total + lineTotal);
+    publicLineItems.push({
+      description,
+      quantity: Number.isFinite(quantity) ? quantity : null,
+      unitPrice: Number.isFinite(unitPrice) ? unitPrice : null,
+      total: lineTotal
+    });
+  }
+
+  return {
+    customerName,
+    tradeType,
+    summary,
+    lineItems: publicLineItems,
+    total,
+    recommendedFollowUp
+  };
+}
+
+function buildPublicCustomerSignOffView(customerSignOff) {
+  return {
+    status: sanitizeString(customerSignOff?.status, 64) || "pending",
+    issuedAt: sanitizeString(customerSignOff?.issuedAt, 64) || "",
+    viewedAt: sanitizeString(customerSignOff?.viewedAt, 64) || "",
+    signedOffAt: sanitizeString(customerSignOff?.signedOffAt, 64) || sanitizeString(customerSignOff?.approvedAt, 64) || "",
+    expiresAt: sanitizeString(customerSignOff?.expiresAt, 64) || "",
+    approvedAt: sanitizeString(customerSignOff?.approvedAt, 64) || "",
+    approvedByName: sanitizeString(customerSignOff?.approvedByName, 128) || "",
+    approvalNote: sanitizeString(customerSignOff?.approvalNote, 2_000) || sanitizeString(customerSignOff?.note, 2_000) || "",
+    note: sanitizeString(customerSignOff?.note, 2_000) || sanitizeString(customerSignOff?.approvalNote, 2_000) || "",
+    updatedAt: sanitizeString(customerSignOff?.updatedAt, 64) || "",
+    expiredAt: sanitizeString(customerSignOff?.expiredAt, 64) || "",
+    deliveryChannel: sanitizeString(customerSignOff?.deliveryChannel, 64) || ""
+  };
+}
+
+function isCustomerSignOffExpired(customerSignOff, nowMs = Date.now()) {
+  const expiryTime = Date.parse(sanitizeString(customerSignOff?.expiresAt, 64) || "");
+  if (!Number.isFinite(expiryTime)) {
+    return false;
+  }
+
+  return nowMs >= expiryTime;
+}
+
 function normalizeJob(rawJob) {
   if (!rawJob || typeof rawJob !== "object") {
     return null;
@@ -1811,6 +2263,7 @@ function normalizeJob(rawJob) {
   const recommendedFollowUp = sanitizeString(rawJob.recommendedFollowUp, 16_000) || "";
   const customerMessage = sanitizeString(rawJob.customerMessage, 16_000) || "";
   const createdAt = sanitizeString(rawJob.createdAt, 64) || new Date().toISOString();
+  const customerSignOff = normalizeCustomerSignOff(rawJob.customerSignOff);
   const delivery = normalizeDelivery(rawJob.delivery);
 
   if (!id || !customer || !tradeType || laborRate === null || !status || !lineItems) {
@@ -1830,6 +2283,7 @@ function normalizeJob(rawJob) {
     recommendedFollowUp,
     customerMessage,
     createdAt,
+    customerSignOff,
     delivery
   };
 }
@@ -2276,6 +2730,11 @@ function roundMoney(value) {
   return Math.round(value * 100) / 100;
 }
 
+function toFiniteNumber(value, fallback) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : fallback;
+}
+
 function sanitizeOrgId(value) {
   return sanitizeString(value, 128);
 }
@@ -2440,6 +2899,4 @@ function clone(value) {
 
   return JSON.parse(JSON.stringify(value));
 }
-
-
 

@@ -118,7 +118,11 @@ export function JobDetailScreen({
   const retryableSend = isJobSendRetryable(editableJob);
   const canSend = canSendEstimate(editableJob);
   const captureDisabled = approving || processingCapture || recordingBusy || captureBusy || savingJob;
-  const deliveryMetadata = useMemo(() => buildDeliveryMetadataView(job.delivery), [job.delivery]);
+  const deliveryMetadata = useMemo(
+    () => buildDeliveryMetadataView(job.delivery, job.customerSignOff),
+    [job.customerSignOff, job.delivery]
+  );
+  const hasDeliveryMetadata = Boolean(job.delivery && typeof job.delivery === "object");
   const pendingQueueCount = Math.max(0, Number(queueStatus?.pendingCount || 0));
   const conflictQueueCount = Math.max(0, Number(queueStatus?.conflictCount || 0));
   const hasQueuedOperations = pendingQueueCount > 0 || conflictQueueCount > 0;
@@ -449,7 +453,7 @@ export function JobDetailScreen({
             {Array.isArray(activeWorkflowState.steps) && activeWorkflowState.steps.length > 0 ? (
               <View style={styles.workflowBannerSteps}>
                 {activeWorkflowState.steps.map((step) => (
-                  <Text key={step} style={styles.workflowBannerStepText}>• {step}</Text>
+                  <Text key={step} style={styles.workflowBannerStepText}>- {step}</Text>
                 ))}
               </View>
             ) : null}
@@ -696,12 +700,44 @@ export function JobDetailScreen({
 
       {deliveryMetadata ? (
         <Section title="Delivery">
-          <Text style={styles.bodyText}>Status {toReadableDeliveryStatus(deliveryMetadata.status)}</Text>
-          <Text style={styles.bodyTextMuted}>Method {toReadableChannel(deliveryMetadata.channel)}</Text>
-          <Text style={styles.bodyTextMuted}>To {deliveryMetadata.recipient}</Text>
-          <Text style={styles.bodyTextMuted}>Attempts {deliveryMetadata.attemptCount}</Text>
-          {deliveryMetadata.lastAttemptAt ? (
-            <Text style={styles.bodyTextMuted}>Last attempt {deliveryMetadata.lastAttemptAt}</Text>
+          {hasDeliveryMetadata ? (
+            <>
+              <Text style={styles.bodyText}>Status {toReadableDeliveryStatus(deliveryMetadata.status)}</Text>
+              <Text style={styles.bodyTextMuted}>Method {toReadableChannel(deliveryMetadata.channel)}</Text>
+              <Text style={styles.bodyTextMuted}>To {deliveryMetadata.recipient}</Text>
+              <Text style={styles.bodyTextMuted}>Attempts {deliveryMetadata.attemptCount}</Text>
+              {deliveryMetadata.lastAttemptAt ? (
+                <Text style={styles.bodyTextMuted}>Last attempt {deliveryMetadata.lastAttemptAt}</Text>
+              ) : null}
+            </>
+          ) : null}
+
+          {deliveryMetadata.customerSignOff ? (
+            <View style={styles.signOffCard}>
+              <Text style={styles.signOffTitle}>
+                Customer sign-off {deliveryMetadata.customerSignOff.statusLabel}
+              </Text>
+              {[
+                ["Requested", deliveryMetadata.customerSignOff.createdAt],
+                ["Viewed", deliveryMetadata.customerSignOff.viewedAt],
+                ["Signed off", deliveryMetadata.customerSignOff.signedOffAt],
+                ["Expires", deliveryMetadata.customerSignOff.expiresAt],
+                ["Expired", deliveryMetadata.customerSignOff.expiredAt],
+                ["Updated", deliveryMetadata.customerSignOff.updatedAt]
+              ]
+                .filter(([, value]) => value)
+                .map(([label, value]) => (
+                  <Text key={`${label}-${value}`} style={styles.signOffTimestamp}>
+                    {label} {value}
+                  </Text>
+                ))}
+              {deliveryMetadata.customerSignOff.note ? (
+                <View style={styles.signOffNoteCard}>
+                  <Text style={styles.signOffNoteLabel}>Customer note</Text>
+                  <Text style={styles.signOffNoteText}>{deliveryMetadata.customerSignOff.note}</Text>
+                </View>
+              ) : null}
+            </View>
           ) : null}
         </Section>
       ) : null}
@@ -1106,6 +1142,40 @@ const styles = StyleSheet.create({
   bodyTextMuted: {
     color: COLORS.muted,
     marginTop: 2
+  },
+  signOffCard: {
+    marginTop: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "#b7d7d2",
+    backgroundColor: "rgba(15, 118, 110, 0.08)",
+    padding: 12
+  },
+  signOffTitle: {
+    color: COLORS.accentDark,
+    fontWeight: "700"
+  },
+  signOffTimestamp: {
+    color: COLORS.muted,
+    marginTop: 2
+  },
+  signOffNoteCard: {
+    marginTop: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: COLORS.line,
+    backgroundColor: "#fbfdfc",
+    padding: 10
+  },
+  signOffNoteLabel: {
+    color: COLORS.ink,
+    fontSize: 13,
+    fontWeight: "700",
+    marginBottom: 4
+  },
+  signOffNoteText: {
+    color: COLORS.ink,
+    lineHeight: 20
   },
   inputLabel: {
     color: COLORS.ink,

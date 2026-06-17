@@ -1,4 +1,4 @@
-﻿import { createHash } from "node:crypto";
+import { createHash } from "node:crypto";
 
 const DEFAULT_TIMEOUT_MS = 20_000;
 const TWILIO_DEFAULT_URL = "https://api.twilio.com/2010-04-01/Accounts";
@@ -47,10 +47,10 @@ export function createDeliveryPipeline({ env = process.env, fetchImpl = globalTh
     };
   }
 
-  async function send({ channel, recipient, message, job, idempotencyKey } = {}) {
+  async function send({ channel, recipient, message, job, idempotencyKey, customerSignOffUrl } = {}) {
     const normalizedChannel = (sanitizeString(channel, 64) || "").toLowerCase();
     const normalizedRecipient = sanitizeString(recipient, 512);
-    const normalizedMessage = resolveDeliveryMessage({ channel: normalizedChannel, message, job });
+    const normalizedMessage = resolveDeliveryMessage({ channel: normalizedChannel, message, job, customerSignOffUrl });
     const normalizedIdempotencyKey = sanitizeString(idempotencyKey, 256);
 
     if (!normalizedChannel || !normalizedRecipient) {
@@ -349,9 +349,17 @@ function buildSimulatedMessageId({ channel, recipient, message, idempotencyKey }
   return `sim_${hash}`;
 }
 
-function resolveDeliveryMessage({ channel, message, job }) {
+function resolveDeliveryMessage({ channel, message, job, customerSignOffUrl }) {
   const explicitMessage = sanitizeString(message, 4_000) || "";
-  const customerSummary = buildCustomerFacingDeliveryMessage({ job, channel });
+  const resolvedCustomerSignOffUrl = sanitizeString(
+    customerSignOffUrl || job?.customerSignOff?.signOffUrl,
+    2_000
+  ) || "";
+  const customerSummary = buildCustomerFacingDeliveryMessage({
+    job,
+    channel,
+    customerSignOffUrl: resolvedCustomerSignOffUrl
+  });
 
   if (explicitMessage && customerSummary) {
     return `${customerSummary}\n\nCustomer message:\n${explicitMessage}`;
@@ -376,7 +384,7 @@ function buildEmailSubject(job) {
   return `Tradeflow ${tradeType} for ${customerName}`;
 }
 
-function buildCustomerFacingDeliveryMessage({ job, channel }) {
+function buildCustomerFacingDeliveryMessage({ job, channel, customerSignOffUrl }) {
   const customerName = sanitizeString(job?.customer?.name, 128) || "Customer";
   const tradeType = sanitizeString(job?.tradeType, 128) || "estimate";
   const customerAddress = sanitizeString(job?.customer?.address, 2_000) || "";
@@ -416,6 +424,7 @@ function buildCustomerFacingDeliveryMessage({ job, channel }) {
     `Summary: ${summary}`,
     lineItemLines.length ? `Line items:\n${lineItemLines.join("\n")}` : "Line items: None provided",
     `Estimate total: ${formatMoney(lineItemsTotal)}`,
+    customerSignOffUrl ? `Review and sign off: ${customerSignOffUrl}` : "",
     channel === "email" ? "Reply if you would like to review the estimate." : ""
   ];
 
@@ -539,5 +548,3 @@ function sanitizeString(value, maxLength) {
   }
   return null;
 }
-
-

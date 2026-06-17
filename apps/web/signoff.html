@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <meta name="referrer" content="no-referrer">
+    <meta name="robots" content="noindex,nofollow,noarchive">
+    <title>Tradeflow Estimate Approval</title>
+    <link rel="stylesheet" href="src/signoff.css">
+  </head>
+  <body>
+    <main class="shell">
+      <section class="card" aria-labelledby="pageTitle">
+        <div class="heading">
+          <p class="eyebrow">Customer approval</p>
+          <h1 id="pageTitle">Review and approve the estimate</h1>
+          <p class="lede">
+            Only the estimate summary, line items, and total are shown here.
+          </p>
+        </div>
+
+        <div id="statusBanner" class="banner hidden" role="status" aria-live="polite"></div>
+        <div id="errorBanner" class="banner error hidden" role="alert"></div>
+
+        <div id="loadingState" class="state">
+          <div class="spinner" aria-hidden="true"></div>
+          <p>Loading estimate...</p>
+        </div>
+
+        <form id="approvalForm" class="form hidden" novalidate>
+          <section class="block" aria-labelledby="summaryLabel">
+            <p id="summaryLabel" class="section-label">Estimate summary</p>
+            <p id="summaryText" class="summary-text"></p>
+          </section>
+
+          <section class="block" aria-labelledby="lineItemsLabel">
+            <p id="lineItemsLabel" class="section-label">Line items</p>
+            <div id="lineItems" class="line-items"></div>
+          </section>
+
+          <section class="total-row" aria-label="Estimate total">
+            <span>Total</span>
+            <strong id="totalText"></strong>
+          </section>
+
+          <label class="note-field" for="noteInput">Optional note</label>
+          <textarea
+            id="noteInput"
+            class="note-input"
+            maxlength="500"
+            rows="4"
+            placeholder="Add a note for the worker"
+          ></textarea>
+
+          <button id="approveButton" class="primary-button" type="submit">
+            Approve estimate
+          </button>
+        </form>
+
+        <section id="successState" class="state success hidden" aria-live="polite">
+          <p class="section-label">Approved</p>
+          <p id="successText"></p>
+        </section>
+      </section>
+    </main>
+
+    <script type="module" src="src/signoff.js"></script>
+  </body>
+</html>

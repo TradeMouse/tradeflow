@@ -77,6 +77,35 @@ export class JournalBackedJobStore {
     };
   }
 
+  async findByCustomerSignOffTokenHash(tokenHash) {
+    await this.#ensureLoaded();
+
+    const normalizedTokenHash = normalizeLookupTokenHash(tokenHash);
+    if (!normalizedTokenHash) {
+      return {
+        orgId: null,
+        job: null,
+        persistence: this.#clone(this.#lastPersistence)
+      };
+    }
+
+    for (const record of this.#records.values()) {
+      if (normalizeLookupTokenHash(record.job?.customerSignOff?.tokenHash) === normalizedTokenHash) {
+        return {
+          orgId: record.orgId,
+          job: this.#clone(record.job),
+          persistence: this.#clone(this.#lastPersistence)
+        };
+      }
+    }
+
+    return {
+      orgId: null,
+      job: null,
+      persistence: this.#clone(this.#lastPersistence)
+    };
+  }
+
   async upsert(orgId, rawJob) {
     await this.#ensureLoaded();
 
@@ -555,4 +584,12 @@ function isWalUpsertEntry(value) {
     && value.record
     && typeof value.record === "object"
   );
+}
+
+function normalizeLookupTokenHash(value) {
+  if (typeof value === "string") {
+    return value.trim().slice(0, 128);
+  }
+
+  return null;
 }

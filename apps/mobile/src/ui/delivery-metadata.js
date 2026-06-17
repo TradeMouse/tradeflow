@@ -1,18 +1,25 @@
-export function buildDeliveryMetadataView(delivery) {
-  if (!delivery || typeof delivery !== "object") {
+export function buildDeliveryMetadataView(delivery, customerSignOffInput = null) {
+  const deliverySource = delivery && typeof delivery === "object" ? delivery : null;
+  const customerSignOff = buildCustomerSignOffView(
+    customerSignOffInput && typeof customerSignOffInput === "object"
+      ? customerSignOffInput
+      : deliverySource?.customerSignOff
+  );
+
+  if (!deliverySource && !customerSignOff) {
     return null;
   }
 
-  const status = sanitize(delivery.status) || "unknown";
-  const channel = sanitize(delivery.channel) || "unknown";
-  const recipient = sanitize(delivery.recipient) || "unknown";
-  const idempotencyKey = sanitize(delivery.idempotencyKey);
-  const attempts = Array.isArray(delivery.attempts) ? delivery.attempts.filter(Boolean) : [];
-  const explicitAttemptCount = toPositiveInteger(delivery.attemptCount);
+  const status = sanitize(deliverySource?.status) || "unknown";
+  const channel = sanitize(deliverySource?.channel) || "unknown";
+  const recipient = sanitize(deliverySource?.recipient) || "unknown";
+  const idempotencyKey = sanitize(deliverySource?.idempotencyKey);
+  const attempts = Array.isArray(deliverySource?.attempts) ? deliverySource.attempts.filter(Boolean) : [];
+  const explicitAttemptCount = toPositiveInteger(deliverySource?.attemptCount);
   const attemptCount = explicitAttemptCount || attempts.length || 0;
   const latestAttempt = attempts.length > 0 ? attempts[attempts.length - 1] : null;
   const provider = sanitize(latestAttempt?.provider);
-  const lastAttemptAt = sanitize(delivery.lastAttemptAt) || sanitize(latestAttempt?.attemptedAt);
+  const lastAttemptAt = sanitize(deliverySource?.lastAttemptAt) || sanitize(latestAttempt?.attemptedAt);
 
   return {
     status,
@@ -21,7 +28,8 @@ export function buildDeliveryMetadataView(delivery) {
     attemptCount,
     provider,
     idempotencyKey,
-    lastAttemptAt: formatIsoTimestamp(lastAttemptAt)
+    lastAttemptAt: formatIsoTimestamp(lastAttemptAt),
+    customerSignOff
   };
 }
 
@@ -51,4 +59,79 @@ function formatIsoTimestamp(value) {
   }
 
   return date.toISOString();
+}
+
+function buildCustomerSignOffView(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return null;
+  }
+
+  const status = normalizeCustomerSignOffStatus(value.status || value.state);
+  const note = sanitize(
+    value.note
+    || value.customerNote
+    || value.message
+    || value.customerMessage
+    || value.approvalNote
+  );
+  const createdAt = formatIsoTimestamp(value.createdAt || value.requestedAt || value.sentAt);
+  const viewedAt = formatIsoTimestamp(value.viewedAt || value.viewed_at);
+  const signedOffAt = formatIsoTimestamp(
+    value.signedOffAt
+    || value.signed_off_at
+    || value.approvedAt
+    || value.approved_at
+  );
+  const expiredAt = formatIsoTimestamp(value.expiredAt || value.expired_at);
+  const updatedAt = formatIsoTimestamp(value.updatedAt || value.updated_at);
+  const expiresAt = formatIsoTimestamp(value.expiresAt || value.expires_at);
+
+  if (!status && !note && !createdAt && !viewedAt && !signedOffAt && !expiredAt && !updatedAt && !expiresAt) {
+    return null;
+  }
+
+  return {
+    status: status || "pending",
+    statusLabel: toReadableCustomerSignOffStatus(status || "pending"),
+    note,
+    createdAt,
+    viewedAt,
+    signedOffAt,
+    expiredAt,
+    updatedAt,
+    expiresAt
+  };
+}
+
+function normalizeCustomerSignOffStatus(value) {
+  const normalized = sanitize(value).toLowerCase().replace(/-/g, "_");
+  switch (normalized) {
+    case "pending":
+    case "viewed":
+    case "signed_off":
+    case "expired":
+      return normalized;
+    case "approved":
+    case "accepted":
+    case "completed":
+    case "complete":
+      return "signed_off";
+    default:
+      return normalized;
+  }
+}
+
+function toReadableCustomerSignOffStatus(status) {
+  switch (status) {
+    case "pending":
+      return "Pending";
+    case "viewed":
+      return "Viewed";
+    case "signed_off":
+      return "Signed off";
+    case "expired":
+      return "Expired";
+    default:
+      return "Unknown";
+  }
 }
