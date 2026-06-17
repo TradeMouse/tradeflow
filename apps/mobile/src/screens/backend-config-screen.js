@@ -18,6 +18,7 @@ import {
   resolveManagedBackendConfig,
   validateDeploymentProfileConfig
 } from "../storage/backend-config-policy";
+import { parseBootstrapAccessCode } from "../utils/bootstrap-access-code.js";
 import { sanitizeString } from "../utils/sanitize.js";
 import { normalizeSessionAuth, resolveSessionToken } from "../utils/session-auth.js";
 
@@ -145,6 +146,10 @@ export function BackendConfigScreen({
     }),
     [activeBaseUrl, activeOrgId, allowCustomLocalDev, authToken, deploymentProfile, sessionAuth]
   );
+  const bootstrapAccessCode = useMemo(
+    () => parseBootstrapAccessCode(authToken),
+    [authToken]
+  );
 
   useEffect(() => {
     if (
@@ -167,8 +172,8 @@ export function BackendConfigScreen({
   }, [currentConfigKey, signInStatus.state, signInStatus.validatedKey]);
 
   const validationError = useMemo(() => {
-    if (!authToken.trim() && !resolveSessionToken(sessionAuth)) {
-      return "Access code is required.";
+    if (!bootstrapAccessCode && !resolveSessionToken(sessionAuth)) {
+      return "Workspace invite or access code is required.";
     }
 
     if (!profileValidation.ok) {
@@ -176,7 +181,7 @@ export function BackendConfigScreen({
     }
 
     return "";
-  }, [authToken, profileValidation.error, profileValidation.ok, sessionAuth]);
+  }, [bootstrapAccessCode, profileValidation.error, profileValidation.ok, sessionAuth]);
 
   const requiresConnectionCheck = typeof onValidateConnection === "function";
   const hasValidConnection = connectionStatus.state === "success" && connectionStatus.validatedKey === currentConfigKey;
@@ -186,7 +191,7 @@ export function BackendConfigScreen({
     && !signingIn
     && !validationError
     && typeof onSignIn === "function"
-    && authToken.trim().length > 0;
+    && bootstrapAccessCode.length > 0;
   const canRunSignOut = !saving && !signingIn && hasSession && typeof onSignOut === "function";
   const requiresSessionForStandardFlow = deploymentProfile === DEPLOYMENT_PROFILE_MANAGED;
   const hasSignInPrereq = !requiresSessionForStandardFlow || hasSession;
@@ -206,7 +211,7 @@ export function BackendConfigScreen({
     setConnectionStatus(createConnectionStatus());
   }
 
-  function buildConfigPayload(nextSessionAuth = sessionAuth) {
+  function buildConfigPayload(nextSessionAuth = sessionAuth, nextAuthToken = authToken) {
     return {
       deploymentProfile,
       baseUrl: activeBaseUrl,
@@ -214,7 +219,7 @@ export function BackendConfigScreen({
       customBaseUrl,
       customOrgId,
       allowCustomLocalDev,
-      authToken,
+      authToken: nextAuthToken,
       sessionAuth: nextSessionAuth
     };
   }
@@ -276,18 +281,24 @@ export function BackendConfigScreen({
     setSignInStatus(createConnectionStatus("checking", "Signing in..."));
 
     try {
-      const result = await onSignIn(buildConfigPayload());
+      const nextAuthToken = deploymentProfile === DEPLOYMENT_PROFILE_MANAGED
+        ? bootstrapAccessCode
+        : authToken;
+      const result = await onSignIn(buildConfigPayload(sessionAuth, nextAuthToken));
       if (result?.ok && result?.sessionAuth) {
         const nextSessionAuth = normalizeSessionAuth(result.sessionAuth);
         setSessionAuth(nextSessionAuth);
+        if (deploymentProfile === DEPLOYMENT_PROFILE_MANAGED) {
+          setAuthToken("");
+        }
         setSignInStatus(
           createConnectionStatus(
             "success",
-            result.message || "Session sign-in succeeded.",
+            result.message || "Session sign-in succeeded. You can continue.",
             toConfigKey({
               deploymentProfile,
               baseUrl: activeBaseUrl,
-              authToken,
+              authToken: deploymentProfile === DEPLOYMENT_PROFILE_MANAGED ? "" : authToken,
               orgId: activeOrgId,
               sessionAuth: nextSessionAuth,
               allowCustomLocalDev
@@ -342,12 +353,12 @@ export function BackendConfigScreen({
           </View>
           <View>
             <Text style={styles.brandTitle}>tradeflow</Text>
-            <Text style={styles.brandCopy}>Crew setup</Text>
+            <Text style={styles.brandCopy}>Join workspace</Text>
           </View>
         </View>
         <Text style={styles.eyebrow}>Get Started</Text>
-        <Text style={styles.title}>App Setup</Text>
-        <Text style={styles.subtitle}>Enter your company access code to connect.</Text>
+        <Text style={styles.title}>Join your workspace</Text>
+        <Text style={styles.subtitle}>Paste the invite link or access code your admin gave you.</Text>
       </View>
 
       <ScrollView
@@ -355,21 +366,21 @@ export function BackendConfigScreen({
         contentContainerStyle={styles.formPanelContent}
         keyboardShouldPersistTaps="handled"
       >
-        <Text style={styles.label}>Access Code</Text>
+        <Text style={styles.label}>Workspace Invite or Access Code</Text>
         <TextInput
           autoCapitalize="none"
           autoCorrect={false}
           editable={!saving}
           onChangeText={setAuthToken}
-          placeholder="Enter access code"
+          placeholder="Paste invite link or access code"
           placeholderTextColor="#8a9892"
           style={styles.input}
           value={authToken}
         />
         <Text style={styles.note}>
           {hasSession
-            ? "Session is active."
-            : "Enter your access code and sign in to start a secure session."}
+            ? "Session is active. The workspace code is no longer needed."
+            : "Enter the invite link or workspace code, then sign in to start a secure session."}
         </Text>
 
         <View style={styles.sessionRow}>
@@ -401,7 +412,7 @@ export function BackendConfigScreen({
           ]}
         >
           <Text style={styles.tertiaryButtonText}>
-            {signingIn ? "Signing In..." : "Sign In"}
+            {signingIn ? "Joining..." : "Join Workspace"}
           </Text>
         </Pressable>
 
@@ -498,7 +509,7 @@ export function BackendConfigScreen({
                 <Text style={styles.readOnlyLabel}>Managed Workspace</Text>
                 <Text style={styles.readOnlyValue}>{MANAGED_DEPLOYMENT.orgId}</Text>
                 <Text style={styles.note}>
-                  Standard setup uses access code + sign-in only. No custom endpoint editing is required.
+                  Standard setup uses the invite link or access code plus sign-in only. No custom endpoint editing is required.
                 </Text>
               </View>
             ) : (
@@ -578,7 +589,7 @@ export function BackendConfigScreen({
           </View>
         ) : (
           <Text style={styles.note}>
-            Most crews only need an access code and sign-in. Ask your admin before changing deployment settings.
+            Most crews only need the invite link or access code and sign-in. Ask your admin before changing deployment settings.
           </Text>
         )}
 

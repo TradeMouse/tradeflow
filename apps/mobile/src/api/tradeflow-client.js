@@ -1,6 +1,7 @@
-﻿import { sanitizeString } from "../utils/sanitize.js";
+import { sanitizeString } from "../utils/sanitize.js";
 
 import { normalizeSessionAuth } from "../utils/session-auth.js";
+import { parseBootstrapAccessCode } from "../utils/bootstrap-access-code.js";
 import { recordApiBreadcrumb } from "../telemetry/crash-reporting.js";
 
 class ApiError extends Error {
@@ -208,7 +209,7 @@ export function createTradeflowClient(config) {
       return clearSessionAuthState();
     },
     signInWithAccessCode: async ({ accessCode, orgId: signInOrgId } = {}) => {
-      const normalizedAccessCode = sanitizeString(accessCode, "");
+      const normalizedAccessCode = parseBootstrapAccessCode(accessCode);
       if (!normalizedAccessCode) {
         throw new ApiError("Sign-in requires access code.", 422);
       }

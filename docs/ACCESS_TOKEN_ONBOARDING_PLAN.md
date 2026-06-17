@@ -16,6 +16,13 @@ Let a contractor workspace join Tradeflow without asking them to manage raw back
 5. The app opens into the managed-default experience automatically.
 6. Admin-only controls remain available for enterprise custom endpoints and policy overrides.
 
+## Current Implementation Status
+
+- Mobile onboarding now accepts either a raw workspace code or a pasted invite link.
+- The session sign-in path already exists on the backend and is used by the mobile client.
+- After successful managed sign-in, the access code is cleared from the mobile setup state so it does not linger as a stored credential.
+- Standard users still land on the managed-default path; enterprise custom controls remain admin-gated.
+
 ## User Experience Rules
 
 - Standard users should see "Join workspace" language, not backend jargon.

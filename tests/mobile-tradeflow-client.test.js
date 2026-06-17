@@ -927,6 +927,45 @@ test("mobile client signInWithAccessCode stores session and uses it on subsequen
   }
 });
 
+test("mobile client signInWithAccessCode accepts invite links with accessCode query params", async () => {
+  const requests = [];
+  const client = createTradeflowClient({
+    baseUrl: "https://backend.test",
+    authToken: "token-mobile",
+    orgId: "org-mobile"
+  });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    requests.push({ url, init });
+    if (url.endsWith("/api/auth/session/sign-in")) {
+      return createJsonResponse(200, {
+        session: {
+          accessToken: "session-token-signed-in",
+          refreshToken: "refresh-token-signed-in",
+          expiresAt: "2099-01-01T00:00:00.000Z"
+        }
+      });
+    }
+    return createJsonResponse(404, { error: "Not found" });
+  };
+
+  try {
+    const signInResult = await client.signInWithAccessCode({
+      accessCode: "https://join.tradeflow.test/?accessCode=invite-code-789&ref=app",
+      orgId: "org-mobile"
+    });
+    assert.equal(signInResult.sessionAuth?.accessToken, "session-token-signed-in");
+
+    assert.equal(requests.length, 1);
+    const signInBody = JSON.parse(requests[0].init.body || "{}");
+    assert.equal(signInBody.accessCode, "invite-code-789");
+    assert.equal(signInBody.orgId, "org-mobile");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("mobile client signInWithAccessCode requires explicit access code", async () => {
   const client = createTradeflowClient({
     baseUrl: "https://backend.test",
