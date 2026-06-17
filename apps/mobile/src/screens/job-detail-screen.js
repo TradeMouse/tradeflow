@@ -62,7 +62,8 @@ export function JobDetailScreen({
   processingCapture,
   captureStatusText,
   captureResultText,
-  savingJob
+  savingJob,
+  workflowState
 }) {
   const [editForm, setEditForm] = useState(() => createEditableJobForm(job));
   const [recordingBusy, setRecordingBusy] = useState(false);
@@ -123,6 +124,49 @@ export function JobDetailScreen({
   const hasQueuedOperations = pendingQueueCount > 0 || conflictQueueCount > 0;
   const conflictErrorText = sanitizeString(queueStatus?.latestConflictError, "");
   const queueRetryHint = sanitizeString(queueStatus?.retryHint, "");
+  const activeWorkflowState = useMemo(() => {
+    if (workflowState) {
+      return workflowState;
+    }
+
+    if (processingCapture) {
+      return {
+        title: "Applying your recorded changes",
+        body: captureStatusText || "Tradeflow is turning the voice note into editable job updates.",
+        steps: [
+          "Transcribing the recording",
+          "Updating the job fields",
+          "Refreshing the saved draft"
+        ]
+      };
+    }
+
+    if (savingJob) {
+      return {
+        title: "Saving your edits",
+        body: "Tradeflow is writing the latest updates to the job and keeping the record in sync.",
+        steps: [
+          "Applying your edits",
+          "Saving the updated job",
+          "Refreshing the screen"
+        ]
+      };
+    }
+
+    if (approving) {
+      return {
+        title: "Sending the estimate",
+        body: "Tradeflow is recording the final details and sending the estimate to the customer.",
+        steps: [
+          "Preparing the send",
+          "Recording delivery details",
+          "Saving the sent estimate"
+        ]
+      };
+    }
+
+    return null;
+  }, [approving, captureStatusText, processingCapture, savingJob, workflowState]);
 
   function updateFormField(field, value) {
     setEditForm((current) => ({
@@ -396,6 +440,23 @@ export function JobDetailScreen({
         <Text style={styles.rateMeta}>Labor rate ${Number(editableJob.laborRate || 0).toFixed(2)}/hr</Text>
       </View>
 
+      {activeWorkflowState ? (
+        <View style={styles.workflowBanner}>
+          <ActivityIndicator color={COLORS.accent} size="small" />
+          <View style={styles.workflowBannerContent}>
+            <Text style={styles.workflowBannerTitle}>{activeWorkflowState.title}</Text>
+            <Text style={styles.workflowBannerText}>{activeWorkflowState.body}</Text>
+            {Array.isArray(activeWorkflowState.steps) && activeWorkflowState.steps.length > 0 ? (
+              <View style={styles.workflowBannerSteps}>
+                {activeWorkflowState.steps.map((step) => (
+                  <Text key={step} style={styles.workflowBannerStepText}>• {step}</Text>
+                ))}
+              </View>
+            ) : null}
+          </View>
+        </View>
+      ) : null}
+
       {errorText ? (
         <View style={styles.warningBanner}>
           <Text style={styles.warningText}>{errorText}</Text>
@@ -406,7 +467,7 @@ export function JobDetailScreen({
           <Text style={styles.warningText}>{captureErrorText}</Text>
         </View>
       ) : null}
-      {captureStatusText ? (
+      {!activeWorkflowState && captureStatusText ? (
         <View style={styles.progressBanner}>
           <ActivityIndicator color={COLORS.accent} size="small" />
           <Text style={styles.progressText}>{captureStatusText}</Text>
@@ -660,13 +721,15 @@ export function JobDetailScreen({
             pressed && styles.buttonPressed
           ]}
         >
-          <Text style={styles.captureButtonText}>
-            {recordingBusy
+        <Text style={styles.captureButtonText}>
+          {processingCapture || savingJob || approving
+            ? "Applying changes..."
+            : recordingBusy
               ? "Working..."
               : isRecording
                 ? "Stop Recording & Process"
                 : "Start Voice Recording"}
-          </Text>
+        </Text>
         </Pressable>
 
         <View style={styles.photoRow}>
@@ -886,6 +949,39 @@ const styles = StyleSheet.create({
   rateMeta: {
     color: "#b8c5bf",
     marginTop: 10
+  },
+  workflowBanner: {
+    marginTop: 10,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "#8bb8b1",
+    backgroundColor: "rgba(15, 118, 110, 0.08)",
+    paddingHorizontal: 12,
+    paddingVertical: 12
+  },
+  workflowBannerContent: {
+    flex: 1,
+    marginLeft: 10
+  },
+  workflowBannerTitle: {
+    color: COLORS.accentDark,
+    fontWeight: "800",
+    fontSize: 15
+  },
+  workflowBannerText: {
+    color: COLORS.accentDark,
+    lineHeight: 19,
+    marginTop: 4
+  },
+  workflowBannerSteps: {
+    marginTop: 8
+  },
+  workflowBannerStepText: {
+    color: COLORS.muted,
+    fontSize: 12,
+    marginTop: 2
   },
   warningBanner: {
     marginTop: 10,

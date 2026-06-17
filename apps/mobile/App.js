@@ -765,10 +765,10 @@ export default function App() {
 
   if (bootstrapping || !backendConfig) {
     return (
-      <SafeAreaView style={styles.loadingScreen}>
-        <ActivityIndicator color="#0f766e" size="large" />
-        <Text style={styles.loadingText}>Loading Tradeflow...</Text>
-      </SafeAreaView>
+      <LoadingStateScreen
+        body="Loading your jobs, sync queue, and saved settings."
+        title="Starting Tradeflow"
+      />
     );
   }
 
@@ -788,10 +788,10 @@ export default function App() {
   if (screen === SCREEN.DETAIL && selectedJob) {
     if (detailLoading) {
       return (
-        <SafeAreaView style={styles.loadingScreen}>
-          <ActivityIndicator color="#0f766e" size="large" />
-          <Text style={styles.loadingText}>Loading job...</Text>
-        </SafeAreaView>
+        <LoadingStateScreen
+          body="Tradeflow is applying the recorded changes and refreshing this job."
+          title="Applying your recorded changes"
+        />
       );
     }
 
@@ -826,7 +826,7 @@ export default function App() {
       {detailLoading ? (
         <View style={styles.inlineLoader}>
           <ActivityIndicator color="#0f766e" size="small" />
-          <Text style={styles.inlineLoaderText}>Loading...</Text>
+          <Text style={styles.inlineLoaderText}>Updating job details...</Text>
         </View>
       ) : null}
       <JobListScreen
@@ -1096,6 +1096,18 @@ function buildQueueRetryHint({ conflictCount, pendingCount }) {
   return "";
 }
 
+function LoadingStateScreen({ title, body }) {
+  return (
+    <SafeAreaView style={styles.loadingScreen}>
+      <View style={styles.loadingCard}>
+        <ActivityIndicator color="#0f766e" size="large" />
+        <Text style={styles.loadingText}>{title}</Text>
+        <Text style={styles.loadingBody}>{body}</Text>
+      </View>
+    </SafeAreaView>
+  );
+}
+
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
@@ -1108,9 +1120,28 @@ const styles = StyleSheet.create({
     alignItems: "center",
     paddingHorizontal: 24
   },
+  loadingCard: {
+    width: "100%",
+    maxWidth: 360,
+    alignItems: "center",
+    backgroundColor: "#ffffff",
+    borderColor: "#dce4df",
+    borderWidth: 1,
+    borderRadius: 18,
+    paddingHorizontal: 22,
+    paddingVertical: 24
+  },
   loadingText: {
     color: "#16211d",
     marginTop: 12,
+    fontSize: 18,
+    fontWeight: "700",
+    textAlign: "center"
+  },
+  loadingBody: {
+    color: "#4c5a54",
+    lineHeight: 20,
+    marginTop: 8,
     textAlign: "center"
   },
   inlineLoader: {
