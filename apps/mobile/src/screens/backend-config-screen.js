@@ -211,6 +211,7 @@ export function BackendConfigScreen({
     hasSignInPrereq,
     requiresSessionForStandardFlow
   });
+  const defaultLaborRateAmount = normalizeOptionalMoney(defaultLaborRate);
 
   function resetConnectionStatus() {
     setConnectionStatus(createConnectionStatus());
@@ -481,21 +482,41 @@ export function BackendConfigScreen({
             : "Enterprise custom profile is intended for admin-managed deployments."}
         </Text>
 
-        <Text style={styles.label}>Default Labor Rate</Text>
-        <TextInput
-          autoCapitalize="none"
-          autoCorrect={false}
-          editable={!saving}
-          keyboardType="decimal-pad"
-          onChangeText={setDefaultLaborRate}
-          placeholder="e.g. 125"
-          placeholderTextColor="#8a9892"
-          style={styles.input}
-          value={defaultLaborRate}
-        />
-        <Text style={styles.note}>
-          This rate pre-fills new jobs and voice-capture drafts for this organization. Leave it blank to keep the trade-specific starter rate.
-        </Text>
+        <View style={styles.sectionCard}>
+          <View style={styles.sectionHeaderRow}>
+            <View style={styles.sectionHeaderCopy}>
+              <Text style={styles.sectionKicker}>Organization pricing</Text>
+              <Text style={styles.sectionTitle}>Default labor rate</Text>
+            </View>
+            {defaultLaborRateAmount !== null ? (
+              <View style={styles.rateBadge}>
+                <Text style={styles.rateBadgeLabel}>Saved default</Text>
+                <Text style={styles.rateBadgeValue}>
+                  {formatLaborRate(defaultLaborRateAmount)}/hr
+                </Text>
+              </View>
+            ) : null}
+          </View>
+          <Text style={styles.sectionCopy}>
+            Set one default rate for the organization. New jobs and voice-capture drafts use it first,
+            while individual jobs can still be adjusted after capture.
+          </Text>
+          <Text style={styles.label}>Organization Default Labor Rate</Text>
+          <TextInput
+            autoCapitalize="none"
+            autoCorrect={false}
+            editable={!saving}
+            keyboardType="decimal-pad"
+            onChangeText={setDefaultLaborRate}
+            placeholder="e.g. 125"
+            placeholderTextColor="#8a9892"
+            style={styles.input}
+            value={defaultLaborRate}
+          />
+          <Text style={styles.note}>
+            Leave this blank to fall back to the trade-specific starter rate.
+          </Text>
+        </View>
 
         <Pressable
           disabled={saving}
@@ -897,6 +918,62 @@ const styles = StyleSheet.create({
     marginTop: 12,
     lineHeight: 18
   },
+  sectionCard: {
+    marginTop: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#d6e4de",
+    backgroundColor: "#f8fbf9",
+    padding: 14
+  },
+  sectionHeaderRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between"
+  },
+  sectionHeaderCopy: {
+    flex: 1
+  },
+  sectionKicker: {
+    color: COLORS.accentDark,
+    fontSize: 11,
+    fontWeight: "800",
+    letterSpacing: 0.6,
+    textTransform: "uppercase"
+  },
+  sectionTitle: {
+    color: COLORS.ink,
+    fontSize: 16,
+    fontWeight: "800",
+    marginTop: 3
+  },
+  sectionCopy: {
+    color: COLORS.muted,
+    lineHeight: 18,
+    marginTop: 8
+  },
+  rateBadge: {
+    minWidth: 116,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "#b9d6cf",
+    backgroundColor: COLORS.accentWash,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    alignItems: "flex-start"
+  },
+  rateBadgeLabel: {
+    color: COLORS.accentDark,
+    fontSize: 11,
+    fontWeight: "800",
+    textTransform: "uppercase"
+  },
+  rateBadgeValue: {
+    color: COLORS.ink,
+    fontSize: 15,
+    fontWeight: "800",
+    marginTop: 3
+  },
   sessionRow: {
     marginTop: 8,
     flexDirection: "row",
@@ -1059,5 +1136,14 @@ function normalizeOptionalMoney(value) {
   }
 
   return Math.round(parsed * 100) / 100;
+}
+
+function formatLaborRate(value) {
+  const amount = normalizeOptionalMoney(value);
+  if (amount === null) {
+    return "";
+  }
+
+  return `$${amount.toFixed(2)}`;
 }
 
