@@ -10,7 +10,7 @@ It helps a worker capture job details quickly, turn voice notes into an editable
 - Captures voice notes and images from mobile.
 - Sends audio/text through backend transcription and structured extraction.
 - Builds an editable draft (customer, phone, email, address, scope, line items, and message).
-- Supports explicit voice-edit commands for labor rate and customer contact fields while preserving manual draft edits.
+- Supports explicit voice-edit commands for labor rate, customer contact fields, scope, follow-up notes, customer message text, and line items while preserving manual draft edits.
 - Supports an organization-defined default labor rate that pre-fills new quick drafts and capture-driven drafts.
 - Supports approve-and-send with persisted delivery metadata.
 - Supports tokenized customer estimate sign-off links after send and records approval metadata.
@@ -184,7 +184,7 @@ As of 2026-06-18:
 
 - Fully guided first-run onboarding with less technical setup exposure.
 - Customer portal enhancements and estimate history.
-- Broader voice-edit commands for scope, line items, follow-up notes, and low-confidence confirmation UI.
+- Low-confidence confirmation UI for voice edits.
 - Customer and CRM integrations (contacts, job history, follow-up reminders).
 - Dispatch/scheduling and team assignment workflows.
 - In-app payments and deposit collection.

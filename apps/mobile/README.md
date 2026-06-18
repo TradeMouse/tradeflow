@@ -23,9 +23,9 @@ This folder now contains a practical Expo + React Native baseline wired to exist
 - If you need a different backend, override the env var at build time or use the Backend Config screen's enterprise custom profile.
 ## Voice-edit foundation
 
-- Explicit voice commands can update labor rate and customer contact fields.
+- Explicit voice commands can update labor rate, customer contact fields, scope, follow-up notes, customer message text, and line items.
 - Manual edits remain authoritative; voice capture merges into the existing draft instead of replacing it.
-- Broader voice-edit expansion for scope, line items, and low-confidence confirmation UI remains in the next slice.
+- Low-confidence confirmation UI for voice edits remains in the next slice.
 
 ## Not implemented yet (intentional)
 

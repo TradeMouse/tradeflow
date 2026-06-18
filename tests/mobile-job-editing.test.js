@@ -122,15 +122,25 @@ test("appendVoiceTranscriptToScopeNotes appends transcript into editable scope n
 });
 
 test("applyVoiceEditInstructions applies explicit spoken field updates without clearing existing draft values", () => {
-  const updated = applyVoiceEditInstructions(BASE_JOB, "Change labor rate to 145. Customer name is Jordan Lee. Phone number is 555-222-3333. Email is jordan@example.com. Address is 19 Pine Road.");
+  const updated = applyVoiceEditInstructions(
+    BASE_JOB,
+    "Change labor rate to 145. Customer name is Jordan Lee. Phone number is 555-222-3333. Email is jordan@example.com. Address is 19 Pine Road. Summary is Replace the leaking shutoff valve. Recommended follow up is Schedule pressure test tomorrow. Customer message is Your estimate is ready. Add two hours of diagnostic labor."
+  );
 
   assert.equal(updated.laborRate, 145);
   assert.equal(updated.customer.name, "Jordan Lee");
   assert.equal(updated.customer.phone, "555-222-3333");
   assert.equal(updated.customer.email, "jordan@example.com");
   assert.equal(updated.customer.address, "19 Pine Road");
-  assert.equal(updated.lineItems.length, 1);
+  assert.equal(updated.summary, "Replace the leaking shutoff valve");
+  assert.equal(updated.recommendedFollowUp, "Schedule pressure test tomorrow");
+  assert.equal(updated.customerMessage, "Your estimate is ready");
+  assert.equal(updated.lineItems.length, 2);
   assert.equal(updated.lineItems[0].description, "Initial site assessment");
+  assert.equal(updated.lineItems[1].description, "diagnostic labor");
+  assert.equal(updated.lineItems[1].quantity, 2);
+  assert.equal(updated.lineItems[1].unitPrice, 145);
+  assert.equal(updated.lineItems[1].total, 290);
 });
 
 test("send eligibility supports approved recovery before delivery succeeds", () => {

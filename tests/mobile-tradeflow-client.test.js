@@ -735,6 +735,100 @@ test("mobile client processCapturedJob applies explicit voice edits while keepin
   }
 });
 
+test("mobile client processCapturedJob preserves explicit scope and line-item voice edits through extraction", async () => {
+  const requests = [];
+  const job = makeJob("job-mobile-capture-voice-expansion", {
+    status: "draft",
+    customer: {
+      name: "Existing Customer",
+      phone: "+15550007777",
+      address: "42 Service Lane",
+      email: "existing@example.com"
+    },
+    laborRate: 95,
+    summary: "Manual summary from the contractor",
+    recommendedFollowUp: "Manual follow-up note",
+    customerMessage: "Manual customer message",
+    lineItems: [
+      { description: "Manual labor", quantity: 1, unitPrice: 95, total: 95 }
+    ],
+    rawTranscript: ""
+  });
+
+  const client = createTradeflowClient({
+    baseUrl: "https://backend.test",
+    authToken: "token-mobile",
+    orgId: "org-mobile"
+  });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    requests.push({ url, init });
+
+    if (url.endsWith(`/api/jobs/${encodeURIComponent(job.id)}`) && init.method === "PUT") {
+      const payload = JSON.parse(init.body || "{}");
+      return createJsonResponse(200, { job: payload });
+    }
+
+    if (url.endsWith("/api/providers/transcribe")) {
+      return createJsonResponse(200, {
+        transcript: "Summary is Replace the leaking shutoff valve. Recommended follow up is Schedule a return visit. Customer message is Your estimate is ready. Add two hours of diagnostic labor.",
+        meta: { source: "provider", usedFallback: false }
+      });
+    }
+
+    if (url.endsWith("/api/providers/extract")) {
+      return createJsonResponse(200, {
+        extraction: {
+          summary: "Provider summary that should not overwrite explicit scope",
+          lineItems: [
+            { description: "Provider labor", quantity: 3, unitPrice: 145, total: 435 }
+          ],
+          recommendedFollowUp: "Provider follow-up that should not overwrite explicit note",
+          customerMessage: "Provider customer message that should not overwrite explicit note",
+          customer: {
+            name: "Provider Customer",
+            phone: "999-999-9999",
+            address: "Provider address",
+            email: "provider@example.com"
+          }
+        }
+      });
+    }
+
+    return createJsonResponse(404, { error: "Not found" });
+  };
+
+  try {
+    const result = await client.processCapturedJob(job, {
+      transcript: "voice edit instructions"
+    });
+
+    assert.equal(result.job.summary, "Replace the leaking shutoff valve");
+    assert.equal(result.job.recommendedFollowUp, "Schedule a return visit");
+    assert.equal(result.job.customerMessage, "Your estimate is ready");
+    assert.equal(result.job.lineItems.length, 3);
+    assert.equal(result.job.lineItems[0].description, "Manual labor");
+    assert.equal(result.job.lineItems[1].description, "diagnostic labor");
+    assert.equal(result.job.lineItems[1].quantity, 2);
+    assert.equal(result.job.lineItems[1].unitPrice, 95);
+    assert.equal(result.job.lineItems[1].total, 190);
+    assert.equal(result.job.lineItems[2].description, "Provider labor");
+
+    const finalSave = requests
+      .filter((entry) => entry.url.endsWith(`/api/jobs/${encodeURIComponent(job.id)}`))
+      .map((entry) => JSON.parse(entry.init.body || "{}"))
+      .at(-1);
+
+    assert.equal(finalSave.summary, "Replace the leaking shutoff valve");
+    assert.equal(finalSave.recommendedFollowUp, "Schedule a return visit");
+    assert.equal(finalSave.customerMessage, "Your estimate is ready");
+    assert.equal(finalSave.lineItems.length, 3);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("mobile client processCapturedJob supports ready-for-review recapture without status regression", async () => {
   const requests = [];
   const job = makeJob("job-mobile-recapture", {

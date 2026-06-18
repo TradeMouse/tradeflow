@@ -657,40 +657,22 @@ function normalizeExtractedCustomer(value) {
   return Object.keys(normalized).length > 0 ? normalized : null;
 }
 
-function mergeExtractedCustomer(existingCustomer, extractedCustomer) {
-  const base = existingCustomer && typeof existingCustomer === "object" && !Array.isArray(existingCustomer)
-    ? { ...existingCustomer }
-    : {};
-
-  if (!extractedCustomer || typeof extractedCustomer !== "object" || Array.isArray(extractedCustomer)) {
-    return base;
-  }
-
-  const next = { ...base };
-  for (const field of ["name", "phone", "address", "email"]) {
-    const value = sanitizeString(extractedCustomer[field], "");
-    if (value) {
-      next[field] = value;
-    }
-  }
-
-  return next;
-}
-
 function mergeCapturedDraftWithExtraction(originalJob, job, extraction) {
   const currentJob = job && typeof job === "object" ? job : {};
   const original = originalJob && typeof originalJob === "object" ? originalJob : {};
-  const mergedCustomer = mergeExtractedCustomer(original.customer, currentJob.customer);
-  const summary = sanitizeString(extraction.summary, "") || sanitizeString(currentJob.summary, "");
-  const recommendedFollowUp = sanitizeString(extraction.recommendedFollowUp, "")
-    || sanitizeString(currentJob.recommendedFollowUp, "");
-  const customerMessage = sanitizeString(extraction.customerMessage, "")
-    || sanitizeString(currentJob.customerMessage, "");
-  const lineItems = Array.isArray(extraction.lineItems) && extraction.lineItems.length > 0
-    ? extraction.lineItems
-    : Array.isArray(currentJob.lineItems) && currentJob.lineItems.length > 0
-      ? currentJob.lineItems
-      : [];
+  const mergedCustomer = mergeCapturedCustomer(original.customer, currentJob.customer, extraction.customer);
+  const summary = mergeCapturedTextField(currentJob.summary, original.summary, extraction.summary);
+  const recommendedFollowUp = mergeCapturedTextField(
+    currentJob.recommendedFollowUp,
+    original.recommendedFollowUp,
+    extraction.recommendedFollowUp
+  );
+  const customerMessage = mergeCapturedTextField(
+    currentJob.customerMessage,
+    original.customerMessage,
+    extraction.customerMessage
+  );
+  const lineItems = mergeCapturedLineItems(original.lineItems, currentJob.lineItems, extraction.lineItems);
 
   return {
     ...currentJob,
@@ -700,6 +682,135 @@ function mergeCapturedDraftWithExtraction(originalJob, job, extraction) {
     customerMessage,
     lineItems
   };
+}
+
+function mergeCapturedCustomer(originalCustomer, currentCustomer, extractedCustomer) {
+  const original = originalCustomer && typeof originalCustomer === "object" && !Array.isArray(originalCustomer)
+    ? originalCustomer
+    : {};
+  const current = currentCustomer && typeof currentCustomer === "object" && !Array.isArray(currentCustomer)
+    ? currentCustomer
+    : {};
+  const extracted = extractedCustomer && typeof extractedCustomer === "object" && !Array.isArray(extractedCustomer)
+    ? extractedCustomer
+    : {};
+
+  const merged = {};
+  for (const field of ["name", "phone", "address", "email"]) {
+    const currentValue = sanitizeString(current[field], "");
+    const originalValue = sanitizeString(original[field], "");
+    const extractedValue = sanitizeString(extracted[field], "");
+
+    if (currentValue && currentValue !== originalValue) {
+      merged[field] = currentValue;
+      continue;
+    }
+
+    if (extractedValue) {
+      merged[field] = extractedValue;
+      continue;
+    }
+
+    if (currentValue) {
+      merged[field] = currentValue;
+      continue;
+    }
+
+    if (originalValue) {
+      merged[field] = originalValue;
+    }
+  }
+
+  return merged;
+}
+
+function mergeCapturedTextField(currentValue, originalValue, extractedValue) {
+  const current = sanitizeString(currentValue, "");
+  const original = sanitizeString(originalValue, "");
+  const extracted = sanitizeString(extractedValue, "");
+
+  if (current && current !== original) {
+    return current;
+  }
+
+  if (extracted) {
+    return extracted;
+  }
+
+  return current;
+}
+
+function mergeCapturedLineItems(originalLineItems, currentLineItems, extractedLineItems) {
+  const normalizedOriginal = normalizeLineItemsForMerge(originalLineItems);
+  const normalizedCurrent = normalizeLineItemsForMerge(currentLineItems);
+  const normalizedExtracted = normalizeLineItemsForMerge(extractedLineItems);
+
+  if (normalizedCurrent.length !== normalizedOriginal.length) {
+    return mergeUniqueLineItems(normalizedCurrent, normalizedExtracted);
+  }
+
+  if (normalizedExtracted.length > 0) {
+    return normalizedExtracted;
+  }
+
+  return normalizedCurrent;
+}
+
+function mergeUniqueLineItems(primaryItems, additionalItems) {
+  const merged = [];
+  const seen = new Set();
+
+  for (const item of normalizeLineItemsForMerge(primaryItems)) {
+    const signature = lineItemSignature(item);
+    if (!signature || seen.has(signature)) {
+      continue;
+    }
+
+    seen.add(signature);
+    merged.push(item);
+  }
+
+  for (const item of normalizeLineItemsForMerge(additionalItems)) {
+    const signature = lineItemSignature(item);
+    if (!signature || seen.has(signature)) {
+      continue;
+    }
+
+    seen.add(signature);
+    merged.push(item);
+  }
+
+  return merged;
+}
+
+function lineItemSignature(item) {
+  const description = sanitizeString(item?.description, "").toLowerCase();
+  const quantity = roundMoney(Number(item?.quantity) || 0).toFixed(2);
+  const unitPrice = roundMoney(Number(item?.unitPrice) || 0).toFixed(2);
+  const total = roundMoney(Number(item?.total) || 0).toFixed(2);
+
+  if (!description && quantity === "0.00" && unitPrice === "0.00" && total === "0.00") {
+    return "";
+  }
+
+  return `${description}|${quantity}|${unitPrice}|${total}`;
+}
+
+function normalizeLineItemsForMerge(items) {
+  if (!Array.isArray(items) || items.length === 0) {
+    return [];
+  }
+
+  return items.map((item) => ({
+    description: sanitizeString(item?.description, ""),
+    quantity: Number(item?.quantity),
+    unitPrice: Number(item?.unitPrice),
+    total: Number(item?.total)
+  }));
+}
+
+function roundMoney(value) {
+  return Math.round(Number(value || 0) * 100) / 100;
 }
 
 function resolveDeliveryTarget(job) {

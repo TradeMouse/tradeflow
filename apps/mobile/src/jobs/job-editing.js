@@ -94,6 +94,32 @@ function applyVoiceEditInstructions(job, transcript) {
     }
   );
 
+  applyStringCommand(
+    lowerTranscript,
+    /(?:summary|scope(?: notes)?|job scope)\s+(?:is|to|=|:)\s+([^.;]+)/i,
+    (value) => {
+      nextJob.summary = sanitizeString(value, "");
+    }
+  );
+
+  applyStringCommand(
+    lowerTranscript,
+    /(?:follow[- ]?up(?: notes?)?|recommended follow[- ]?up)\s+(?:is|to|=|:)\s+([^.;]+)/i,
+    (value) => {
+      nextJob.recommendedFollowUp = sanitizeString(value, "");
+    }
+  );
+
+  applyStringCommand(
+    lowerTranscript,
+    /(?:customer message|message to customer)\s+(?:is|to|=|:)\s+([^.;]+)/i,
+    (value) => {
+      nextJob.customerMessage = sanitizeString(value, "");
+    }
+  );
+
+  applyVoiceLineItemCommand(lowerTranscript, nextJob);
+
   return nextJob;
 }
 
@@ -235,4 +261,147 @@ function applyStringCommand(transcript, pattern, apply) {
 
 function sanitizeVoiceCommandValue(value) {
   return sanitizeString(value, "").replace(/[.,;]+$/g, "");
+}
+
+function sanitizeLineItemDescription(value) {
+  return sanitizeString(value, "").replace(/[.,;]+$/g, "");
+}
+
+function applyVoiceLineItemCommand(transcript, job) {
+  const currentLaborRate = parseNonNegativeMoney(job?.laborRate, 0);
+  const quantityCommand = transcript.match(
+    /(?:add|append|include)\s+((?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|[0-9]+(?:\.[0-9]+)?)(?:\s+(?:and a half|half))?)\s+(?:hour|hours|hr|hrs|item|items|unit|units)\s+of\s+(.+?)(?:\s+(?:for|at|priced at|costing)\s+\$?([0-9]+(?:\.[0-9]+)?))?(?:[.;]|$)/i
+  );
+  if (quantityCommand) {
+    const description = sanitizeLineItemDescription(quantityCommand[2]);
+    const quantity = parseVoiceQuantity(quantityCommand[1], 1);
+    const unitPrice = parseNonNegativeMoney(quantityCommand[3], currentLaborRate);
+    appendVoiceLineItem(job, {
+      description,
+      quantity,
+      unitPrice
+    });
+    return;
+  }
+
+  const pricedCommand = transcript.match(
+    /(?:add|append|include)\s+(?:a\s+)?(?:line item\s+)?(.+?)\s+(?:for|at|priced at|costing)\s+\$?([0-9]+(?:\.[0-9]+)?)(?:\s*(?:x|times|for)\s*([0-9]+(?:\.[0-9]+)?))?(?:[.;]|$)/i
+  );
+  if (!pricedCommand) {
+    return;
+  }
+
+  const description = sanitizeLineItemDescription(pricedCommand[1]);
+  const unitPrice = parseNonNegativeMoney(pricedCommand[2], currentLaborRate);
+  const quantity = parsePositiveQuantity(pricedCommand[3] || "1", 1);
+  appendVoiceLineItem(job, {
+    description,
+    quantity,
+    unitPrice
+  });
+}
+
+function appendVoiceLineItem(job, { description, quantity, unitPrice }) {
+  const currentItems = normalizeLineItemsForSave(job?.lineItems);
+  const normalizedDescription = sanitizeLineItemDescription(description);
+  if (!normalizedDescription) {
+    return currentItems;
+  }
+
+  const safeQuantity = parsePositiveQuantity(quantity, 1);
+  const safeUnitPrice = parseNonNegativeMoney(unitPrice, 0);
+  const nextItems = [...currentItems];
+  nextItems.push({
+    description: normalizedDescription,
+    quantity: safeQuantity,
+    unitPrice: safeUnitPrice,
+    total: roundMoney(safeQuantity * safeUnitPrice)
+  });
+  job.lineItems = nextItems;
+  return nextItems;
+}
+
+function parseVoiceQuantity(value, fallback) {
+  const normalized = sanitizeString(value, "").toLowerCase().trim();
+  if (!normalized) {
+    return fallback;
+  }
+
+  const numeric = Number(normalized);
+  if (Number.isFinite(numeric) && numeric > 0) {
+    return Math.round(numeric * 100) / 100;
+  }
+
+  if (normalized === "half") {
+    return 0.5;
+  }
+
+  const halfMatch = normalized.match(/^(.+?)\s+and a half$/);
+  if (halfMatch) {
+    const whole = parseVoiceNumberWord(halfMatch[1], NaN);
+    if (Number.isFinite(whole)) {
+      return whole + 0.5;
+    }
+  }
+
+  const wordValue = parseVoiceNumberWord(normalized, NaN);
+  if (Number.isFinite(wordValue) && wordValue > 0) {
+    return wordValue;
+  }
+
+  return fallback;
+}
+
+function parseVoiceNumberWord(value, fallback) {
+  const normalized = sanitizeString(value, "").toLowerCase().replace(/-/g, " ").trim();
+  if (!normalized) {
+    return fallback;
+  }
+
+  const exactMap = {
+    zero: 0,
+    one: 1,
+    two: 2,
+    three: 3,
+    four: 4,
+    five: 5,
+    six: 6,
+    seven: 7,
+    eight: 8,
+    nine: 9,
+    ten: 10,
+    eleven: 11,
+    twelve: 12,
+    thirteen: 13,
+    fourteen: 14,
+    fifteen: 15,
+    sixteen: 16,
+    seventeen: 17,
+    eighteen: 18,
+    nineteen: 19,
+    twenty: 20,
+    thirty: 30,
+    forty: 40,
+    fifty: 50,
+    sixty: 60,
+    seventy: 70,
+    eighty: 80,
+    ninety: 90,
+    hundred: 100
+  };
+
+  if (Object.prototype.hasOwnProperty.call(exactMap, normalized)) {
+    return exactMap[normalized];
+  }
+
+  const parts = normalized.split(/\s+/).filter(Boolean);
+  if (parts.length === 2 && Object.prototype.hasOwnProperty.call(exactMap, parts[0]) && Object.prototype.hasOwnProperty.call(exactMap, parts[1])) {
+    const tens = exactMap[parts[0]];
+    const ones = exactMap[parts[1]];
+    if (tens >= 20 && tens < 100 && ones >= 0 && ones < 10) {
+      return tens + ones;
+    }
+  }
+
+  return fallback;
 }
