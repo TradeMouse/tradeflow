@@ -1,6 +1,6 @@
 # Post-Initial Release Roadmap
 
-Updated: 2026-06-17
+Updated: 2026-06-18
 Scope: Android-first roadmap after the initial Google Play release is live.
 
 ## Current Project Status
@@ -16,6 +16,7 @@ Tradeflow is ready for Android release closeout, with the core product flow impl
 - Offline queue, retry, conflict visibility, and clear-conflict actions.
 - Backend observability, metrics gates, CI checks, and reliability runbooks.
 - Customer estimate sign-off is implemented with tokenized approval links, a mobile-friendly public approval page, and worker-side visibility for approval metadata.
+- Voice-edit foundation is implemented for explicit labor-rate and customer/contact updates while preserving manual draft edits.
 
 The active release blocker is external: Google Play still requires one first manual Internal Testing upload before scripted EAS submit can complete. iOS remains deferred until after Android rollout/release stabilization.
 
@@ -65,14 +66,21 @@ Acceptance:
 
 ## Phase R2 - Voice Workflow Expansion
 
+Status: In progress (foundation slice shipped)
+
 Target: Make voice editing feel like the core product, not just transcription.
 
 Goals:
 
-- Add voice edit commands for direct field updates, such as "change labor rate to 145" or "add two hours of diagnostic labor".
+- Add voice edit commands for direct field updates, starting with labor rate and customer/contact fields.
 - Support voice-driven corrections for customer name, phone, email, address, scope, line items, and follow-up notes.
 - Add confirmation UI for voice edits before persistence when confidence is low.
 - Preserve the current editable review screen as the final authority.
+
+Progress:
+
+- Explicit labor-rate and customer/contact voice edits are implemented and merge into drafts without overwriting manual edits.
+- Broader scope/line-item voice editing and low-confidence confirmation UI remain next.
 
 Acceptance:
 

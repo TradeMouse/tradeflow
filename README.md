@@ -10,6 +10,7 @@ It helps a worker capture job details quickly, turn voice notes into an editable
 - Captures voice notes and images from mobile.
 - Sends audio/text through backend transcription and structured extraction.
 - Builds an editable draft (customer, phone, email, address, scope, line items, and message).
+- Supports explicit voice-edit commands for labor rate and customer contact fields while preserving manual draft edits.
 - Supports an organization-defined default labor rate that pre-fills new quick drafts and capture-driven drafts.
 - Supports approve-and-send with persisted delivery metadata.
 - Supports tokenized customer estimate sign-off links after send and records approval metadata.
@@ -157,7 +158,7 @@ flowchart TD
 
 ## What We Have Completed
 
-As of 2026-06-17:
+As of 2026-06-18:
 
 - Phase 0-1: platform scaffolding + shared core extraction completed.
 - Phase 2: backend authority completed (auth/org scoping, durable persistence modes, strict readiness gates).
@@ -170,6 +171,7 @@ As of 2026-06-17:
 - Google Play first-manual-upload prerequisite is complete, and the Android internal build/release path is unblocked.
 - Android voice capture compatibility is aligned end-to-end: the mobile client and backend both normalize `.m4a` recordings to `audio/mp4` before transcription.
 - Customer estimate sign-off is implemented with tokenized public approval links, mobile-friendly approval UI, and worker-side visibility for approval metadata.
+- Voice-edit foundation is implemented for explicit labor-rate and customer contact updates while preserving manual draft edits.
 - Organization-level default labor rate can be set in the backend config screen and is used to prefill new quick drafts and voice-capture drafts.
 
 ## What Still Needs To Be Done
@@ -182,7 +184,7 @@ As of 2026-06-17:
 
 - Fully guided first-run onboarding with less technical setup exposure.
 - Customer portal enhancements and estimate history.
-- Richer voice-edit commands for direct field updates (for example, "change labor rate to 145").
+- Broader voice-edit commands for scope, line items, follow-up notes, and low-confidence confirmation UI.
 - Customer and CRM integrations (contacts, job history, follow-up reminders).
 - Dispatch/scheduling and team assignment workflows.
 - In-app payments and deposit collection.

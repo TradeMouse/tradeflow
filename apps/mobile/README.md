@@ -1,4 +1,4 @@
-﻿# Tradeflow Mobile (Phase 4 Foundation - Slice 1)
+# Tradeflow Mobile (Phase 4 Foundation - Slice 1)
 
 This folder now contains a practical Expo + React Native baseline wired to existing Tradeflow backend contracts.
 
@@ -21,6 +21,12 @@ This folder now contains a practical Expo + React Native baseline wired to exist
 - Release builds inject `EXPO_PUBLIC_TRADEFLOW_MANAGED_BASE_URL` via `apps/mobile/eas.json`, so the app opens against the hosted backend by default.
 - Local Android development still rewrites loopback URLs to the emulator host (`http://10.0.2.2:4180`).
 - If you need a different backend, override the env var at build time or use the Backend Config screen's enterprise custom profile.
+## Voice-edit foundation
+
+- Explicit voice commands can update labor rate and customer contact fields.
+- Manual edits remain authoritative; voice capture merges into the existing draft instead of replacing it.
+- Broader voice-edit expansion for scope, line items, and low-confidence confirmation UI remains in the next slice.
+
 ## Not implemented yet (intentional)
 
 - Authentication UX beyond direct token entry
