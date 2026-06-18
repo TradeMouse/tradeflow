@@ -95,6 +95,7 @@ export function createTradeflowClient(config) {
   const baseUrl = normalizeBaseUrl(config?.baseUrl || resolveDefaultRuntimeBaseUrl(runtimePlatform), runtimePlatform);
   const fallbackAuthToken = sanitizeString(config?.authToken, "");
   const orgId = sanitizeString(config?.orgId || "org-demo", "org-demo");
+  const defaultLaborRate = normalizeLaborRate(config?.defaultLaborRate);
   const transportGuard = resolveTransportGuard(baseUrl);
   const onSessionAuthChanged = typeof config?.onSessionAuthChanged === "function"
     ? config.onSessionAuthChanged
@@ -330,8 +331,10 @@ export function createTradeflowClient(config) {
       }
 
       const nextPhotos = mergePhotos(job.photos, normalizePhotos(photos));
+      const resolvedLaborRate = normalizeLaborRate(job?.laborRate) ?? defaultLaborRate ?? 0;
       let workingJob = await persistJob(request, job, {
-        photos: nextPhotos
+        photos: nextPhotos,
+        laborRate: resolvedLaborRate
       }, "capture_photos");
 
       workingJob = await persistCaptureProgress(request, workingJob, "recording_added");
@@ -827,6 +830,22 @@ function normalizeHost(host) {
     return host.slice(1, -1);
   }
   return host;
+}
+
+function normalizeLaborRate(value) {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (typeof value === "string" && value.trim() === "") {
+    return null;
+  }
+
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    return null;
+  }
+
+  return Math.round(parsed * 100) / 100;
 }
 
 function buildExtractionContext(job) {

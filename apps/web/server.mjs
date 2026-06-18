@@ -52,6 +52,8 @@ function resolveDocumentFile(pathname) {
       return "privacy.html";
     case "/signoff":
     case "/signoff.html":
+    case "/customer-signoff":
+    case "/customer-signoff.html":
       return "signoff.html";
     default:
       return null;

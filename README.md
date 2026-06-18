@@ -10,6 +10,7 @@ It helps a worker capture job details quickly, turn voice notes into an editable
 - Captures voice notes and images from mobile.
 - Sends audio/text through backend transcription and structured extraction.
 - Builds an editable draft (customer, phone, email, address, scope, line items, and message).
+- Supports an organization-defined default labor rate that pre-fills new quick drafts and capture-driven drafts.
 - Supports approve-and-send with persisted delivery metadata.
 - Supports tokenized customer estimate sign-off links after send and records approval metadata.
 - Supports offline queueing, retry, and conflict handling for mobile sync.
@@ -90,6 +91,7 @@ flowchart TD
   - `POST /api/customer-signoffs?token=...`
   - `GET /api/public/customer-signoffs/:token`
   - `POST /api/public/customer-signoffs/:token/approve`
+  - Public sign-off page route: `/signoff` (legacy `/customer-signoff` alias retained)
 - Media and providers:
   - `POST /api/media`
   - `POST /api/providers/transcribe`
@@ -168,6 +170,7 @@ As of 2026-06-17:
 - Google Play first-manual-upload prerequisite is complete, and the Android internal build/release path is unblocked.
 - Android voice capture compatibility is aligned end-to-end: the mobile client and backend both normalize `.m4a` recordings to `audio/mp4` before transcription.
 - Customer estimate sign-off is implemented with tokenized public approval links, mobile-friendly approval UI, and worker-side visibility for approval metadata.
+- Organization-level default labor rate can be set in the backend config screen and is used to prefill new quick drafts and voice-capture drafts.
 
 ## What Still Needs To Be Done
 

@@ -106,6 +106,11 @@ export function BackendConfigScreen({
   const [allowCustomLocalDev, setAllowCustomLocalDev] = useState(
     Boolean(initialConfig?.allowCustomLocalDev)
   );
+  const [defaultLaborRate, setDefaultLaborRate] = useState(
+    initialConfig?.defaultLaborRate === null || initialConfig?.defaultLaborRate === undefined
+      ? ""
+      : String(initialConfig.defaultLaborRate)
+  );
   const [adminMode, setAdminMode] = useState(false);
   const [authToken, setAuthToken] = useState(initialConfig?.authToken || DEFAULT_BACKEND_CONFIG.authToken);
   const [sessionAuth, setSessionAuth] = useState(() => normalizeSessionAuth(initialConfig?.sessionAuth));
@@ -219,6 +224,7 @@ export function BackendConfigScreen({
       customBaseUrl,
       customOrgId,
       allowCustomLocalDev,
+      defaultLaborRate: normalizeOptionalMoney(defaultLaborRate),
       authToken: nextAuthToken,
       sessionAuth: nextSessionAuth
     };
@@ -473,6 +479,22 @@ export function BackendConfigScreen({
           {deploymentProfile === DEPLOYMENT_PROFILE_MANAGED
             ? "Managed profile keeps server details controlled and simple for standard crews."
             : "Enterprise custom profile is intended for admin-managed deployments."}
+        </Text>
+
+        <Text style={styles.label}>Default Labor Rate</Text>
+        <TextInput
+          autoCapitalize="none"
+          autoCorrect={false}
+          editable={!saving}
+          keyboardType="decimal-pad"
+          onChangeText={setDefaultLaborRate}
+          placeholder="e.g. 125"
+          placeholderTextColor="#8a9892"
+          style={styles.input}
+          value={defaultLaborRate}
+        />
+        <Text style={styles.note}>
+          This rate pre-fills new jobs and voice-capture drafts for this organization. Leave it blank to keep the trade-specific starter rate.
         </Text>
 
         <Pressable
@@ -1021,5 +1043,21 @@ function resolveSaveHint({
   }
 
   return "";
+}
+
+function normalizeOptionalMoney(value) {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (typeof value === "string" && value.trim() === "") {
+    return null;
+  }
+
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    return null;
+  }
+
+  return Math.round(parsed * 100) / 100;
 }
 

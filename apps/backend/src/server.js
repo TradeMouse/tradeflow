@@ -2109,7 +2109,7 @@ function hashCustomerSignOffToken(token) {
 }
 
 function buildCustomerSignOffPageUrl({ requestOrigin, token }) {
-  const baseUrl = customerSignOffPageBaseUrl || `${sanitizeString(requestOrigin, 2_000) || "http://localhost"}/customer-signoff`;
+  const baseUrl = customerSignOffPageBaseUrl || `${sanitizeString(requestOrigin, 2_000) || "http://localhost"}/signoff`;
   const resolved = new URL(baseUrl);
   resolved.searchParams.set("token", token);
   if (!resolved.searchParams.has("api")) {

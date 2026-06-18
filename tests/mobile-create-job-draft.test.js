@@ -100,6 +100,36 @@ test("buildCreateJobDraft applies trade-specific labor rate and starter items", 
   }
 });
 
+test("buildCreateJobDraft applies organization default labor rate when provided", () => {
+  const draft = buildCreateJobDraft(
+    {
+      tradeType: "plumbing"
+    },
+    {
+      nowIso: FIXED_NOW_ISO,
+      generateId: () => "draft-org-default",
+      defaultLaborRate: 142.75
+    }
+  );
+
+  assert.equal(draft.tradeType, "plumbing");
+  assert.equal(draft.laborRate, 142.75);
+  assert.deepEqual(draft.lineItems, [
+    {
+      description: "Plumbing diagnostic and repair labor",
+      quantity: 1,
+      unitPrice: 142.75,
+      total: 142.75
+    },
+    {
+      description: "Common fittings and consumables allowance",
+      quantity: 1,
+      unitPrice: 35,
+      total: 35
+    }
+  ]);
+});
+
 test("buildCreateJobDraft changes recommended follow-up by urgency", () => {
   const expectedByUrgency = {
     emergency: "Dispatch immediately and confirm on-site ETA with customer.",
@@ -147,6 +177,25 @@ test("buildQuickDraftJob returns a valid baseline quick draft", () => {
       quantity: 1,
       unitPrice: 95,
       total: 95
+    }
+  ]);
+});
+
+test("buildQuickDraftJob applies organization default labor rate", () => {
+  const draft = buildQuickDraftJob({
+    nowIso: FIXED_NOW_ISO,
+    generateId: () => "quick-default-001",
+    defaultLaborRate: 132.25
+  });
+
+  assert.equal(draft.id, "quick-default-001");
+  assert.equal(draft.laborRate, 132.25);
+  assert.deepEqual(draft.lineItems, [
+    {
+      description: "Initial site assessment",
+      quantity: 1,
+      unitPrice: 132.25,
+      total: 132.25
     }
   ]);
 });

@@ -9,6 +9,7 @@ const TRADE_TEMPLATES = Object.freeze({
     laborRate: 95,
     starterLineItems: Object.freeze([
       Object.freeze({
+        role: "labor",
         description: "Initial site assessment",
         quantity: 1,
         unitPrice: 95
@@ -20,11 +21,13 @@ const TRADE_TEMPLATES = Object.freeze({
     laborRate: 125,
     starterLineItems: Object.freeze([
       Object.freeze({
+        role: "labor",
         description: "Plumbing diagnostic and repair labor",
         quantity: 1,
         unitPrice: 125
       }),
       Object.freeze({
+        role: "materials",
         description: "Common fittings and consumables allowance",
         quantity: 1,
         unitPrice: 35
@@ -36,11 +39,13 @@ const TRADE_TEMPLATES = Object.freeze({
     laborRate: 135,
     starterLineItems: Object.freeze([
       Object.freeze({
+        role: "labor",
         description: "Electrical troubleshooting labor",
         quantity: 1,
         unitPrice: 135
       }),
       Object.freeze({
+        role: "materials",
         description: "Standard breakers/wiring material allowance",
         quantity: 1,
         unitPrice: 45
@@ -52,11 +57,13 @@ const TRADE_TEMPLATES = Object.freeze({
     laborRate: 145,
     starterLineItems: Object.freeze([
       Object.freeze({
+        role: "labor",
         description: "HVAC service diagnostic labor",
         quantity: 1,
         unitPrice: 145
       }),
       Object.freeze({
+        role: "materials",
         description: "Filter and refrigerant service allowance",
         quantity: 1,
         unitPrice: 55
@@ -68,11 +75,13 @@ const TRADE_TEMPLATES = Object.freeze({
     laborRate: 115,
     starterLineItems: Object.freeze([
       Object.freeze({
+        role: "labor",
         description: "Carpentry labor",
         quantity: 2,
         unitPrice: 115
       }),
       Object.freeze({
+        role: "materials",
         description: "Fasteners and framing materials allowance",
         quantity: 1,
         unitPrice: 40
@@ -111,7 +120,7 @@ function buildCreateJobDraft(intake, options = {}) {
   const source = intake && typeof intake === "object" ? intake : {};
   const nowIso = resolveNowIso(options.nowIso);
   const tradeType = sanitizeTradeType(source.tradeType);
-  const tradeTemplate = TRADE_TEMPLATES[tradeType];
+  const tradeTemplate = getTradeTemplate(tradeType, options.defaultLaborRate);
   const urgency = sanitizeUrgency(source.urgency);
   const scopeNotes = sanitizeString(source.scopeNotes, "");
   const location = sanitizeString(source.customerAddress, "");
@@ -128,12 +137,12 @@ function buildCreateJobDraft(intake, options = {}) {
       address: location
     },
     tradeType,
-    laborRate: toCurrency(tradeTemplate.laborRate),
+    laborRate: tradeTemplate.laborRate,
     rawTranscript: "",
     photos: [],
     status: "draft",
     summary,
-    lineItems: buildStarterLineItems(tradeTemplate.starterLineItems),
+    lineItems: tradeTemplate.starterLineItems,
     recommendedFollowUp: buildRecommendedFollowUp(urgency),
     customerMessage: "",
     createdAt: nowIso
@@ -154,14 +163,19 @@ function buildQuickDraftJob(options = {}) {
   );
 }
 
-function getTradeTemplate(tradeType) {
+function getTradeTemplate(tradeType, defaultLaborRate) {
   const normalizedTradeType = sanitizeTradeType(tradeType);
   const template = TRADE_TEMPLATES[normalizedTradeType];
+  return buildResolvedTradeTemplate(template, defaultLaborRate, normalizedTradeType);
+}
+
+function buildResolvedTradeTemplate(template, defaultLaborRate, tradeType) {
+  const effectiveLaborRate = resolveLaborRate(defaultLaborRate, template.laborRate);
   return {
-    tradeType: normalizedTradeType,
+    tradeType,
     label: template.label,
-    laborRate: toCurrency(template.laborRate),
-    starterLineItems: buildStarterLineItems(template.starterLineItems)
+    laborRate: toCurrency(effectiveLaborRate),
+    starterLineItems: buildStarterLineItems(template.starterLineItems, effectiveLaborRate)
   };
 }
 
@@ -211,7 +225,7 @@ function buildRecommendedFollowUp(urgency) {
   }
 }
 
-function buildStarterLineItems(items) {
+function buildStarterLineItems(items, laborRateOverride) {
   if (!Array.isArray(items)) {
     return [];
   }
@@ -219,7 +233,10 @@ function buildStarterLineItems(items) {
   return items.map((item) => {
     const description = sanitizeString(item?.description, "Labor");
     const quantity = sanitizeQuantity(item?.quantity);
-    const unitPrice = toCurrency(item?.unitPrice);
+    const templateUnitPrice = toCurrency(item?.unitPrice);
+    const unitPrice = item?.role === "labor"
+      ? toCurrency(resolveLaborRate(laborRateOverride, templateUnitPrice))
+      : templateUnitPrice;
     const total = toCurrency(quantity * unitPrice);
     return {
       description,
@@ -243,6 +260,32 @@ function toCurrency(value) {
   if (!Number.isFinite(parsed)) {
     return 0;
   }
+  return Math.round(parsed * 100) / 100;
+}
+
+function resolveLaborRate(defaultLaborRate, fallbackLaborRate) {
+  const resolvedDefault = normalizeLaborRate(defaultLaborRate);
+  if (resolvedDefault !== null) {
+    return resolvedDefault;
+  }
+
+  const resolvedFallback = normalizeLaborRate(fallbackLaborRate);
+  return resolvedFallback !== null ? resolvedFallback : 0;
+}
+
+function normalizeLaborRate(value) {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (typeof value === "string" && value.trim() === "") {
+    return null;
+  }
+
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    return null;
+  }
+
   return Math.round(parsed * 100) / 100;
 }
 

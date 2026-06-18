@@ -606,6 +606,46 @@ test("send endpoint persists delivery metadata on the job record", async () => {
   }
 });
 
+test("send endpoint falls back to the public signoff page route when no explicit base url is configured", async () => {
+  const job = makeJob("job-send-fallback-signoff", {
+    status: "approved",
+    customer: { name: "Alex Rivera", phone: "555-0101", address: "10 Oak Street" },
+    tradeType: "estimate",
+    summary: "Completed faucet repair",
+    lineItems: [
+      { description: "Labor", quantity: 1.5, unitPrice: 95, total: 142.5 },
+      { description: "Parts and materials", quantity: 1, unitPrice: 28.5, total: 28.5 }
+    ],
+    recommendedFollowUp: "Check pressure next visit"
+  });
+  const backend = await startBackend({ seedJobs: [job] });
+
+  try {
+    const response = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(job.id)}/send`, {
+      method: "POST",
+      headers: {
+        ...authHeaders(),
+        "Idempotency-Key": "send-fallback-key-1"
+      },
+      body: JSON.stringify({
+        channel: "sms",
+        recipient: "+15550003333",
+        message: ""
+      })
+    });
+
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.match(body.job?.customerSignOff?.signOffUrl || "", /^http:\/\/127\.0\.0\.1:\d+\/signoff\?token=/);
+    assert.equal(
+      new URL(body.job?.customerSignOff?.signOffUrl || "").searchParams.get("api"),
+      `${backend.baseUrl}/api/customer-signoffs`
+    );
+  } finally {
+    await backend.stop();
+  }
+});
+
 test("send endpoint is idempotent for repeated requests with the same key", async () => {
   const job = makeJob("job-send-idempotent", { status: "approved" });
   const backend = await startBackend({ seedJobs: [job] });

@@ -30,6 +30,7 @@ export const DEFAULT_BACKEND_CONFIG = Object.freeze({
   customBaseUrl: MANAGED_DEFAULTS.baseUrl,
   customOrgId: MANAGED_DEFAULTS.orgId,
   allowCustomLocalDev: DEFAULT_BACKEND_POLICY.allowCustomLocalDev,
+  defaultLaborRate: null,
   authToken: "",
   sessionAuth: null
 });
@@ -74,6 +75,7 @@ function normalizeBackendConfig(value) {
     ...profileConfig,
     baseUrl: resolveRuntimeBaseUrl(profileConfig.baseUrl, MANAGED_DEFAULTS.baseUrl),
     customBaseUrl: resolveRuntimeBaseUrl(profileConfig.customBaseUrl, MANAGED_DEFAULTS.baseUrl),
+    defaultLaborRate: normalizeLaborRate(value?.defaultLaborRate),
     authToken: sanitizeString(value?.authToken, DEFAULT_BACKEND_CONFIG.authToken),
     sessionAuth: normalizeSessionAuth(value?.sessionAuth)
   };
@@ -105,4 +107,20 @@ function resolveRuntimeBaseUrl(value, fallback) {
   } catch {
     return normalized;
   }
+}
+
+function normalizeLaborRate(value) {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (typeof value === "string" && value.trim() === "") {
+    return null;
+  }
+
+  const number = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(number) || number < 0) {
+    return null;
+  }
+
+  return Math.round(number * 100) / 100;
 }

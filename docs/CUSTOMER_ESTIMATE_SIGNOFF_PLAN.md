@@ -12,7 +12,7 @@ Add a customer-facing sign-off step so a sent estimate can be reviewed and accep
 The sign-off flow is now implemented in the current codebase:
 
 - Backend sends tokenized approval links and stores only hashed approval metadata on the job record.
-- Customer approval is handled by a mobile-friendly public page at `apps/web/signoff.html`.
+- Customer approval is handled by a mobile-friendly public page at `apps/web/signoff.html`, served from `/signoff` with a legacy `/customer-signoff` compatibility alias.
 - Worker UI shows sign-off state through the delivery metadata card.
 - Backend and UI regression tests cover the lookup, approval, and status display paths.
 

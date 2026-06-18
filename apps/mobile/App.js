@@ -748,10 +748,14 @@ export default function App() {
     }
   }, [client, navigateTo, queueOperationFromFailure, upsertJobInState]);
 
+  const defaultLaborRate = backendConfig?.defaultLaborRate;
+
   const handleCreateQuickDraft = useCallback(() => {
-    const draft = buildQuickDraftJob();
+    const draft = buildQuickDraftJob({
+      defaultLaborRate
+    });
     return createDraftJob(draft, "create_job_quick");
-  }, [createDraftJob]);
+  }, [createDraftJob, defaultLaborRate]);
 
   const handleStartCreateJob = useCallback(() => {
     setJobsError("");

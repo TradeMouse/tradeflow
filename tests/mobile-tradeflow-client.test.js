@@ -391,6 +391,78 @@ test("mobile client processCapturedJob runs staged status pipeline and provider 
   }
 });
 
+test("mobile client processCapturedJob uses configured default labor rate when the job is missing one", async () => {
+  const requests = [];
+  const job = makeJob("job-mobile-capture-default-rate", {
+    status: "draft",
+    laborRate: null,
+    summary: "",
+    recommendedFollowUp: "",
+    customerMessage: "",
+    lineItems: [],
+    rawTranscript: "",
+    photos: []
+  });
+
+  const client = createTradeflowClient({
+    baseUrl: "https://backend.test",
+    authToken: "token-mobile",
+    orgId: "org-mobile",
+    defaultLaborRate: 142.5
+  });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    requests.push({ url, init });
+
+    if (url.endsWith(`/api/jobs/${encodeURIComponent(job.id)}`) && init.method === "PUT") {
+      const payload = JSON.parse(init.body || "{}");
+      return createJsonResponse(200, { job: payload });
+    }
+
+    if (url.endsWith("/api/providers/transcribe")) {
+      return createJsonResponse(200, {
+        transcript: "transcribed text",
+        meta: { source: "provider", usedFallback: false }
+      });
+    }
+
+    if (url.endsWith("/api/providers/extract")) {
+      return createJsonResponse(200, {
+        extraction: {
+          summary: "Customer needs leak repair",
+          lineItems: [{ description: "Labor", quantity: 2, unitPrice: 95, total: 190 }],
+          recommendedFollowUp: "Recheck pressure in 30 days",
+          customerMessage: "Estimate is ready."
+        },
+        meta: { source: "provider", usedFallback: false }
+      });
+    }
+
+    return createJsonResponse(404, { error: "Not found" });
+  };
+
+  try {
+    const result = await client.processCapturedJob(job, {
+      transcript: "fallback-rate voice note"
+    });
+
+    assert.equal(result.job.laborRate, 142.5);
+
+    const extractCall = requests.find((entry) => entry.url.endsWith("/api/providers/extract"));
+    const extractBody = JSON.parse(extractCall.init.body || "{}");
+    assert.equal(extractBody.job?.laborRate, 142.5);
+
+    const jobSaves = requests
+      .filter((entry) => entry.url.endsWith(`/api/jobs/${encodeURIComponent(job.id)}`))
+      .map((entry) => JSON.parse(entry.init.body || "{}"));
+    assert.equal(jobSaves[0].laborRate, 142.5);
+    assert.equal(jobSaves[jobSaves.length - 1].laborRate, 142.5);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("mobile client processCapturedJob applies non-empty voice contact updates", async () => {
   const requests = [];
   const job = makeJob("job-mobile-capture-contact", {
