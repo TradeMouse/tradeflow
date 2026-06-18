@@ -4,6 +4,7 @@ const PLACEHOLDER_CUSTOMER_NAME = "New Customer";
 
 export {
   PLACEHOLDER_CUSTOMER_NAME,
+  applyVoiceEditInstructions,
   appendVoiceTranscriptToScopeNotes,
   canSendEstimate,
   buildEditableJobUpdate,
@@ -29,6 +30,71 @@ function createEditableJobForm(job) {
     customerMessage: sanitizeString(job?.customerMessage, ""),
     lineItems: normalizeLineItemsForForm(job?.lineItems)
   };
+}
+
+function applyVoiceEditInstructions(job, transcript) {
+  const source = job && typeof job === "object" ? job : {};
+  const normalizedTranscript = sanitizeString(transcript, "");
+  if (!normalizedTranscript) {
+    return {
+      ...source,
+      customer: {
+        ...(source.customer || {})
+      },
+      lineItems: normalizeLineItemsForSave(source.lineItems)
+    };
+  }
+
+  const lowerTranscript = normalizedTranscript.replace(/\s+/g, " ").trim();
+  const nextJob = {
+    ...source,
+    customer: {
+      ...(source.customer || {})
+    },
+    lineItems: normalizeLineItemsForSave(source.lineItems)
+  };
+
+  applyStringCommand(
+    lowerTranscript,
+    /(?:change|set|update)\s+(?:the\s+)?labor rate(?:\s+to|\s*[:=])?\s+\$?([0-9]+(?:\.[0-9]+)?)/i,
+    (value) => {
+      nextJob.laborRate = parseNonNegativeMoney(value, parseNonNegativeMoney(nextJob.laborRate, 0));
+    }
+  );
+
+  applyStringCommand(
+    lowerTranscript,
+    /(?:customer name|customer|name|client name)\s+(?:is|to|=|:)\s+([^.;]+)/i,
+    (value) => {
+      nextJob.customer.name = sanitizeString(value, PLACEHOLDER_CUSTOMER_NAME);
+    }
+  );
+
+  applyStringCommand(
+    lowerTranscript,
+    /(?:phone number|phone|contact number)\s+(?:is|to|=|:)\s+([+()0-9\s.-]+)/i,
+    (value) => {
+      nextJob.customer.phone = sanitizeVoiceCommandValue(value);
+    }
+  );
+
+  applyStringCommand(
+    lowerTranscript,
+    /(?:email address|email)\s+(?:is|to|=|:)\s+([^\s,;]+)/i,
+    (value) => {
+      nextJob.customer.email = sanitizeVoiceCommandValue(value);
+    }
+  );
+
+  applyStringCommand(
+    lowerTranscript,
+    /(?:service address|site address|address)\s+(?:is|to|=|:)\s+([^.;]+)/i,
+    (value) => {
+      nextJob.customer.address = sanitizeString(value, "");
+    }
+  );
+
+  return nextJob;
 }
 
 function buildEditableJobUpdate(job, form) {
@@ -158,3 +224,15 @@ function roundMoney(value) {
   return Math.round(Number(value || 0) * 100) / 100;
 }
 
+function applyStringCommand(transcript, pattern, apply) {
+  const match = transcript.match(pattern);
+  if (!match) {
+    return;
+  }
+
+  apply(match[1]);
+}
+
+function sanitizeVoiceCommandValue(value) {
+  return sanitizeString(value, "").replace(/[.,;]+$/g, "");
+}

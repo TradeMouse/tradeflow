@@ -633,6 +633,108 @@ test("mobile client processCapturedJob ignores blank voice contact updates", asy
   }
 });
 
+test("mobile client processCapturedJob applies explicit voice edits while keeping extracted scope fields", async () => {
+  const requests = [];
+  const job = makeJob("job-mobile-capture-voice-edits", {
+    status: "draft",
+    customer: {
+      name: "Existing Customer",
+      phone: "+15550007777",
+      address: "42 Service Lane",
+      email: "existing@example.com"
+    },
+    laborRate: 95,
+    summary: "Manual summary from the contractor",
+    recommendedFollowUp: "Manual follow-up note",
+    customerMessage: "Manual customer message",
+    lineItems: [
+      { description: "Manual labor", quantity: 1, unitPrice: 95, total: 95 }
+    ],
+    rawTranscript: ""
+  });
+
+  const client = createTradeflowClient({
+    baseUrl: "https://backend.test",
+    authToken: "token-mobile",
+    orgId: "org-mobile"
+  });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    requests.push({ url, init });
+
+    if (url.endsWith(`/api/jobs/${encodeURIComponent(job.id)}`) && init.method === "PUT") {
+      const payload = JSON.parse(init.body || "{}");
+      return createJsonResponse(200, { job: payload });
+    }
+
+    if (url.endsWith("/api/providers/transcribe")) {
+      return createJsonResponse(200, {
+        transcript: "Change labor rate to 145. Customer name is Jordan Lee. Phone number is 555-222-3333. Email is jordan@example.com. Address is 19 Pine Road.",
+        meta: { source: "provider", usedFallback: false }
+      });
+    }
+
+    if (url.endsWith("/api/providers/extract")) {
+      return createJsonResponse(200, {
+        extraction: {
+          summary: "Provider summary that should not overwrite manual text",
+          lineItems: [
+            { description: "Provider labor", quantity: 3, unitPrice: 145, total: 435 }
+          ],
+          recommendedFollowUp: "Provider follow-up that should not overwrite manual text",
+          customerMessage: "Provider customer message that should not overwrite manual text",
+          customer: {
+            name: "Provider Customer",
+            phone: "999-999-9999",
+            address: "Provider address",
+            email: "provider@example.com"
+          }
+        }
+      });
+    }
+
+    return createJsonResponse(404, { error: "Not found" });
+  };
+
+  try {
+    const result = await client.processCapturedJob(job, {
+      transcript: "voice edit instructions"
+    });
+
+    assert.equal(result.job.laborRate, 145);
+    assert.equal(result.job.customer.name, "Jordan Lee");
+    assert.equal(result.job.customer.phone, "555-222-3333");
+    assert.equal(result.job.customer.address, "19 Pine Road");
+    assert.equal(result.job.customer.email, "jordan@example.com");
+    assert.equal(result.job.summary, "Provider summary that should not overwrite manual text");
+    assert.equal(result.job.recommendedFollowUp, "Provider follow-up that should not overwrite manual text");
+    assert.equal(result.job.customerMessage, "Provider customer message that should not overwrite manual text");
+    assert.equal(result.job.lineItems.length, 1);
+    assert.equal(result.job.lineItems[0].description, "Provider labor");
+    assert.equal(result.job.lineItems[0].quantity, 3);
+    assert.equal(result.job.lineItems[0].unitPrice, 145);
+    assert.equal(result.job.lineItems[0].total, 435);
+
+    const finalSave = requests
+      .filter((entry) => entry.url.endsWith(`/api/jobs/${encodeURIComponent(job.id)}`))
+      .map((entry) => JSON.parse(entry.init.body || "{}"))
+      .at(-1);
+
+    assert.equal(finalSave.summary, "Provider summary that should not overwrite manual text");
+    assert.equal(finalSave.recommendedFollowUp, "Provider follow-up that should not overwrite manual text");
+    assert.equal(finalSave.customerMessage, "Provider customer message that should not overwrite manual text");
+    assert.equal(finalSave.lineItems.length, 1);
+    assert.equal(finalSave.laborRate, 145);
+
+    const extractCall = requests.find((entry) => entry.url.endsWith("/api/providers/extract"));
+    const extractBody = JSON.parse(extractCall.init.body || "{}");
+    assert.equal(extractBody.job?.laborRate, 145);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("mobile client processCapturedJob supports ready-for-review recapture without status regression", async () => {
   const requests = [];
   const job = makeJob("job-mobile-recapture", {

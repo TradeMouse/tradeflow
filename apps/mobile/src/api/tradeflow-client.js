@@ -3,6 +3,7 @@ import { sanitizeString } from "../utils/sanitize.js";
 import { normalizeSessionAuth } from "../utils/session-auth.js";
 import { parseBootstrapAccessCode } from "../utils/bootstrap-access-code.js";
 import { recordApiBreadcrumb } from "../telemetry/crash-reporting.js";
+import { applyVoiceEditInstructions } from "../jobs/job-editing.js";
 
 class ApiError extends Error {
   constructor(message, status, { responsePayload = null, responseDetail = "" } = {}) {
@@ -330,6 +331,7 @@ export function createTradeflowClient(config) {
         throw new ApiError("Captured audio or transcript input is required.", 422);
       }
 
+      const originalJob = job;
       const nextPhotos = mergePhotos(job.photos, normalizePhotos(photos));
       const resolvedLaborRate = normalizeLaborRate(job?.laborRate) ?? defaultLaborRate ?? 0;
       let workingJob = await persistJob(request, job, {
@@ -355,7 +357,10 @@ export function createTradeflowClient(config) {
         throw new ApiError("Transcription response did not include transcript text.", 502);
       }
 
+      const voiceEditedJob = applyVoiceEditInstructions(workingJob, transcriptText);
+
       workingJob = await persistCaptureProgress(request, workingJob, "extracting", {
+        ...voiceEditedJob,
         rawTranscript: transcriptText
       });
 
@@ -368,15 +373,10 @@ export function createTradeflowClient(config) {
       });
 
       const extraction = resolveExtractionDraft(extractionPayload);
-      const customerBeforeExtraction = mergeExtractedCustomer(job.customer, workingJob.customer);
-      workingJob = await persistCaptureProgress(request, workingJob, "ready_for_review", {
-        rawTranscript: transcriptText,
-        customer: mergeExtractedCustomer(customerBeforeExtraction, extraction.customer),
-        summary: extraction.summary,
-        lineItems: extraction.lineItems,
-        recommendedFollowUp: extraction.recommendedFollowUp,
-        customerMessage: extraction.customerMessage
-      });
+      const mergedDraft = mergeCapturedDraftWithExtraction(originalJob, workingJob, extraction);
+      workingJob = await persistJob(request, mergedDraft, {
+        status: "ready_for_review"
+      }, "ready_for_review");
 
       return {
         job: workingJob,
@@ -675,6 +675,31 @@ function mergeExtractedCustomer(existingCustomer, extractedCustomer) {
   }
 
   return next;
+}
+
+function mergeCapturedDraftWithExtraction(originalJob, job, extraction) {
+  const currentJob = job && typeof job === "object" ? job : {};
+  const original = originalJob && typeof originalJob === "object" ? originalJob : {};
+  const mergedCustomer = mergeExtractedCustomer(original.customer, currentJob.customer);
+  const summary = sanitizeString(extraction.summary, "") || sanitizeString(currentJob.summary, "");
+  const recommendedFollowUp = sanitizeString(extraction.recommendedFollowUp, "")
+    || sanitizeString(currentJob.recommendedFollowUp, "");
+  const customerMessage = sanitizeString(extraction.customerMessage, "")
+    || sanitizeString(currentJob.customerMessage, "");
+  const lineItems = Array.isArray(extraction.lineItems) && extraction.lineItems.length > 0
+    ? extraction.lineItems
+    : Array.isArray(currentJob.lineItems) && currentJob.lineItems.length > 0
+      ? currentJob.lineItems
+      : [];
+
+  return {
+    ...currentJob,
+    customer: mergedCustomer,
+    summary,
+    recommendedFollowUp,
+    customerMessage,
+    lineItems
+  };
 }
 
 function resolveDeliveryTarget(job) {

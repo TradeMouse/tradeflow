@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  applyVoiceEditInstructions,
   appendVoiceTranscriptToScopeNotes,
   canSendEstimate,
   buildEditableJobUpdate,
@@ -118,6 +119,18 @@ test("appendVoiceTranscriptToScopeNotes appends transcript into editable scope n
     appendVoiceTranscriptToScopeNotes("", "Customer says furnace stopped overnight."),
     "Customer says furnace stopped overnight."
   );
+});
+
+test("applyVoiceEditInstructions applies explicit spoken field updates without clearing existing draft values", () => {
+  const updated = applyVoiceEditInstructions(BASE_JOB, "Change labor rate to 145. Customer name is Jordan Lee. Phone number is 555-222-3333. Email is jordan@example.com. Address is 19 Pine Road.");
+
+  assert.equal(updated.laborRate, 145);
+  assert.equal(updated.customer.name, "Jordan Lee");
+  assert.equal(updated.customer.phone, "555-222-3333");
+  assert.equal(updated.customer.email, "jordan@example.com");
+  assert.equal(updated.customer.address, "19 Pine Road");
+  assert.equal(updated.lineItems.length, 1);
+  assert.equal(updated.lineItems[0].description, "Initial site assessment");
 });
 
 test("send eligibility supports approved recovery before delivery succeeds", () => {
