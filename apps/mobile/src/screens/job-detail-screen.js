@@ -78,7 +78,7 @@ export function JobDetailScreen({
 
   useEffect(() => {
     setEditForm(createEditableJobForm(job));
-  }, [job.id, job.status]);
+  }, [job]);
 
   useEffect(() => () => {
     audioRecorder.stop().catch(() => {});
