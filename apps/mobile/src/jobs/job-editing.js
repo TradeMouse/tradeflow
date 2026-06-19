@@ -11,7 +11,8 @@ export {
   createEditableJobForm,
   hasSuccessfulDelivery,
   isJobSendRetryable,
-  isPlaceholderCustomerName
+  isPlaceholderCustomerName,
+  summarizeVoiceEditChanges
 };
 
 function createEditableJobForm(job) {
@@ -173,6 +174,41 @@ function isPlaceholderCustomerName(value) {
   return sanitizeString(value, "").toLowerCase() === PLACEHOLDER_CUSTOMER_NAME.toLowerCase();
 }
 
+function summarizeVoiceEditChanges(beforeJob, afterJob) {
+  const before = beforeJob && typeof beforeJob === "object" ? beforeJob : {};
+  const after = afterJob && typeof afterJob === "object" ? afterJob : {};
+  const beforeCustomer = before.customer && typeof before.customer === "object" ? before.customer : {};
+  const afterCustomer = after.customer && typeof after.customer === "object" ? after.customer : {};
+  const changes = [];
+
+  appendChangeSummary(changes, beforeCustomer.name, afterCustomer.name, "customer.name", "Customer name");
+  appendChangeSummary(changes, beforeCustomer.phone, afterCustomer.phone, "customer.phone", "Phone number");
+  appendChangeSummary(changes, beforeCustomer.email, afterCustomer.email, "customer.email", "Email address");
+  appendChangeSummary(changes, beforeCustomer.address, afterCustomer.address, "customer.address", "Job location");
+  appendChangeSummary(changes, before.tradeType, after.tradeType, "tradeType", "Trade type");
+  appendChangeSummary(changes, before.laborRate, after.laborRate, "laborRate", "Labor rate");
+  appendChangeSummary(changes, before.summary, after.summary, "summary", "Scope summary");
+  appendChangeSummary(
+    changes,
+    before.recommendedFollowUp,
+    after.recommendedFollowUp,
+    "recommendedFollowUp",
+    "Follow-up notes"
+  );
+  appendChangeSummary(changes, before.customerMessage, after.customerMessage, "customerMessage", "Customer message");
+
+  const beforeLineItems = JSON.stringify(normalizeLineItemsForSave(before.lineItems));
+  const afterLineItems = JSON.stringify(normalizeLineItemsForSave(after.lineItems));
+  if (beforeLineItems !== afterLineItems) {
+    changes.push({
+      key: "lineItems",
+      label: "Estimate items"
+    });
+  }
+
+  return changes;
+}
+
 function normalizeLineItemsForForm(items) {
   if (!Array.isArray(items) || items.length === 0) {
     return [createEmptyLineItemForm()];
@@ -248,6 +284,31 @@ function parseNonNegativeMoney(value, fallback) {
 
 function roundMoney(value) {
   return Math.round(Number(value || 0) * 100) / 100;
+}
+
+function appendChangeSummary(changes, beforeValue, afterValue, key, label) {
+  const before = normalizeComparableField(beforeValue);
+  const after = normalizeComparableField(afterValue);
+  if (before === after) {
+    return;
+  }
+
+  changes.push({
+    key,
+    label
+  });
+}
+
+function normalizeComparableField(value) {
+  if (value === null || value === undefined) {
+    return "";
+  }
+
+  if (typeof value === "number") {
+    return String(roundMoney(value));
+  }
+
+  return sanitizeString(value, "").trim().toLowerCase();
 }
 
 function applyStringCommand(transcript, pattern, apply) {

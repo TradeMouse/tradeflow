@@ -42,7 +42,7 @@ Ship the Android client to rollout/release without rewriting core business logic
 - Completed (Phase 4 slice 2 manual closeout): Android interactive evidence is now complete for permission prompts + full capture/review/approve/send (`T-152`) and delivery metadata visibility after send (`T-159`, `tmp/t159-live-ui13.xml`, `tmp/t159-live-ui14.xml`).
 - Completed (2026-05-29 codebase simplification pass): organized active/archive/evidence docs, extracted shared test helpers, consolidated mobile utility helpers, split Job List presentational components, and extracted backend auth/session helpers. Details and validation are recorded in `docs/SIMPLIFICATION_LOG.md`.
 - Completed (customer estimate sign-off slice): tokenized public approval links, a mobile-friendly approval page, and worker-side sign-off metadata visibility are implemented and covered by backend/UI regression tests.
-- Completed (Phase R2 voice-edit expansion slice): explicit voice-edit commands now update labor rate, customer/contact fields, scope, follow-up notes, customer message text, and line items without overwriting manual draft edits; low-confidence confirmation UI remains in the next slice.
+- Completed (Phase R2 voice-edit expansion slice): explicit voice-edit commands now update labor rate, customer/contact fields, scope, follow-up notes, customer message text, and line items without overwriting manual draft edits; low-confidence confirmation UI now ships as a dismissible review banner for unclear captures.
 
 ## P0 (delivery-critical)
 

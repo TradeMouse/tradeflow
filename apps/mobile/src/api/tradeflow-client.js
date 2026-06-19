@@ -3,7 +3,7 @@ import { sanitizeString } from "../utils/sanitize.js";
 import { normalizeSessionAuth } from "../utils/session-auth.js";
 import { parseBootstrapAccessCode } from "../utils/bootstrap-access-code.js";
 import { recordApiBreadcrumb } from "../telemetry/crash-reporting.js";
-import { applyVoiceEditInstructions } from "../jobs/job-editing.js";
+import { applyVoiceEditInstructions, summarizeVoiceEditChanges } from "../jobs/job-editing.js";
 
 class ApiError extends Error {
   constructor(message, status, { responsePayload = null, responseDetail = "" } = {}) {
@@ -358,6 +358,7 @@ export function createTradeflowClient(config) {
       }
 
       const voiceEditedJob = applyVoiceEditInstructions(workingJob, transcriptText);
+      const voiceEditChanges = summarizeVoiceEditChanges(originalJob, voiceEditedJob);
 
       workingJob = await persistCaptureProgress(request, workingJob, "extracting", {
         ...voiceEditedJob,
@@ -374,6 +375,13 @@ export function createTradeflowClient(config) {
 
       const extraction = resolveExtractionDraft(extractionPayload);
       const mergedDraft = mergeCapturedDraftWithExtraction(originalJob, workingJob, extraction);
+      const captureReview = buildCaptureReviewState({
+        transcriptInput,
+        transcriptText,
+        originalJob,
+        mergedJob: mergedDraft,
+        voiceEditChanges
+      });
       workingJob = await persistJob(request, mergedDraft, {
         status: "ready_for_review"
       }, "ready_for_review");
@@ -381,7 +389,8 @@ export function createTradeflowClient(config) {
       return {
         job: workingJob,
         transcription: transcriptionPayload,
-        extraction: extractionPayload
+        extraction: extractionPayload,
+        captureReview
       };
     }
   };
@@ -655,6 +664,92 @@ function normalizeExtractedCustomer(value) {
   }
 
   return Object.keys(normalized).length > 0 ? normalized : null;
+}
+
+function buildCaptureReviewState({
+  transcriptInput,
+  transcriptText,
+  originalJob,
+  mergedJob,
+  voiceEditChanges
+}) {
+  const resolvedTranscriptInput = sanitizeString(transcriptInput, "");
+  const resolvedTranscriptText = sanitizeString(transcriptText, "");
+  const usedFallbackTranscript = Boolean(resolvedTranscriptInput)
+    && resolvedTranscriptText === resolvedTranscriptInput;
+  const hasRecognizedVoiceEdits = Array.isArray(voiceEditChanges) && voiceEditChanges.length > 0;
+  const lowConfidence = usedFallbackTranscript || !hasRecognizedVoiceEdits;
+  if (!lowConfidence) {
+    return null;
+  }
+
+  const changedFields = summarizeCaptureFieldChanges(originalJob, mergedJob);
+  return {
+    level: "low",
+    title: "Review this voice update",
+    body: usedFallbackTranscript
+      ? "Tradeflow could not confirm the recording, so review the updated fields before sending."
+      : "Tradeflow did not detect a clear voice command, so review the updated fields before sending.",
+    changes: changedFields
+  };
+}
+
+function summarizeCaptureFieldChanges(beforeJob, afterJob) {
+  const before = beforeJob && typeof beforeJob === "object" ? beforeJob : {};
+  const after = afterJob && typeof afterJob === "object" ? afterJob : {};
+  const beforeCustomer = before.customer && typeof before.customer === "object" ? before.customer : {};
+  const afterCustomer = after.customer && typeof after.customer === "object" ? after.customer : {};
+  const changes = [];
+
+  appendCaptureFieldChange(changes, beforeCustomer.name, afterCustomer.name, "customer.name", "Customer name");
+  appendCaptureFieldChange(changes, beforeCustomer.phone, afterCustomer.phone, "customer.phone", "Phone number");
+  appendCaptureFieldChange(changes, beforeCustomer.email, afterCustomer.email, "customer.email", "Email address");
+  appendCaptureFieldChange(changes, beforeCustomer.address, afterCustomer.address, "customer.address", "Job location");
+  appendCaptureFieldChange(changes, before.tradeType, after.tradeType, "tradeType", "Trade type");
+  appendCaptureFieldChange(changes, before.laborRate, after.laborRate, "laborRate", "Labor rate");
+  appendCaptureFieldChange(changes, before.summary, after.summary, "summary", "Scope summary");
+  appendCaptureFieldChange(
+    changes,
+    before.recommendedFollowUp,
+    after.recommendedFollowUp,
+    "recommendedFollowUp",
+    "Follow-up notes"
+  );
+  appendCaptureFieldChange(changes, before.customerMessage, after.customerMessage, "customerMessage", "Customer message");
+
+  const beforeLineItems = JSON.stringify(normalizeLineItemsForMerge(before.lineItems));
+  const afterLineItems = JSON.stringify(normalizeLineItemsForMerge(after.lineItems));
+  if (beforeLineItems !== afterLineItems) {
+    changes.push({
+      key: "lineItems",
+      label: "Estimate items"
+    });
+  }
+
+  return changes;
+}
+
+function appendCaptureFieldChange(changes, beforeValue, afterValue, key, label) {
+  if (normalizeComparableCaptureValue(beforeValue) === normalizeComparableCaptureValue(afterValue)) {
+    return;
+  }
+
+  changes.push({
+    key,
+    label
+  });
+}
+
+function normalizeComparableCaptureValue(value) {
+  if (value === null || value === undefined) {
+    return "";
+  }
+
+  if (typeof value === "number") {
+    return roundMoney(value).toFixed(2);
+  }
+
+  return sanitizeString(value, "").trim().toLowerCase();
 }
 
 function mergeCapturedDraftWithExtraction(originalJob, job, extraction) {

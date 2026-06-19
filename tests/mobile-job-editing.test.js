@@ -7,7 +7,8 @@ import {
   buildEditableJobUpdate,
   createEditableJobForm,
   hasSuccessfulDelivery,
-  isJobSendRetryable
+  isJobSendRetryable,
+  summarizeVoiceEditChanges
 } from "../apps/mobile/src/jobs/job-editing.js";
 
 const BASE_JOB = Object.freeze({
@@ -141,6 +142,29 @@ test("applyVoiceEditInstructions applies explicit spoken field updates without c
   assert.equal(updated.lineItems[1].quantity, 2);
   assert.equal(updated.lineItems[1].unitPrice, 145);
   assert.equal(updated.lineItems[1].total, 290);
+});
+
+test("summarizeVoiceEditChanges lists the fields changed by voice edits", () => {
+  const updated = applyVoiceEditInstructions(
+    BASE_JOB,
+    "Change labor rate to 145. Customer name is Jordan Lee. Phone number is 555-222-3333. Email is jordan@example.com. Address is 19 Pine Road. Summary is Replace the leaking shutoff valve. Recommended follow up is Schedule pressure test tomorrow. Customer message is Your estimate is ready. Add two hours of diagnostic labor."
+  );
+
+  const summary = summarizeVoiceEditChanges(BASE_JOB, updated);
+  assert.deepEqual(
+    summary.map((item) => item.label),
+    [
+      "Customer name",
+      "Phone number",
+      "Email address",
+      "Job location",
+      "Labor rate",
+      "Scope summary",
+      "Follow-up notes",
+      "Customer message",
+      "Estimate items"
+    ]
+  );
 });
 
 test("send eligibility supports approved recovery before delivery succeeds", () => {

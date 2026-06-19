@@ -44,6 +44,7 @@ export default function App() {
   const [captureProcessing, setCaptureProcessing] = useState(false);
   const [captureStatusText, setCaptureStatusText] = useState("");
   const [captureResultText, setCaptureResultText] = useState("");
+  const [captureReviewState, setCaptureReviewState] = useState(null);
   const [creatingJob, setCreatingJob] = useState(false);
   const [savingJobDetails, setSavingJobDetails] = useState(false);
   const [offlineQueueSnapshot, setOfflineQueueSnapshot] = useState(() => ({
@@ -348,6 +349,7 @@ export default function App() {
     setDetailError("");
     setCaptureResultText("");
     setCaptureStatusText("");
+    setCaptureReviewState(null);
 
     try {
       const payload = await client.getJob(jobId);
@@ -402,6 +404,7 @@ export default function App() {
     setCaptureProcessing(true);
     setCaptureStatusText("Processing voice note...");
     setCaptureResultText("");
+    setCaptureReviewState(null);
     setDetailError("");
 
     try {
@@ -417,12 +420,18 @@ export default function App() {
       }
 
       upsertJobInState(result.job);
-      setCaptureResultText("Voice note processed. Your job draft has been updated.");
+      setCaptureReviewState(result.captureReview || null);
+      setCaptureResultText(
+        result.captureReview
+          ? "Voice note processed. Review the updated fields before sending."
+          : "Voice note processed. Your job draft has been updated."
+      );
       setCaptureStatusText("");
     } catch (error) {
       logUiError("voice_capture", error);
       const message = toUserFacingErrorMessage(error, { context: "voice_capture" });
       setCaptureStatusText("");
+      setCaptureReviewState(null);
       setDetailError(message);
       Alert.alert("Voice Note", message);
       maybeRedirectToConfigForSession(error, navigateTo);
@@ -430,6 +439,10 @@ export default function App() {
       setCaptureProcessing(false);
     }
   }, [client, navigateTo, selectedJob, upsertJobInState]);
+
+  const handleClearCaptureReview = useCallback(() => {
+    setCaptureReviewState(null);
+  }, []);
 
   const handleAttachPhoto = useCallback(async ({ uri, width, height }) => {
     if (!client || !selectedJob?.id || !uri) {
@@ -439,6 +452,7 @@ export default function App() {
     setCaptureProcessing(true);
     setCaptureStatusText("Uploading photo...");
     setCaptureResultText("");
+    setCaptureReviewState(null);
     setDetailError("");
 
     try {
@@ -504,6 +518,7 @@ export default function App() {
 
       setSelectedJob(payload.job);
       setJobs((previous) => previous.map((item) => (item.id === payload.job.id ? payload.job : item)));
+      setCaptureReviewState(null);
       Alert.alert("Job Sent", "Estimate sent and recorded.");
     } catch (error) {
       logUiError("approve_send", error);
@@ -556,6 +571,7 @@ export default function App() {
     setSavingJobDetails(true);
     setDetailError("");
     setCaptureResultText("");
+    setCaptureReviewState(null);
 
     try {
       const payload = await client.saveJob(job);
@@ -703,6 +719,7 @@ export default function App() {
       setDetailError("");
       setCaptureStatusText("");
       setCaptureResultText("");
+      setCaptureReviewState(null);
       navigateTo(SCREEN.DETAIL);
       return true;
     } catch (error) {
@@ -732,6 +749,7 @@ export default function App() {
         setSelectedJob(jobDraft);
         setCaptureStatusText("");
         setCaptureResultText("");
+        setCaptureReviewState(null);
         setDetailError(queueMessage);
         setJobsError(queueMessage);
         navigateTo(SCREEN.DETAIL);
@@ -803,6 +821,7 @@ export default function App() {
       <JobDetailScreen
         approving={approveLoading}
         captureResultText={captureResultText}
+        captureReviewState={captureReviewState}
         captureStatusText={captureStatusText}
         errorText={detailError}
         job={selectedJob}
@@ -812,6 +831,7 @@ export default function App() {
         onApprove={handleApproveAndSend}
         onBack={goBackWithinApp}
         onOpenConfig={() => navigateTo(SCREEN.CONFIG)}
+        onClearCaptureReview={handleClearCaptureReview}
         onProcessVoiceCapture={handleProcessVoiceCapture}
         onRefresh={refreshSelectedJob}
         onClearJobConflicts={handleClearJobConflicts}

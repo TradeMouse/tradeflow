@@ -62,8 +62,10 @@ export function JobDetailScreen({
   processingCapture,
   captureStatusText,
   captureResultText,
+  captureReviewState,
   savingJob,
-  workflowState
+  workflowState,
+  onClearCaptureReview
 }) {
   const [editForm, setEditForm] = useState(() => createEditableJobForm(job));
   const [recordingBusy, setRecordingBusy] = useState(false);
@@ -480,6 +482,40 @@ export function JobDetailScreen({
       {captureResultText ? (
         <View style={styles.successBanner}>
           <Text style={styles.successText}>{captureResultText}</Text>
+        </View>
+      ) : null}
+      {captureReviewState ? (
+        <View style={styles.reviewBanner}>
+          <View style={styles.reviewBannerHeader}>
+            <View style={styles.reviewBannerHeaderText}>
+              <Text style={styles.reviewBannerTitle}>{captureReviewState.title || "Review this voice update"}</Text>
+              <Text style={styles.reviewBannerText}>
+                {captureReviewState.body || "Tradeflow flagged this voice note for review before sending."}
+              </Text>
+            </View>
+            <View style={styles.reviewPill}>
+              <Text style={styles.reviewPillText}>Low confidence</Text>
+            </View>
+          </View>
+
+          {Array.isArray(captureReviewState.changes) && captureReviewState.changes.length > 0 ? (
+            <View style={styles.reviewChangeList}>
+              {captureReviewState.changes.map((change) => (
+                <Text key={change.key || change.label} style={styles.reviewChangeText}>
+                  • {change.label}
+                </Text>
+              ))}
+            </View>
+          ) : null}
+
+          {typeof onClearCaptureReview === "function" ? (
+            <Pressable
+              onPress={onClearCaptureReview}
+              style={({ pressed }) => [styles.reviewDismissButton, pressed && styles.buttonPressed]}
+            >
+              <Text style={styles.reviewDismissText}>Reviewed</Text>
+            </Pressable>
+          ) : null}
         </View>
       ) : null}
       {hasQueuedOperations ? (
@@ -1057,6 +1093,65 @@ const styles = StyleSheet.create({
   },
   successText: {
     color: COLORS.goodText
+  },
+  reviewBanner: {
+    marginTop: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "#d5b866",
+    backgroundColor: "rgba(232, 204, 118, 0.2)",
+    paddingHorizontal: 12,
+    paddingVertical: 12
+  },
+  reviewBannerHeader: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between"
+  },
+  reviewBannerHeaderText: {
+    flex: 1,
+    paddingRight: 10
+  },
+  reviewBannerTitle: {
+    color: "#7a4c00",
+    fontWeight: "800",
+    fontSize: 15
+  },
+  reviewBannerText: {
+    color: "#7a4c00",
+    marginTop: 4,
+    lineHeight: 19
+  },
+  reviewPill: {
+    borderRadius: 999,
+    backgroundColor: "rgba(122, 76, 0, 0.12)",
+    paddingHorizontal: 10,
+    paddingVertical: 6
+  },
+  reviewPillText: {
+    color: "#7a4c00",
+    fontSize: 12,
+    fontWeight: "800"
+  },
+  reviewChangeList: {
+    marginTop: 10
+  },
+  reviewChangeText: {
+    color: COLORS.ink,
+    marginTop: 3,
+    fontWeight: "600"
+  },
+  reviewDismissButton: {
+    alignSelf: "flex-start",
+    borderRadius: 8,
+    backgroundColor: "#fff6d8",
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginTop: 10
+  },
+  reviewDismissText: {
+    color: "#7a4c00",
+    fontWeight: "800"
   },
   queueBanner: {
     marginTop: 10,

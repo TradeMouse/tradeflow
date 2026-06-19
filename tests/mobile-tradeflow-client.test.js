@@ -343,6 +343,11 @@ test("mobile client processCapturedJob runs staged status pipeline and provider 
     assert.equal(result.job.summary, "Customer needs leak repair");
     assert.equal(result.job.lineItems.length, 1);
     assert.equal(result.job.photos.length, 1);
+    assert.equal(result.captureReview?.level, "low");
+    assert.deepEqual(
+      result.captureReview?.changes.map((item) => item.label),
+      ["Scope summary", "Follow-up notes", "Customer message", "Estimate items"]
+    );
 
     assert.equal(requests.length, 7);
     const jobSaves = requests
@@ -707,6 +712,7 @@ test("mobile client processCapturedJob applies explicit voice edits while keepin
     assert.equal(result.job.customer.phone, "555-222-3333");
     assert.equal(result.job.customer.address, "19 Pine Road");
     assert.equal(result.job.customer.email, "jordan@example.com");
+    assert.equal(result.captureReview, null);
     assert.equal(result.job.summary, "Provider summary that should not overwrite manual text");
     assert.equal(result.job.recommendedFollowUp, "Provider follow-up that should not overwrite manual text");
     assert.equal(result.job.customerMessage, "Provider customer message that should not overwrite manual text");

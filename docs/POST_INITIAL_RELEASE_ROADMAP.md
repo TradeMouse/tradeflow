@@ -16,7 +16,7 @@ Tradeflow is ready for Android release closeout, with the core product flow impl
 - Offline queue, retry, conflict visibility, and clear-conflict actions.
 - Backend observability, metrics gates, CI checks, and reliability runbooks.
 - Customer estimate sign-off is implemented with tokenized approval links, a mobile-friendly public approval page, and worker-side visibility for approval metadata.
-- Voice-edit foundation is implemented for explicit labor-rate, customer/contact, scope, follow-up, customer message, and line-item updates while preserving manual draft edits.
+- Voice-edit foundation is implemented for explicit labor-rate, customer/contact, scope, follow-up, customer message, and line-item updates while preserving manual draft edits, with a dismissible low-confidence review banner for unclear captures.
 
 The active release blocker is external: Google Play still requires one first manual Internal Testing upload before scripted EAS submit can complete. iOS remains deferred until after Android rollout/release stabilization.
 
@@ -66,7 +66,7 @@ Acceptance:
 
 ## Phase R2 - Voice Workflow Expansion
 
-Status: In progress (foundation slice shipped)
+Status: Completed
 
 Target: Make voice editing feel like the core product, not just transcription.
 
@@ -80,7 +80,7 @@ Goals:
 Progress:
 
 - Explicit labor-rate, customer/contact, scope, follow-up, customer-message, and line-item voice edits are implemented and merge into drafts without overwriting manual edits.
-- Low-confidence confirmation UI remains next.
+- Low-confidence confirmation UI now ships as a dismissible review banner when the capture heuristic cannot clearly confirm the recording.
 
 Acceptance:
 
