@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { createProviderPipeline, ProviderRequestError } from "./provider-pipeline.js";
 import { createDeliveryPipeline } from "./delivery-pipeline.js";
 import { createBackendObservability, inferRoutePattern } from "./observability.js";
+import { createAuthSessionRouteSupport } from "./routes/auth-session.js";
 import { createPublicCustomerSignOffSupport } from "./routes/public-customer-signoff.js";
 import { JournalBackedJobStore } from "./storage/journal-backed-job-store.js";
 import { clone } from "../../../packages/core/src/json.js";
@@ -13,7 +14,6 @@ import {
   authenticate,
   createSessionStore,
   resolveAuthTokenMap,
-  resolveRequestedOrg,
   resolveRequestOrg,
   shouldAllowInsecureDevAuthDefaults
 } from "./auth.js";
@@ -106,6 +106,13 @@ const providerRequestLimiter = createProviderRequestLimiter({
 });
 const observability = createBackendObservability({
   logLevel: process.env.TRADEFLOW_BACKEND_LOG_LEVEL || process.env.TRADEFLOW_LOG_LEVEL || "info"
+});
+const authSessionRoutes = createAuthSessionRouteSupport({
+  readJsonBody,
+  writeJson,
+  sanitizeString,
+  sessionStore,
+  tokenMap
 });
 const publicCustomerSignOff = createPublicCustomerSignOffSupport({
   getStore,
@@ -200,93 +207,9 @@ const server = createServer(async (request, response) => {
       return;
     }
 
-    if (url.pathname === "/api/auth/sign-in" || url.pathname === "/api/auth/session/sign-in") {
-      if (request.method !== "POST") {
-        writeJson(response, 405, { error: "Method not allowed" });
-        return;
-      }
-
-      let payload;
-      try {
-        payload = await readJsonBody(request);
-      } catch (error) {
-        writeJson(response, 400, { error: error.message });
-        return;
-      }
-
-      const accessCode = sanitizeString(payload?.accessCode, 256);
-      if (!accessCode) {
-        writeJson(response, 422, { error: "Sign-in requires accessCode" });
-        return;
-      }
-
-      const principal = tokenMap.get(accessCode);
-      if (!principal) {
-        writeJson(response, 401, { error: "Invalid access code" });
-        return;
-      }
-
-      const orgResolution = resolveRequestedOrg(request, payload?.orgId, principal.orgId);
-      if (!orgResolution.ok) {
-        writeJson(response, 403, { error: orgResolution.error });
-        return;
-      }
-
-      const session = sessionStore.createSession({
-        orgId: orgResolution.orgId,
-        userId: principal.userId
-      });
-      writeJson(response, 200, {
-        session
-      });
-      return;
-    }
-
-    if (url.pathname === "/api/auth/refresh" || url.pathname === "/api/auth/session/refresh") {
-      if (request.method !== "POST") {
-        writeJson(response, 405, { error: "Method not allowed" });
-        return;
-      }
-
-      let payload;
-      try {
-        payload = await readJsonBody(request);
-      } catch (error) {
-        writeJson(response, 400, { error: error.message });
-        return;
-      }
-
-      const refreshToken = sanitizeString(payload?.refreshToken, 256);
-      if (!refreshToken) {
-        writeJson(response, 422, { error: "Refresh requires refreshToken" });
-        return;
-      }
-
-      const requestedOrgResolution = resolveRequestedOrg(request, payload?.orgId, "");
-      if (!requestedOrgResolution.ok) {
-        writeJson(response, 403, { error: requestedOrgResolution.error });
-        return;
-      }
-
-      const refreshResult = sessionStore.refreshSession(refreshToken, {
-        expectedOrgId: requestedOrgResolution.orgId
-      });
-      if (!refreshResult.ok) {
-        if (refreshResult.reason === "expired") {
-          writeJson(response, 401, { error: "Refresh token expired" });
-          return;
-        }
-        if (refreshResult.reason === "org_mismatch") {
-          writeJson(response, 403, { error: "Cross-org access denied" });
-          return;
-        }
-        writeJson(response, 401, { error: "Invalid refresh token" });
-        return;
-      }
-
-      writeJson(response, 200, {
-        session: refreshResult.session
-      });
+    const authSessionRoute = authSessionRoutes.parseAuthSessionRoute(url.pathname);
+    if (authSessionRoute) {
+      await authSessionRoutes.handleAuthSessionRequest(request, response, authSessionRoute);
       return;
     }
 
