@@ -2,14 +2,16 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   KeyboardAvoidingView,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
-  View
 } from "react-native";
 import { DEFAULT_BACKEND_CONFIG } from "../storage/backend-config-store";
+import {
+  BackendConfigDeploymentSection,
+  BackendConfigHeroCard,
+  BackendConfigPricingSection,
+  BackendConfigSessionSection
+} from "./backend-config-components.js";
 import {
   DEFAULT_BACKEND_POLICY,
   DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM,
@@ -353,361 +355,65 @@ export function BackendConfigScreen({
       style={styles.screen}
       behavior={Platform.select({ ios: "padding", android: undefined })}
     >
-      <View style={styles.heroCard}>
-        <View style={styles.brandRow}>
-          <View style={styles.brandMark}>
-            <Text style={styles.brandMarkText}>TF</Text>
-          </View>
-          <View>
-            <Text style={styles.brandTitle}>tradeflow</Text>
-            <Text style={styles.brandCopy}>Join workspace</Text>
-          </View>
-        </View>
-        <Text style={styles.eyebrow}>Get Started</Text>
-        <Text style={styles.title}>Join your workspace</Text>
-        <Text style={styles.subtitle}>Paste the invite link or access code your admin gave you.</Text>
-      </View>
+      <BackendConfigHeroCard />
 
       <ScrollView
         style={styles.formPanel}
         contentContainerStyle={styles.formPanelContent}
         keyboardShouldPersistTaps="handled"
       >
-        <Text style={styles.label}>Workspace Invite or Access Code</Text>
-        <TextInput
-          autoCapitalize="none"
-          autoCorrect={false}
-          editable={!saving}
-          onChangeText={setAuthToken}
-          placeholder="Paste invite link or access code"
-          placeholderTextColor="#8a9892"
-          style={styles.input}
-          value={authToken}
+        <BackendConfigSessionSection
+          authToken={authToken}
+          saving={saving}
+          hasSession={hasSession}
+          signingIn={signingIn}
+          signInStatus={signInStatus}
+          canRunSignIn={canRunSignIn}
+          canRunSignOut={canRunSignOut}
+          onAuthTokenChange={setAuthToken}
+          onSignInPress={handleSignIn}
+          onSignOutPress={handleSignOut}
         />
-        <Text style={styles.note}>
-          {hasSession
-            ? "Session is active. The workspace code is no longer needed."
-            : "Enter the invite link or workspace code, then sign in to start a secure session."}
-        </Text>
 
-        <View style={styles.sessionRow}>
-          <Text style={styles.sessionText}>
-            {hasSession ? "Session status: Active" : "Session status: Not signed in"}
-          </Text>
-          {hasSession ? (
-            <Pressable
-              disabled={!canRunSignOut}
-              onPress={handleSignOut}
-              style={({ pressed }) => [
-                styles.sessionAction,
-                !canRunSignOut && styles.buttonDisabled,
-                pressed && styles.buttonPressed
-              ]}
-            >
-              <Text style={styles.sessionActionText}>Sign Out</Text>
-            </Pressable>
-          ) : null}
-        </View>
+        <BackendConfigPricingSection
+          defaultLaborRate={defaultLaborRate}
+          defaultLaborRateAmount={defaultLaborRateAmount}
+          saving={saving}
+          onDefaultLaborRateChange={setDefaultLaborRate}
+        />
 
-        <Pressable
-          disabled={!canRunSignIn}
-          onPress={handleSignIn}
-          style={({ pressed }) => [
-            styles.tertiaryButton,
-            !canRunSignIn && styles.buttonDisabled,
-            pressed && styles.buttonPressed
-          ]}
-        >
-          <Text style={styles.tertiaryButtonText}>
-            {signingIn ? "Joining..." : "Join Workspace"}
-          </Text>
-        </Pressable>
-
-        {signInStatus.state === "success" ? (
-          <View style={styles.successBanner}>
-            <Text style={styles.successText}>{signInStatus.message}</Text>
-          </View>
-        ) : null}
-
-        {signInStatus.state === "error" ? (
-          <View style={styles.warningBanner}>
-            <Text style={styles.warningText}>{signInStatus.message}</Text>
-          </View>
-        ) : null}
-
-        <Text style={styles.subLabel}>Deployment Profile</Text>
-        <View style={styles.profileRow}>
-          <Pressable
-            disabled={saving || deploymentProfile === DEPLOYMENT_PROFILE_MANAGED}
-            onPress={() => setDeploymentProfile(DEPLOYMENT_PROFILE_MANAGED)}
-            style={({ pressed }) => [
-              styles.profileButton,
-              deploymentProfile === DEPLOYMENT_PROFILE_MANAGED && styles.profileButtonActive,
-              (saving || deploymentProfile === DEPLOYMENT_PROFILE_MANAGED) && styles.buttonDisabled,
-              pressed && styles.buttonPressed
-            ]}
-          >
-            <Text
-              style={[
-                styles.profileButtonText,
-                deploymentProfile === DEPLOYMENT_PROFILE_MANAGED && styles.profileButtonTextActive
-              ]}
-            >
-              Managed
-            </Text>
-          </Pressable>
-          <Pressable
-            disabled={saving || (!adminMode && deploymentProfile !== DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM)}
-            onPress={() => setDeploymentProfile(DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM)}
-            style={({ pressed }) => [
-              styles.profileButton,
-              deploymentProfile === DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM && styles.profileButtonActive,
-              (saving || (!adminMode && deploymentProfile !== DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM)) && styles.buttonDisabled,
-              pressed && styles.buttonPressed
-            ]}
-          >
-            <Text
-              style={[
-                styles.profileButtonText,
-                deploymentProfile === DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM && styles.profileButtonTextActive
-              ]}
-            >
-              Enterprise Custom
-            </Text>
-          </Pressable>
-        </View>
-        <Text style={styles.note}>
-          {deploymentProfile === DEPLOYMENT_PROFILE_MANAGED
-            ? "Managed profile keeps server details controlled and simple for standard crews."
-            : "Enterprise custom profile is intended for admin-managed deployments."}
-        </Text>
-
-        <View style={styles.sectionCard}>
-          <View style={styles.sectionHeaderRow}>
-            <View style={styles.sectionHeaderCopy}>
-              <Text style={styles.sectionKicker}>Organization pricing</Text>
-              <Text style={styles.sectionTitle}>Default labor rate</Text>
-            </View>
-            {defaultLaborRateAmount !== null ? (
-              <View style={styles.rateBadge}>
-                <Text style={styles.rateBadgeLabel}>Saved default</Text>
-                <Text style={styles.rateBadgeValue}>
-                  {formatLaborRate(defaultLaborRateAmount)}/hr
-                </Text>
-              </View>
-            ) : null}
-          </View>
-          <Text style={styles.sectionCopy}>
-            Set one default rate for the organization. New jobs and voice-capture drafts use it first,
-            while individual jobs can still be adjusted after capture.
-          </Text>
-          <Text style={styles.label}>Organization Default Labor Rate</Text>
-          <TextInput
-            autoCapitalize="none"
-            autoCorrect={false}
-            editable={!saving}
-            keyboardType="decimal-pad"
-            onChangeText={setDefaultLaborRate}
-            placeholder="e.g. 125"
-            placeholderTextColor="#8a9892"
-            style={styles.input}
-            value={defaultLaborRate}
-          />
-          <Text style={styles.note}>
-            Leave this blank to fall back to the trade-specific starter rate.
-          </Text>
-        </View>
-
-        <Pressable
-          disabled={saving}
-          onPress={() => setAdminMode((value) => !value)}
-          style={({ pressed }) => [
-            styles.adminToggle,
-            adminMode && styles.adminToggleActive,
-            saving && styles.buttonDisabled,
-            pressed && styles.buttonPressed
-          ]}
-        >
-          <Text style={styles.adminToggleText}>
-            {adminMode ? "Admin Mode: Unlocked" : "Unlock Admin Mode"}
-          </Text>
-        </Pressable>
-
-        <Pressable
-          disabled={saving}
-          onPress={() => setShowAdvanced((value) => !value)}
-          style={({ pressed }) => [styles.advancedToggle, pressed && styles.buttonPressed]}
-        >
-          <Text style={styles.advancedToggleText}>
-            {showAdvanced ? "Hide Deployment Settings" : "Show Deployment Settings"}
-          </Text>
-        </Pressable>
-
-        {showAdvanced ? (
-          <View style={styles.advancedPanel}>
-            {deploymentProfile === DEPLOYMENT_PROFILE_MANAGED ? (
-              <View style={styles.readOnlyPanel}>
-                <Text style={styles.readOnlyLabel}>Managed Server</Text>
-                <Text style={styles.readOnlyValue}>{MANAGED_DEPLOYMENT.baseUrl}</Text>
-                <Text style={styles.readOnlyLabel}>Managed Workspace</Text>
-                <Text style={styles.readOnlyValue}>{MANAGED_DEPLOYMENT.orgId}</Text>
-                <Text style={styles.note}>
-                  Standard setup uses the invite link or access code plus sign-in only. No custom endpoint editing is required.
-                </Text>
-              </View>
-            ) : (
-              <View>
-                {!adminMode ? (
-                  <View style={styles.warningBanner}>
-                    <Text style={styles.warningText}>
-                      Admin mode is required to edit enterprise custom endpoints.
-                    </Text>
-                  </View>
-                ) : null}
-
-                <Text style={styles.label}>Custom Server Address</Text>
-                <TextInput
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  editable={!saving && adminMode}
-                  onChangeText={setCustomBaseUrl}
-                  placeholder="https://api.tradeflow.example"
-                  placeholderTextColor="#8a9892"
-                  style={styles.input}
-                  value={customBaseUrl}
-                />
-
-                <Text style={styles.label}>Custom Workspace</Text>
-                <TextInput
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  editable={!saving && adminMode}
-                  onChangeText={setCustomOrgId}
-                  placeholder="workspace code"
-                  placeholderTextColor="#8a9892"
-                  style={styles.input}
-                  value={customOrgId}
-                />
-
-                <Pressable
-                  disabled={saving || !adminMode}
-                  onPress={() => setAllowCustomLocalDev((value) => !value)}
-                  style={({ pressed }) => [
-                    styles.localDevToggle,
-                    allowCustomLocalDev && styles.localDevToggleActive,
-                    (saving || !adminMode) && styles.buttonDisabled,
-                    pressed && styles.buttonPressed
-                  ]}
-                >
-                  <Text style={styles.localDevToggleText}>
-                    {allowCustomLocalDev
-                      ? "Local Dev Loopback: Allowed"
-                      : "Local Dev Loopback: Blocked"}
-                  </Text>
-                </Pressable>
-
-                <Text style={styles.subLabel}>Custom Endpoint Presets</Text>
-                <View style={styles.presetRow}>
-                  <Pressable
-                    disabled={saving || !adminMode}
-                    onPress={() => applyPreset(EMULATOR_PRESET)}
-                    style={({ pressed }) => [styles.presetButton, (saving || !adminMode) && styles.buttonDisabled, pressed && styles.buttonPressed]}
-                  >
-                    <Text style={styles.presetButtonText}>Use Emulator Setup</Text>
-                  </Pressable>
-                  <Pressable
-                    disabled={saving || !adminMode}
-                    onPress={() => applyPreset(LOCALHOST_PRESET)}
-                    style={({ pressed }) => [styles.presetButton, (saving || !adminMode) && styles.buttonDisabled, pressed && styles.buttonPressed]}
-                  >
-                    <Text style={styles.presetButtonText}>Use Localhost Setup</Text>
-                  </Pressable>
-                </View>
-
-                <Text style={styles.note}>
-                  Non-local custom endpoints must use https and a domain hostname.
-                </Text>
-              </View>
-            )}
-          </View>
-        ) : (
-          <Text style={styles.note}>
-            Most crews only need the invite link or access code and sign-in. Ask your admin before changing deployment settings.
-          </Text>
-        )}
-
-        {validationError ? (
-          <View style={styles.warningBanner}>
-            <Text style={styles.warningText}>{validationError}</Text>
-          </View>
-        ) : null}
-
-        <Pressable
-          disabled={!canRunConnectionCheck || connectionStatus.state === "checking"}
-          onPress={handleConnectionCheck}
-          style={({ pressed }) => [
-            styles.secondaryButton,
-            (!canRunConnectionCheck || connectionStatus.state === "checking") && styles.buttonDisabled,
-            pressed && styles.buttonPressed
-          ]}
-        >
-          <Text style={styles.secondaryButtonText}>
-            {connectionStatus.state === "checking" ? "Checking..." : "Run Connection Check"}
-          </Text>
-        </Pressable>
-
-        {connectionStatus.state === "success" ? (
-          <View style={styles.successBanner}>
-            <Text style={styles.successText}>{connectionStatus.message}</Text>
-          </View>
-        ) : null}
-
-        {connectionStatus.state === "error" ? (
-          <View style={styles.warningBanner}>
-            <Text style={styles.warningText}>{connectionStatus.message}</Text>
-            <Text style={styles.fixStep}>Quick fixes:</Text>
-            <View style={styles.fixActionRow}>
-              <Pressable
-                onPress={() => applyPreset(EMULATOR_PRESET, { resetAccessCode: true })}
-                style={({ pressed }) => [styles.fixActionButton, pressed && styles.buttonPressed]}
-              >
-                <Text style={styles.fixActionText}>Reset to Emulator Setup</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => setShowAdvanced(true)}
-                style={({ pressed }) => [styles.fixActionButton, pressed && styles.buttonPressed]}
-              >
-                <Text style={styles.fixActionText}>Open Advanced</Text>
-              </Pressable>
-            </View>
-            <Pressable
-              disabled={connectionStatus.state === "checking" || !canRunConnectionCheck}
-              onPress={handleConnectionCheck}
-              style={({ pressed }) => [styles.retryButton, (!canRunConnectionCheck || connectionStatus.state === "checking") && styles.buttonDisabled, pressed && styles.buttonPressed]}
-            >
-              <Text style={styles.retryButtonText}>Retry Connection Check</Text>
-            </Pressable>
-          </View>
-        ) : null}
-
-        {saveHint ? <Text style={styles.note}>{saveHint}</Text> : null}
-
-        <Pressable
-          disabled={!canSave}
-          onPress={() => onSave(buildConfigPayload())}
-          style={({ pressed }) => [
-            styles.primaryButton,
-            !canSave && styles.buttonDisabled,
-            pressed && styles.buttonPressed
-          ]}
-        >
-          <Text style={styles.primaryButtonText}>{saving ? "Saving..." : "Save and Continue"}</Text>
-        </Pressable>
+        <BackendConfigDeploymentSection
+          deploymentProfile={deploymentProfile}
+          adminMode={adminMode}
+          showAdvanced={showAdvanced}
+          saving={saving}
+          allowCustomLocalDev={allowCustomLocalDev}
+          customBaseUrl={customBaseUrl}
+          customOrgId={customOrgId}
+          managedBaseUrl={MANAGED_DEPLOYMENT.baseUrl}
+          managedOrgId={MANAGED_DEPLOYMENT.orgId}
+          validationError={validationError}
+          connectionStatus={connectionStatus}
+          canRunConnectionCheck={canRunConnectionCheck}
+          canSave={canSave}
+          saveHint={saveHint}
+          onToggleAdminMode={() => setAdminMode((value) => !value)}
+          onToggleShowAdvanced={() => setShowAdvanced((value) => !value)}
+          onSetManagedProfile={() => setDeploymentProfile(DEPLOYMENT_PROFILE_MANAGED)}
+          onSetCustomProfile={() => setDeploymentProfile(DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM)}
+          onCustomBaseUrlChange={setCustomBaseUrl}
+          onCustomOrgIdChange={setCustomOrgId}
+          onToggleLocalDev={() => setAllowCustomLocalDev((value) => !value)}
+          onUseEmulatorPreset={() => applyPreset(EMULATOR_PRESET)}
+          onUseLocalhostPreset={() => applyPreset(LOCALHOST_PRESET)}
+          onRunConnectionCheck={handleConnectionCheck}
+          onOpenAdvanced={() => setShowAdvanced(true)}
+          onSavePress={() => onSave(buildConfigPayload())}
+        />
       </ScrollView>
     </KeyboardAvoidingView>
   );
 }
-
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
@@ -1146,4 +852,3 @@ function formatLaborRate(value) {
 
   return `$${amount.toFixed(2)}`;
 }
-

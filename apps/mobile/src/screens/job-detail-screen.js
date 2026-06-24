@@ -1,9 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
-  ActivityIndicator,
   Linking,
-  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -20,6 +18,13 @@ import {
   describeJobSchedule,
   formatScheduleDateKey
 } from "../jobs/scheduling.js";
+import {
+  JobDetailActionPanel,
+  JobDetailCaptureSection,
+  JobDetailDeliverySection,
+  JobDetailHeroPanel,
+  JobDetailStatusStack
+} from "./job-detail-components.js";
 import { inferAudioMimeType } from "../utils/audio-mime.js";
 import {
   buildEditableJobUpdate,
@@ -449,164 +454,36 @@ export function JobDetailScreen({
 
   return (
     <ScrollView contentContainerStyle={styles.screen}>
-      <View style={styles.heroPanel}>
-        <View style={styles.heroTopRow}>
-        <View>
-          <Text style={styles.eyebrow}>Work Order</Text>
-          <Text style={styles.title}>
-            {editForm.customerName || (isPlaceholderCustomerName(job.customer?.name) ? "New customer" : "Customer")}
-          </Text>
-          <Text style={styles.heroMeta}>{editableJob.tradeType || "General service"}</Text>
-          <Text style={styles.heroScheduleMeta}>{scheduleSummary.label}</Text>
-        </View>
-          <View style={styles.stagePill}>
-            <Text style={styles.stagePillText}>{toReadableStatus(job.status, job.delivery)}</Text>
-          </View>
-        </View>
+      <JobDetailHeroPanel
+        customerTitle={editForm.customerName || (isPlaceholderCustomerName(job.customer?.name) ? "New customer" : "Customer")}
+        tradeTypeLabel={editableJob.tradeType || "General service"}
+        scheduleLabel={scheduleSummary.label}
+        statusLabel={toReadableStatus(job.status, job.delivery)}
+        laborRateLabel={`Labor rate $${Number(editableJob.laborRate || 0).toFixed(2)}/hr`}
+        onBack={onBack}
+        onRefresh={onRefresh}
+        onOpenConfig={onOpenConfig}
+      />
 
-        <View style={styles.actionRow}>
-          <Pressable onPress={onBack} style={({ pressed }) => [styles.heroActionButton, pressed && styles.buttonPressed]}>
-            <Text style={styles.heroActionText}>Back</Text>
-          </Pressable>
-          <Pressable onPress={onRefresh} style={({ pressed }) => [styles.heroActionButton, pressed && styles.buttonPressed]}>
-            <Text style={styles.heroActionText}>Refresh</Text>
-          </Pressable>
-          <Pressable onPress={onOpenConfig} style={({ pressed }) => [styles.heroActionButton, pressed && styles.buttonPressed]}>
-            <Text style={styles.heroActionText}>Settings</Text>
-          </Pressable>
-        </View>
-
-        <Text style={styles.rateMeta}>Labor rate ${Number(editableJob.laborRate || 0).toFixed(2)}/hr</Text>
-      </View>
-
-      {activeWorkflowState ? (
-        <View style={styles.workflowBanner}>
-          <ActivityIndicator color={COLORS.accent} size="small" />
-          <View style={styles.workflowBannerContent}>
-            <Text style={styles.workflowBannerTitle}>{activeWorkflowState.title}</Text>
-            <Text style={styles.workflowBannerText}>{activeWorkflowState.body}</Text>
-            {Array.isArray(activeWorkflowState.steps) && activeWorkflowState.steps.length > 0 ? (
-              <View style={styles.workflowBannerSteps}>
-                {activeWorkflowState.steps.map((step) => (
-                  <Text key={step} style={styles.workflowBannerStepText}>- {step}</Text>
-                ))}
-              </View>
-            ) : null}
-          </View>
-        </View>
-      ) : null}
-
-      {errorText ? (
-        <View style={styles.warningBanner}>
-          <Text style={styles.warningText}>{errorText}</Text>
-        </View>
-      ) : null}
-      {captureErrorText ? (
-        <View style={styles.warningBanner}>
-          <Text style={styles.warningText}>{captureErrorText}</Text>
-        </View>
-      ) : null}
-      {!activeWorkflowState && captureStatusText ? (
-        <View style={styles.progressBanner}>
-          <ActivityIndicator color={COLORS.accent} size="small" />
-          <Text style={styles.progressText}>{captureStatusText}</Text>
-        </View>
-      ) : null}
-      {captureResultText ? (
-        <View style={styles.successBanner}>
-          <Text style={styles.successText}>{captureResultText}</Text>
-        </View>
-      ) : null}
-      {captureReviewState ? (
-        <View style={styles.reviewBanner}>
-          <View style={styles.reviewBannerHeader}>
-            <View style={styles.reviewBannerHeaderText}>
-              <Text style={styles.reviewBannerTitle}>{captureReviewState.title || "Review this voice update"}</Text>
-              <Text style={styles.reviewBannerText}>
-                {captureReviewState.body || "Tradeflow flagged this voice note for review before sending."}
-              </Text>
-            </View>
-            <View style={styles.reviewPill}>
-              <Text style={styles.reviewPillText}>Low confidence</Text>
-            </View>
-          </View>
-
-          {Array.isArray(captureReviewState.changes) && captureReviewState.changes.length > 0 ? (
-            <View style={styles.reviewChangeList}>
-              {captureReviewState.changes.map((change) => (
-                <Text key={change.key || change.label} style={styles.reviewChangeText}>
-                  • {change.label}
-                </Text>
-              ))}
-            </View>
-          ) : null}
-
-          {typeof onClearCaptureReview === "function" ? (
-            <Pressable
-              onPress={onClearCaptureReview}
-              style={({ pressed }) => [styles.reviewDismissButton, pressed && styles.buttonPressed]}
-            >
-              <Text style={styles.reviewDismissText}>Reviewed</Text>
-            </Pressable>
-          ) : null}
-        </View>
-      ) : null}
-      {hasQueuedOperations ? (
-        <View style={styles.queueBanner}>
-          <View style={styles.queueBannerContent}>
-            <Text style={styles.queueBannerTitle}>Job sync queue</Text>
-            <Text style={styles.queueBannerText}>
-              Pending {pendingQueueCount} | Conflict {conflictQueueCount}
-            </Text>
-            {conflictQueueCount > 0 ? (
-              <>
-                <Text style={styles.queueConflictTitle}>This job needs conflict resolution.</Text>
-                {conflictErrorText ? (
-                  <Text style={styles.queueConflictText}>Last error: {conflictErrorText}</Text>
-                ) : null}
-                <Text style={styles.queueHintText}>
-                  {queueRetryHint || "Refresh this job, then tap Retry Queue."}
-                </Text>
-              </>
-            ) : (
-              <Text style={styles.queueHintText}>
-                {queueRetryHint || "Pending updates retry automatically when connectivity stabilizes."}
-              </Text>
-            )}
-          </View>
-          <View style={styles.queueBannerActions}>
-            {conflictQueueCount > 0 ? (
-              <Pressable
-                disabled={retryingOfflineQueue || clearingJobConflicts}
-                onPress={handleClearConflicts}
-                style={({ pressed }) => [
-                  styles.queueClearButton,
-                  (retryingOfflineQueue || clearingJobConflicts) && styles.buttonDisabled,
-                  pressed && styles.buttonPressed
-                ]}
-              >
-                <Text style={styles.queueClearText}>
-                  {clearingJobConflicts ? "Clearing..." : "Clear Conflicts"}
-                </Text>
-              </Pressable>
-            ) : null}
-            <Pressable
-              disabled={retryingOfflineQueue || clearingJobConflicts}
-              onPress={() => onRetryOfflineQueue?.(job.id)}
-              style={({ pressed }) => [
-                styles.queueRetryButton,
-                (retryingOfflineQueue || clearingJobConflicts) && styles.buttonDisabled,
-                pressed && styles.buttonPressed
-              ]}
-            >
-              <Text style={styles.queueRetryText}>
-                {retryingOfflineQueue ? "Retrying..." : "Retry Queue"}
-              </Text>
-            </Pressable>
-          </View>
-        </View>
-      ) : null}
-
+      <JobDetailStatusStack
+        activeWorkflowState={activeWorkflowState}
+        errorText={errorText}
+        captureErrorText={captureErrorText}
+        captureStatusText={captureStatusText}
+        captureResultText={captureResultText}
+        captureReviewState={captureReviewState}
+        onClearCaptureReview={onClearCaptureReview}
+        hasQueuedOperations={hasQueuedOperations}
+        pendingQueueCount={pendingQueueCount}
+        conflictQueueCount={conflictQueueCount}
+        conflictErrorText={conflictErrorText}
+        queueRetryHint={queueRetryHint}
+        retryingOfflineQueue={retryingOfflineQueue}
+        clearingJobConflicts={clearingJobConflicts}
+        onClearConflicts={handleClearConflicts}
+        onRetryOfflineQueue={onRetryOfflineQueue}
+        jobId={job.id}
+      />
       <Section title="Customer & Job Details">
         <Text style={styles.inputLabel}>Customer Name</Text>
         <TextInput
@@ -871,147 +748,31 @@ export function JobDetailScreen({
         />
       </Section>
 
-      {deliveryMetadata ? (
-        <Section title="Delivery">
-          {hasDeliveryMetadata ? (
-            <>
-              <Text style={styles.bodyText}>Status {toReadableDeliveryStatus(deliveryMetadata.status)}</Text>
-              <Text style={styles.bodyTextMuted}>Method {toReadableChannel(deliveryMetadata.channel)}</Text>
-              <Text style={styles.bodyTextMuted}>To {deliveryMetadata.recipient}</Text>
-              <Text style={styles.bodyTextMuted}>Attempts {deliveryMetadata.attemptCount}</Text>
-              {deliveryMetadata.lastAttemptAt ? (
-                <Text style={styles.bodyTextMuted}>Last attempt {deliveryMetadata.lastAttemptAt}</Text>
-              ) : null}
-            </>
-          ) : null}
-
-          {deliveryMetadata.customerSignOff ? (
-            <View style={styles.signOffCard}>
-              <Text style={styles.signOffTitle}>
-                Customer sign-off {deliveryMetadata.customerSignOff.statusLabel}
-              </Text>
-              {[
-                ["Requested", deliveryMetadata.customerSignOff.createdAt],
-                ["Viewed", deliveryMetadata.customerSignOff.viewedAt],
-                ["Signed off", deliveryMetadata.customerSignOff.signedOffAt],
-                ["Expires", deliveryMetadata.customerSignOff.expiresAt],
-                ["Expired", deliveryMetadata.customerSignOff.expiredAt],
-                ["Updated", deliveryMetadata.customerSignOff.updatedAt]
-              ]
-                .filter(([, value]) => value)
-                .map(([label, value]) => (
-                  <Text key={`${label}-${value}`} style={styles.signOffTimestamp}>
-                    {label} {value}
-                  </Text>
-                ))}
-              {deliveryMetadata.customerSignOff.note ? (
-                <View style={styles.signOffNoteCard}>
-                  <Text style={styles.signOffNoteLabel}>Customer note</Text>
-                  <Text style={styles.signOffNoteText}>{deliveryMetadata.customerSignOff.note}</Text>
-                </View>
-              ) : null}
-            </View>
-          ) : null}
-        </Section>
-      ) : null}
-
-      <Section title="Voice & Photo Capture">
-        <Text style={styles.bodyTextMuted}>
-          Record a voice note and attach a photo before sending the estimate.
-        </Text>
-
-        <Pressable
-          disabled={captureDisabled}
-          onPress={handleToggleRecording}
-          style={({ pressed }) => [
-            styles.captureButton,
-            isRecording ? styles.captureStopButton : styles.captureStartButton,
-            captureDisabled && styles.buttonDisabled,
-            pressed && styles.buttonPressed
-          ]}
-        >
-        <Text style={styles.captureButtonText}>
-          {processingCapture || savingJob || approving
-            ? "Applying changes..."
-            : recordingBusy
-              ? "Working..."
-              : isRecording
-                ? "Stop Recording & Process"
-                : "Start Voice Recording"}
-        </Text>
-        </Pressable>
-
-        <View style={styles.photoRow}>
-          <Pressable
-            disabled={captureDisabled}
-            onPress={handleCapturePhoto}
-            style={({ pressed }) => [
-              styles.photoButton,
-              captureDisabled && styles.buttonDisabled,
-              pressed && styles.buttonPressed
-            ]}
-          >
-            <Text style={styles.photoButtonText}>{captureBusy ? "Working..." : "Capture Photo"}</Text>
-          </Pressable>
-
-          <Pressable
-            disabled={captureDisabled}
-            onPress={handlePickPhoto}
-            style={({ pressed }) => [
-              styles.photoButton,
-              captureDisabled && styles.buttonDisabled,
-              pressed && styles.buttonPressed
-            ]}
-          >
-            <Text style={styles.photoButtonText}>{captureBusy ? "Working..." : "Pick Photo"}</Text>
-          </Pressable>
-        </View>
-
-        {photoSource ? (
-          <View style={styles.photoPreviewWrap}>
-            <Image source={photoSource} style={styles.photoPreview} />
-            <Text style={styles.bodyTextMuted}>{latestPhoto.name || "Latest photo"}</Text>
-          </View>
-        ) : null}
-      </Section>
-
-      <Pressable
-        disabled={savingJob || approving || processingCapture}
-        onPress={handleSaveChanges}
-        style={({ pressed }) => [
-          styles.secondaryButton,
-          (savingJob || approving || processingCapture) && styles.buttonDisabled,
-          pressed && styles.buttonPressed
-        ]}
-      >
-        <Text style={styles.secondaryButtonText}>{savingJob ? "Saving..." : "Save Changes"}</Text>
-      </Pressable>
-
-      <Pressable
-        disabled={approving || !canSend}
-        onPress={() => onApprove(editableJob, editForm.customerMessage)}
-        style={({ pressed }) => [
-          styles.primaryButton,
-          (!canSend || approving) && styles.buttonDisabled,
-          pressed && styles.buttonPressed
-        ]}
-      >
-        <Text style={styles.primaryButtonText}>
-          {approving ? "Sending..." : retryableSend ? "Retry Send" : canSend ? "Send Estimate" : "Complete Details Before Sending"}
-        </Text>
-      </Pressable>
-
-      {retryableSend ? (
-        <Text style={styles.pendingNote}>
-          Send did not complete. Fix customer contact details if needed, then retry.
-        </Text>
-      ) : null}
-
-      {!canSend ? (
-        <Text style={styles.pendingNote}>
-          {hasSuccessfulDelivery(editableJob) ? "This estimate has already been sent." : "Finish voice note processing before sending this estimate."}
-        </Text>
-      ) : null}
+      <JobDetailDeliverySection deliveryMetadata={deliveryMetadata} hasDeliveryMetadata={hasDeliveryMetadata} />
+      <JobDetailCaptureSection
+        captureDisabled={captureDisabled}
+        isRecording={isRecording}
+        recordingBusy={recordingBusy}
+        captureBusy={captureBusy}
+        processingCapture={processingCapture}
+        savingJob={savingJob}
+        approving={approving}
+        onToggleRecording={handleToggleRecording}
+        onCapturePhoto={handleCapturePhoto}
+        onPickPhoto={handlePickPhoto}
+        photoSource={photoSource}
+        latestPhotoName={latestPhoto?.name || "Latest photo"}
+      />
+      <JobDetailActionPanel
+        savingJob={savingJob}
+        approving={approving}
+        processingCapture={processingCapture}
+        canSend={canSend}
+        retryableSend={retryableSend}
+        hasSuccessfulDelivery={hasSuccessfulDelivery(editableJob)}
+        onSavePress={handleSaveChanges}
+        onApprovePress={() => onApprove(editableJob, editForm.customerMessage)}
+      />
     </ScrollView>
   );
 }
