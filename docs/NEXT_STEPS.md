@@ -1,11 +1,17 @@
 # NEXT STEPS
 
-Updated: 2026-06-18
+Updated: 2026-06-24
 Project root: `C:\Users\Nick\Documents\tradeflow`
 
 ## Goal
 
 Ship the Android client to rollout/release without rewriting core business logic by preserving the current domain/use-case/adapter architecture and moving authority to backend services. iOS development is paused and deferred until after Android rollout/release.
+
+Current post-release focus:
+
+- R3 customer/job history is the active implementation slice.
+- R3.5 supplier pricing and vendor lookup is next.
+- R4 dispatch and scheduling follows after supplier pricing.
 
 ## Progress update (2026-05-16)
 

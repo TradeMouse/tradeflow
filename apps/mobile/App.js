@@ -824,6 +824,7 @@ export default function App() {
         captureReviewState={captureReviewState}
         captureStatusText={captureStatusText}
         errorText={detailError}
+        jobs={jobs}
         job={selectedJob}
         mediaBaseUrl={backendConfig?.baseUrl}
         mediaHeaders={buildMediaRequestHeaders(backendConfig)}

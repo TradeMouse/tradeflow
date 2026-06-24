@@ -173,6 +173,7 @@ As of 2026-06-18:
 - Customer estimate sign-off is implemented with tokenized public approval links, mobile-friendly approval UI, and worker-side visibility for approval metadata.
 - Voice-edit foundation is implemented for explicit labor-rate and customer contact updates while preserving manual draft edits.
 - Organization-level default labor rate can be set in the backend config screen and is used to prefill new quick drafts and voice-capture drafts.
+- Customer and job history is now being surfaced in the mobile job detail view so repeat work is easier to spot before a new estimate is sent.
 
 ## What Still Needs To Be Done
 

@@ -92,6 +92,10 @@ Acceptance:
 
 Target: Reduce repeat-entry work for contractors.
 
+Current implementation note:
+
+- The mobile job detail view now begins surfacing recent jobs for the current customer using org-scoped job data already present in the app.
+
 Goals:
 
 - Add customer/contact records with job history.

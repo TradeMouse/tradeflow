@@ -13,6 +13,7 @@ import {
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from "expo-audio";
 import * as ImagePicker from "expo-image-picker";
 import { TRADE_TYPE_OPTIONS } from "../jobs/create-job-draft";
+import { buildCustomerHistoryEntries } from "../jobs/customer-history";
 import { inferAudioMimeType } from "../utils/audio-mime.js";
 import {
   buildEditableJobUpdate,
@@ -43,6 +44,7 @@ const COLORS = Object.freeze({
 });
 
 export function JobDetailScreen({
+  jobs,
   job,
   approving,
   errorText,
@@ -123,6 +125,10 @@ export function JobDetailScreen({
   const deliveryMetadata = useMemo(
     () => buildDeliveryMetadataView(job.delivery, job.customerSignOff),
     [job.customerSignOff, job.delivery]
+  );
+  const customerHistoryEntries = useMemo(
+    () => buildCustomerHistoryEntries(jobs, editableJob),
+    [editableJob, jobs]
   );
   const hasDeliveryMetadata = Boolean(job.delivery && typeof job.delivery === "object");
   const pendingQueueCount = Math.max(0, Number(queueStatus?.pendingCount || 0));
@@ -652,6 +658,45 @@ export function JobDetailScreen({
         />
       </Section>
 
+      <Section title="Customer & Job History">
+        <Text style={styles.bodyTextMuted}>
+          Recent jobs tied to this customer. Tradeflow matches on name, phone, email, or address.
+        </Text>
+
+        {customerHistoryEntries.length > 0 ? (
+          <View style={styles.historyList}>
+            {customerHistoryEntries.map(({ job: historyJob, matchLabel }) => (
+              <View key={historyJob.id} style={styles.historyCard}>
+                <View style={styles.historyCardHeader}>
+                  <View style={styles.historyCardHeaderText}>
+                    <Text style={styles.historyCardTitle}>{historyJob.tradeType || "Service"}</Text>
+                    <Text style={styles.historyCardMeta}>{formatHistoryDate(historyJob.createdAt)}</Text>
+                  </View>
+                  <Text style={styles.historyCardPill}>{toReadableStatus(historyJob.status, historyJob.delivery)}</Text>
+                </View>
+
+                {historyJob.summary ? (
+                  <Text style={styles.historyCardSummary} numberOfLines={3}>
+                    {historyJob.summary}
+                  </Text>
+                ) : (
+                  <Text style={styles.historyCardSummaryMuted}>No summary was recorded for this job.</Text>
+                )}
+
+                <Text style={styles.historyCardMatch}>{matchLabel}</Text>
+              </View>
+            ))}
+          </View>
+        ) : (
+          <View style={styles.historyEmptyCard}>
+            <Text style={styles.historyEmptyTitle}>No earlier jobs found</Text>
+            <Text style={styles.historyEmptyText}>
+              Once this customer has more completed work, the recent jobs will appear here for quick reference.
+            </Text>
+          </View>
+        )}
+      </Section>
+
       <Section title="Job Summary">
         <TextInput
           multiline
@@ -886,6 +931,19 @@ function Section({ title, children }) {
       {children}
     </View>
   );
+}
+
+function formatHistoryDate(value) {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) {
+    return "Date unavailable";
+  }
+
+  return date.toLocaleDateString([], {
+    month: "short",
+    day: "numeric",
+    year: "numeric"
+  });
 }
 
 function toReadableStatus(status, delivery) {
@@ -1237,6 +1295,82 @@ const styles = StyleSheet.create({
   bodyTextMuted: {
     color: COLORS.muted,
     marginTop: 2
+  },
+  historyList: {
+    marginTop: 10
+  },
+  historyCard: {
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: COLORS.line,
+    backgroundColor: "#f8fbfa",
+    padding: 12,
+    marginTop: 10
+  },
+  historyCardHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+    gap: 12
+  },
+  historyCardHeaderText: {
+    flex: 1
+  },
+  historyCardTitle: {
+    color: COLORS.ink,
+    fontSize: 15,
+    fontWeight: "700"
+  },
+  historyCardMeta: {
+    color: COLORS.muted,
+    marginTop: 2,
+    fontSize: 12
+  },
+  historyCardPill: {
+    borderRadius: 999,
+    backgroundColor: COLORS.accentWash,
+    color: COLORS.accentDark,
+    fontSize: 11,
+    fontWeight: "700",
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    overflow: "hidden"
+  },
+  historyCardSummary: {
+    color: COLORS.ink,
+    lineHeight: 19,
+    marginTop: 8
+  },
+  historyCardSummaryMuted: {
+    color: COLORS.muted,
+    lineHeight: 19,
+    marginTop: 8,
+    fontStyle: "italic"
+  },
+  historyCardMatch: {
+    color: COLORS.accentDark,
+    fontSize: 12,
+    fontWeight: "700",
+    marginTop: 8
+  },
+  historyEmptyCard: {
+    marginTop: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderStyle: "dashed",
+    borderColor: COLORS.line,
+    backgroundColor: "#fbfdfc",
+    padding: 12
+  },
+  historyEmptyTitle: {
+    color: COLORS.ink,
+    fontSize: 14,
+    fontWeight: "700"
+  },
+  historyEmptyText: {
+    color: COLORS.muted,
+    lineHeight: 19,
+    marginTop: 4
   },
   signOffCard: {
     marginTop: 10,
