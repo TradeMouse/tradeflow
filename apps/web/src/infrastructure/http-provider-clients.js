@@ -1,4 +1,6 @@
-﻿const DEFAULT_BASE_URL = "http://localhost:4180";
+﻿import { safeJson } from "../../../../packages/core/src/json.js";
+
+const DEFAULT_BASE_URL = "http://localhost:4180";
 
 export class HttpTranscriptionProvider {
   #baseUrl;
@@ -137,12 +139,4 @@ function sanitizeOrgId(value) {
   }
 
   return "org-demo";
-}
-
-async function safeJson(response) {
-  try {
-    return await response.json();
-  } catch {
-    return null;
-  }
 }

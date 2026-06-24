@@ -1,4 +1,5 @@
 import { JobStatus } from "../domain.js";
+import { clone as deepClone } from "../../../../packages/core/src/json.js";
 
 const DEFAULT_STORAGE_KEY = "tradeflow.jobs.v1";
 const STORAGE_SCHEMA_VERSION = 2;
@@ -181,13 +182,6 @@ export class BrowserStorageJobRepository {
       // Keep repository operations resilient if UI callback handling fails.
     }
   }
-}
-
-function deepClone(value) {
-  if (typeof structuredClone === "function") {
-    return structuredClone(value);
-  }
-  return JSON.parse(JSON.stringify(value));
 }
 
 function parsePersistedPayload(raw) {

@@ -12,6 +12,7 @@ import {
   HttpTranscriptionProvider
 } from "./infrastructure/http-provider-clients.js";
 import { ApproveAndSendJobUseCase, CreateJobUseCase, ProcessJobVoiceNoteUseCase } from "./use-cases.js";
+import { sanitizeString } from "./utils/sanitize.js";
 
 let persistenceWarning = null;
 const repositoryConfig = resolveRepositoryConfig();
@@ -322,14 +323,6 @@ function resolveProviderConfig(repositoryConfig) {
     authToken: sanitizeString(providersConfig.authToken) || repositoryConfig.authToken,
     orgId: sanitizeString(providersConfig.orgId) || repositoryConfig.orgId
   };
-}
-
-function sanitizeString(value) {
-  if (typeof value !== "string") {
-    return "";
-  }
-
-  return value.trim();
 }
 
 function isLocalStorageDurable() {

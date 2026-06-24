@@ -1,3 +1,5 @@
+import { sanitizeString } from "./utils/sanitize.js";
+
 const elements = {
   approvalForm: document.getElementById("approvalForm"),
   approveButton: document.getElementById("approveButton"),
@@ -644,10 +646,6 @@ function firstFiniteNumber(...candidates) {
 function toFiniteNumber(value) {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : NaN;
-}
-
-function sanitizeString(value) {
-  return typeof value === "string" ? value.trim() : "";
 }
 
 function isObject(value) {

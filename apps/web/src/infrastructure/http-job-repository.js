@@ -1,4 +1,5 @@
 import { InMemoryJobRepository } from "../repository.js";
+import { clone, safeJson } from "../../../../packages/core/src/json.js";
 
 const DEFAULT_BASE_URL = "http://localhost:4180";
 
@@ -308,14 +309,6 @@ function stripPersistence(job) {
   return rest;
 }
 
-async function safeJson(response) {
-  try {
-    return await response.json();
-  } catch {
-    return null;
-  }
-}
-
 function reasonFromError(error) {
   if (error && typeof error === "object" && typeof error.status === "number") {
     return `http_${error.status}`;
@@ -347,12 +340,4 @@ function createPersistenceStatus(input) {
     reason: sanitizeReason(input?.reason || "unknown"),
     updatedAt: new Date().toISOString()
   };
-}
-
-function clone(value) {
-  if (typeof structuredClone === "function") {
-    return structuredClone(value);
-  }
-
-  return JSON.parse(JSON.stringify(value));
 }

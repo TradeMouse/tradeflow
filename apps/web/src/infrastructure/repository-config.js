@@ -1,3 +1,5 @@
+import { sanitizeString } from "../utils/sanitize.js";
+
 const DEFAULT_BASE_URL = "http://localhost:4180";
 const DEFAULT_AUTH_TOKEN = "dev-local-token";
 const DEFAULT_ORG_ID = "org-demo";
@@ -34,12 +36,4 @@ export function shouldUseHttpRepository(repositoryConfig = {}) {
   }
 
   return true;
-}
-
-function sanitizeString(value) {
-  if (typeof value !== "string") {
-    return "";
-  }
-
-  return value.trim();
 }

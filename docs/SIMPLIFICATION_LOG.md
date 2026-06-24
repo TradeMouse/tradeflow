@@ -1,6 +1,6 @@
 # Codebase Simplification Log
 
-Updated: 2026-05-29
+Updated: 2026-06-24
 
 This log records the behavior-preserving simplification pass completed after Android-first product hardening. The goal was to reduce project clutter and make future changes easier without rewriting business logic, changing runtime behavior, or moving release priorities.
 
@@ -119,6 +119,22 @@ Validation:
 - `npm run test:backend` passed.
 - Full test suite passed: `187/187`.
 
+### Step 6 - Backend sign-off route split and shared JSON helpers
+
+Status: Done
+
+Changes:
+
+- Extracted public customer sign-off routing and support logic into `apps/backend/src/routes/public-customer-signoff.js`.
+- Added shared JSON helper module `packages/core/src/json.js` and exported it from `packages/core/src/index.js`.
+- Updated backend and web repositories to consume the shared clone/safeJson helpers.
+- Kept backend behavior unchanged while reducing `apps/backend/src/server.js` surface area.
+
+Validation:
+
+- `npm.cmd run lint` passed.
+- `npm.cmd test` passed: `231/231`.
+
 ## Current simplification status
 
 Completed and pushed to `origin/main`:
@@ -130,6 +146,15 @@ Completed and pushed to `origin/main`:
 5. Backend auth/session helper extraction.
 
 These changes reduce duplication and large-file pressure while preserving current app behavior and release direction.
+
+## Current simplification slice
+
+Active follow-on work should stay small, test-backed, and behavior-preserving:
+
+1. Continue splitting `apps/backend/src/server.js` into route or persistence modules.
+2. Extract more mobile presentational sections from `job-detail-screen.js` and `backend-config-screen.js`.
+3. Consolidate additional exact-match backend/web JSON and sanitization helpers only where semantics match.
+4. Keep historical docs in `docs/archive/` or `docs/evidence/` instead of growing active runbooks.
 
 ## Recommended next candidates
 
