@@ -156,7 +156,7 @@ Active follow-on work should stay small, test-backed, and behavior-preserving:
 3. Consolidate additional exact-match backend/web JSON and sanitization helpers only where semantics match.
 4. Keep historical docs in `docs/archive/` or `docs/evidence/` instead of growing active runbooks.
 
-Backend route extraction is currently focused on auth/session handlers after the public sign-off split.
+Backend route extraction is currently focused on provider handlers after the public sign-off and auth/session splits.
 
 ## Recommended next candidates
 

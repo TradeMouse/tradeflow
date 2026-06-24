@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { createProviderPipeline, ProviderRequestError } from "./provider-pipeline.js";
 import { createDeliveryPipeline } from "./delivery-pipeline.js";
 import { createBackendObservability, inferRoutePattern } from "./observability.js";
+import { createProviderApiRouteSupport } from "./routes/provider-api.js";
 import { createAuthSessionRouteSupport } from "./routes/auth-session.js";
 import { createPublicCustomerSignOffSupport } from "./routes/public-customer-signoff.js";
 import { JournalBackedJobStore } from "./storage/journal-backed-job-store.js";
@@ -106,6 +107,20 @@ const providerRequestLimiter = createProviderRequestLimiter({
 });
 const observability = createBackendObservability({
   logLevel: process.env.TRADEFLOW_BACKEND_LOG_LEVEL || process.env.TRADEFLOW_LOG_LEVEL || "info"
+});
+const providerRoutes = createProviderApiRouteSupport({
+  authenticate,
+  resolveRequestOrg,
+  readJsonBody,
+  writeJson,
+  providerPipeline,
+  providerRequestLimiter,
+  observability,
+  sanitizeString,
+  sanitizeProviderMetricReason,
+  ProviderRequestError,
+  tokenMap,
+  sessionStore
 });
 const authSessionRoutes = createAuthSessionRouteSupport({
   readJsonBody,
@@ -234,23 +249,17 @@ const server = createServer(async (request, response) => {
       return;
     }
 
-    if (url.pathname === "/api/providers/transcribe") {
+    const providerRoute = providerRoutes.parseProviderApiRoute(url.pathname);
+    if (providerRoute) {
       if (request.method !== "POST") {
         writeJson(response, 405, { error: "Method not allowed" });
         return;
       }
 
-      await handleProviderTranscriptionRequest(request, response, { requestContext });
-      return;
-    }
-
-    if (url.pathname === "/api/providers/extract") {
-      if (request.method !== "POST") {
-        writeJson(response, 405, { error: "Method not allowed" });
-        return;
-      }
-
-      await handleProviderExtractionRequest(request, response, { requestContext });
+      await providerRoutes.handleProviderRequest(request, response, {
+        action: providerRoute.action,
+        requestContext
+      });
       return;
     }
 
@@ -495,143 +504,6 @@ server.listen(port, () => {
     storageLogFile: storageMode === "journal" ? storageLogFile : ""
   });
 });
-
-async function handleProviderTranscriptionRequest(request, response, { requestContext } = {}) {
-  const auth = authenticate(request, tokenMap, sessionStore);
-  if (!auth.ok) {
-    writeJson(response, auth.status, { error: auth.error });
-    return;
-  }
-
-  const orgResolution = resolveRequestOrg(request, auth.principal.orgId);
-  if (!orgResolution.ok) {
-    writeJson(response, 403, { error: orgResolution.error });
-    return;
-  }
-
-  let payload;
-  try {
-    payload = await readJsonBody(request);
-  } catch (error) {
-    writeJson(response, 400, { error: error.message });
-    return;
-  }
-
-  const providerStartedAt = observability.startTimer();
-  if (!providerRequestLimiter.allow({ orgId: orgResolution.orgId, capability: "transcription" })) {
-    writeJson(response, 429, {
-      error: "Provider transcription rate limit exceeded"
-    });
-    return;
-  }
-
-  try {
-    const result = await providerPipeline.transcribe({
-      transcript: payload?.transcript,
-      audioBase64: payload?.audioBase64,
-      mimeType: payload?.mimeType,
-      orgId: orgResolution.orgId
-    });
-
-    observability.recordProviderCall({
-      capability: "transcription",
-      usedFallback: Boolean(result?.meta?.usedFallback),
-      success: true,
-      reason: sanitizeProviderMetricReason(result?.meta?.reason || "validated_provider_output"),
-      source: sanitizeProviderMetricSource(result?.meta?.source || "provider"),
-      durationMs: observability.elapsedMs(providerStartedAt)
-    });
-
-    writeJson(response, 200, result);
-  } catch (error) {
-    const reason = providerMetricReasonFromError(error);
-    observability.recordProviderCall({
-      capability: "transcription",
-      usedFallback: false,
-      success: false,
-      reason,
-      source: "provider_error",
-      durationMs: observability.elapsedMs(providerStartedAt)
-    });
-
-    observability.log("warn", "provider_transcription_failed", {
-      requestId: requestContext?.requestId || "",
-      orgId: orgResolution.orgId,
-      reason,
-      statusCode: error instanceof ProviderRequestError ? error.statusCode : 502
-    });
-
-    handleProviderError(response, error);
-  }
-}
-
-async function handleProviderExtractionRequest(request, response, { requestContext } = {}) {
-  const auth = authenticate(request, tokenMap, sessionStore);
-  if (!auth.ok) {
-    writeJson(response, auth.status, { error: auth.error });
-    return;
-  }
-
-  const orgResolution = resolveRequestOrg(request, auth.principal.orgId);
-  if (!orgResolution.ok) {
-    writeJson(response, 403, { error: orgResolution.error });
-    return;
-  }
-
-  let payload;
-  try {
-    payload = await readJsonBody(request);
-  } catch (error) {
-    writeJson(response, 400, { error: error.message });
-    return;
-  }
-
-  const providerStartedAt = observability.startTimer();
-  if (!providerRequestLimiter.allow({ orgId: orgResolution.orgId, capability: "extraction" })) {
-    writeJson(response, 429, {
-      error: "Provider extraction rate limit exceeded"
-    });
-    return;
-  }
-
-  try {
-    const result = await providerPipeline.extract({
-      job: payload?.job,
-      transcript: payload?.transcript,
-      orgId: orgResolution.orgId
-    });
-
-    observability.recordProviderCall({
-      capability: "extraction",
-      usedFallback: Boolean(result?.meta?.usedFallback),
-      success: true,
-      reason: sanitizeProviderMetricReason(result?.meta?.reason || "validated_provider_output"),
-      source: sanitizeProviderMetricSource(result?.meta?.source || "provider"),
-      durationMs: observability.elapsedMs(providerStartedAt)
-    });
-
-    writeJson(response, 200, result);
-  } catch (error) {
-    const reason = providerMetricReasonFromError(error);
-    observability.recordProviderCall({
-      capability: "extraction",
-      usedFallback: false,
-      success: false,
-      reason,
-      source: "provider_error",
-      durationMs: observability.elapsedMs(providerStartedAt)
-    });
-
-    observability.log("warn", "provider_extraction_failed", {
-      requestId: requestContext?.requestId || "",
-      orgId: orgResolution.orgId,
-      reason,
-      statusCode: error instanceof ProviderRequestError ? error.statusCode : 502
-    });
-
-    handleProviderError(response, error);
-  }
-}
 
 async function handleMediaUploadRequest(request, response, { orgId, requestOrigin }) {
   let payload;
@@ -916,44 +788,12 @@ function safeSendDelivery(deliveryPipeline, request) {
   return deliveryPipeline.send(request);
 }
 
-function handleProviderError(response, error) {
-  if (error instanceof ProviderRequestError) {
-    writeJson(response, error.statusCode, {
-      error: sanitizeString(error.message, 240) || "Provider request failed"
-    });
-    return;
-  }
-
-  writeJson(response, 502, {
-    error: "Provider request failed",
-    detail: sanitizeString(error?.message, 240) || "unknown"
-  });
-}
-
-function providerMetricReasonFromError(error) {
-  if (error instanceof ProviderRequestError) {
-    return sanitizeProviderMetricReason(error.message || `provider_http_${error.statusCode}`);
-  }
-
-  return sanitizeProviderMetricReason(error?.message || "provider_request_failed");
-}
-
 function sanitizeProviderMetricReason(value) {
   const normalized = (sanitizeString(value, 160) || "")
     .toLowerCase()
     .replace(/\s+/g, "_")
     .replace(/[^a-z0-9_:/-]/g, "")
     .slice(0, 120);
-
-  return normalized || "unknown";
-}
-
-function sanitizeProviderMetricSource(value) {
-  const normalized = (sanitizeString(value, 80) || "")
-    .toLowerCase()
-    .replace(/\s+/g, "_")
-    .replace(/[^a-z0-9_:/-]/g, "")
-    .slice(0, 80);
 
   return normalized || "unknown";
 }
