@@ -10,7 +10,7 @@ Ship the Android client to rollout/release without rewriting core business logic
 Current post-release focus:
 
 - R3 customer/job history is the active implementation slice.
-- R3.5 supplier pricing and vendor lookup is next.
+- R3.5 supplier pricing and vendor lookup is now active and is being delivered as an optional browser lookup from estimate items.
 - R4 dispatch and scheduling follows after supplier pricing.
 
 ## Progress update (2026-05-16)

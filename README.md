@@ -174,6 +174,7 @@ As of 2026-06-18:
 - Voice-edit foundation is implemented for explicit labor-rate and customer contact updates while preserving manual draft edits.
 - Organization-level default labor rate can be set in the backend config screen and is used to prefill new quick drafts and voice-capture drafts.
 - Customer and job history is now being surfaced in the mobile job detail view so repeat work is easier to spot before a new estimate is sent.
+- Estimate items now include an optional supplier pricing browser lookup so workers can compare prices before entering a manual unit price.
 
 ## What Still Needs To Be Done
 

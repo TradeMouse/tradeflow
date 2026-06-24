@@ -113,6 +113,10 @@ Acceptance:
 
 Target: Help contractors price supplies more accurately without leaving the job flow.
 
+Current implementation note:
+
+- The mobile job detail screen now includes an optional browser-based supplier pricing lookup per estimate item, while manual pricing remains the default.
+
 Goals:
 
 - Let users attach a supply item and optionally open an external supplier pricing source.

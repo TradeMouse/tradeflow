@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   ActivityIndicator,
+  Linking,
   Image,
   Pressable,
   ScrollView,
@@ -14,6 +15,7 @@ import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } fr
 import * as ImagePicker from "expo-image-picker";
 import { TRADE_TYPE_OPTIONS } from "../jobs/create-job-draft";
 import { buildCustomerHistoryEntries } from "../jobs/customer-history";
+import { buildVendorPricingLookupUrl } from "../jobs/vendor-pricing";
 import { inferAudioMimeType } from "../utils/audio-mime.js";
 import {
   buildEditableJobUpdate,
@@ -215,6 +217,22 @@ export function JobDetailScreen({
       ...current,
       lineItems: current.lineItems.filter((_, itemIndex) => itemIndex !== index)
     }));
+  }
+
+  async function handleVendorPricingLookup(lineItem) {
+    const lookupUrl = buildVendorPricingLookupUrl({
+      tradeType: editableJob.tradeType,
+      lineItemDescription: lineItem?.description
+    });
+
+    try {
+      await Linking.openURL(lookupUrl);
+    } catch {
+      Alert.alert(
+        "Supplier pricing",
+        "Tradeflow could not open the browser lookup. Enter the price manually or try again."
+      );
+    }
   }
 
   async function handleSaveChanges() {
@@ -758,11 +776,25 @@ export function JobDetailScreen({
                     <Text style={styles.removeButtonText}>Remove</Text>
                   </Pressable>
                 </View>
+                <View style={styles.lineItemActionRow}>
+                  <Pressable
+                    onPress={() => handleVendorPricingLookup(item)}
+                    style={({ pressed }) => [styles.lookupButton, pressed && styles.buttonPressed]}
+                  >
+                    <Text style={styles.lookupButtonText}>Lookup supplier pricing</Text>
+                  </Pressable>
+                  <Text style={styles.lookupHintText}>
+                    Opens a browser search for this item while keeping manual price entry available.
+                  </Text>
+                </View>
               </View>
             ))}
             <Text style={styles.totalText}>Estimated total ${total.toFixed(2)}</Text>
           </View>
         )}
+        <Text style={styles.bodyTextMuted}>
+          Supplier lookup is optional. You can always type the price manually instead.
+        </Text>
         <Pressable onPress={addLineItem} style={({ pressed }) => [styles.addButton, pressed && styles.buttonPressed]}>
           <Text style={styles.addButtonText}>Add Estimate Item</Text>
         </Pressable>
@@ -1460,6 +1492,12 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "flex-start"
   },
+  lineItemActionRow: {
+    marginTop: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap"
+  },
   numberInput: {
     flex: 1,
     marginRight: 8
@@ -1475,6 +1513,24 @@ const styles = StyleSheet.create({
   removeButtonText: {
     color: COLORS.warnText,
     fontWeight: "700"
+  },
+  lookupButton: {
+    borderRadius: 8,
+    backgroundColor: COLORS.accentWash,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    marginRight: 10
+  },
+  lookupButtonText: {
+    color: COLORS.accentDark,
+    fontWeight: "700"
+  },
+  lookupHintText: {
+    color: COLORS.muted,
+    flex: 1,
+    minWidth: 180,
+    fontSize: 12,
+    lineHeight: 16
   },
   addButton: {
     marginTop: 8,
