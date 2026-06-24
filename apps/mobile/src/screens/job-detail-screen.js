@@ -16,6 +16,10 @@ import * as ImagePicker from "expo-image-picker";
 import { TRADE_TYPE_OPTIONS } from "../jobs/create-job-draft";
 import { buildCustomerHistoryEntries } from "../jobs/customer-history";
 import { buildVendorPricingLookupUrl } from "../jobs/vendor-pricing";
+import {
+  describeJobSchedule,
+  formatScheduleDateKey
+} from "../jobs/scheduling.js";
 import { inferAudioMimeType } from "../utils/audio-mime.js";
 import {
   buildEditableJobUpdate,
@@ -131,6 +135,10 @@ export function JobDetailScreen({
   const customerHistoryEntries = useMemo(
     () => buildCustomerHistoryEntries(jobs, editableJob),
     [editableJob, jobs]
+  );
+  const scheduleSummary = useMemo(
+    () => describeJobSchedule(editableJob),
+    [editableJob]
   );
   const hasDeliveryMetadata = Boolean(job.delivery && typeof job.delivery === "object");
   const pendingQueueCount = Math.max(0, Number(queueStatus?.pendingCount || 0));
@@ -443,13 +451,14 @@ export function JobDetailScreen({
     <ScrollView contentContainerStyle={styles.screen}>
       <View style={styles.heroPanel}>
         <View style={styles.heroTopRow}>
-          <View>
-            <Text style={styles.eyebrow}>Work Order</Text>
-            <Text style={styles.title}>
-              {editForm.customerName || (isPlaceholderCustomerName(job.customer?.name) ? "New customer" : "Customer")}
-            </Text>
-            <Text style={styles.heroMeta}>{editableJob.tradeType || "General service"}</Text>
-          </View>
+        <View>
+          <Text style={styles.eyebrow}>Work Order</Text>
+          <Text style={styles.title}>
+            {editForm.customerName || (isPlaceholderCustomerName(job.customer?.name) ? "New customer" : "Customer")}
+          </Text>
+          <Text style={styles.heroMeta}>{editableJob.tradeType || "General service"}</Text>
+          <Text style={styles.heroScheduleMeta}>{scheduleSummary.label}</Text>
+        </View>
           <View style={styles.stagePill}>
             <Text style={styles.stagePillText}>{toReadableStatus(job.status, job.delivery)}</Text>
           </View>
@@ -674,6 +683,57 @@ export function JobDetailScreen({
           style={styles.input}
           value={editForm.laborRate}
         />
+      </Section>
+
+      <Section title="Schedule & Dispatch">
+        <Text style={styles.bodyTextMuted}>
+          Pick a service day and owner so the crew knows what to dispatch next.
+        </Text>
+
+        <Text style={styles.inputLabel}>Scheduled Date</Text>
+        <TextInput
+          autoCapitalize="none"
+          onChangeText={(value) => updateFormField("scheduledFor", value)}
+          placeholder="YYYY-MM-DD"
+          placeholderTextColor="#8a9892"
+          style={styles.input}
+          value={editForm.scheduledFor}
+        />
+
+        <View style={styles.choiceRow}>
+          <Pressable
+            onPress={() => updateFormField("scheduledFor", formatScheduleDateKey(new Date()))}
+            style={({ pressed }) => [styles.choiceChip, pressed && styles.buttonPressed]}
+          >
+            <Text style={styles.choiceChipText}>Today</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => updateFormField("scheduledFor", formatScheduleDateKey(addDays(new Date(), 1)))}
+            style={({ pressed }) => [styles.choiceChip, pressed && styles.buttonPressed]}
+          >
+            <Text style={styles.choiceChipText}>Tomorrow</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => updateFormField("scheduledFor", "")}
+            style={({ pressed }) => [styles.choiceChip, pressed && styles.buttonPressed]}
+          >
+            <Text style={styles.choiceChipText}>Clear</Text>
+          </Pressable>
+        </View>
+
+        <Text style={styles.inputLabel}>Assigned To</Text>
+        <TextInput
+          autoCapitalize="words"
+          onChangeText={(value) => updateFormField("assignedTo", value)}
+          placeholder="Dispatcher, tech, or crew"
+          placeholderTextColor="#8a9892"
+          style={styles.input}
+          value={editForm.assignedTo}
+        />
+
+        <Text style={styles.bodyTextMuted}>
+          Voice tip: say "schedule for 2026-06-30" or "assign to Mike" to update this section.
+        </Text>
       </Section>
 
       <Section title="Customer & Job History">
@@ -1019,6 +1079,15 @@ function toReadableChannel(channel) {
   }
 }
 
+function addDays(date, days) {
+  const base = date instanceof Date ? date : new Date(date);
+  if (!Number.isFinite(base.getTime())) {
+    return new Date();
+  }
+
+  return new Date(base.getFullYear(), base.getMonth(), base.getDate() + days);
+}
+
 function isSafePhotoPreviewUrl(photoUrl, mediaBaseUrl) {
   if (!photoUrl) {
     return false;
@@ -1080,6 +1149,11 @@ const styles = StyleSheet.create({
   heroMeta: {
     color: "#b8c5bf",
     marginTop: 2
+  },
+  heroScheduleMeta: {
+    color: "#dbece8",
+    marginTop: 4,
+    fontWeight: "600"
   },
   stagePill: {
     borderRadius: 8,

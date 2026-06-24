@@ -9,9 +9,9 @@ Ship the Android client to rollout/release without rewriting core business logic
 
 Current post-release focus:
 
-- R3 customer/job history is the active implementation slice.
-- R3.5 supplier pricing and vendor lookup is now active and is being delivered as an optional browser lookup from estimate items.
-- R4 dispatch and scheduling follows after supplier pricing.
+- R3 customer/job history is complete.
+- R3.5 supplier pricing and vendor lookup is complete as an optional browser lookup from estimate items.
+- R4 dispatch and scheduling is now the active implementation slice, starting with schedule date and assignment fields in the mobile job flow.
 
 ## Progress update (2026-05-16)
 

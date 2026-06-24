@@ -10,6 +10,7 @@ import {
   JOB_LIST_CONTENT_STYLES,
   QueueStatusBanner
 } from "./job-list-components";
+import { buildDispatchOverview } from "../jobs/scheduling.js";
 import { sanitizeString } from "../utils/sanitize.js";
 
 export function JobListScreen({
@@ -31,6 +32,7 @@ export function JobListScreen({
     () => jobs.filter((item) => item?.status === "ready_for_review").length,
     [jobs]
   );
+  const dispatchOverview = useMemo(() => buildDispatchOverview(jobs), [jobs]);
   const pendingQueueCount = Math.max(0, Number(queueStatus?.pendingCount || 0));
   const conflictQueueCount = Math.max(0, Number(queueStatus?.conflictCount || 0));
   const hasQueuedOperations = pendingQueueCount > 0 || conflictQueueCount > 0;
@@ -64,6 +66,7 @@ export function JobListScreen({
       <JobListHero
         jobCount={jobs.length}
         readyCount={readyCount}
+        dispatchOverview={dispatchOverview}
         loading={loading}
         creatingJob={creatingJob}
         onCreateJob={onCreateJob}

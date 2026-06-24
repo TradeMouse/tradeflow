@@ -1,4 +1,5 @@
 import { sanitizeString } from "../utils/sanitize.js";
+import { normalizeScheduleDateValue } from "./scheduling.js";
 
 const PLACEHOLDER_CUSTOMER_NAME = "New Customer";
 
@@ -26,6 +27,8 @@ function createEditableJobForm(job) {
     customerAddress: sanitizeString(customer.address, ""),
     tradeType: sanitizeString(job?.tradeType, "general"),
     laborRate: toEditableNumber(job?.laborRate),
+    scheduledFor: normalizeScheduleDateValue(job?.scheduledFor),
+    assignedTo: sanitizeString(job?.assignedTo, ""),
     summary: sanitizeString(job?.summary, ""),
     recommendedFollowUp: sanitizeString(job?.recommendedFollowUp, ""),
     customerMessage: sanitizeString(job?.customerMessage, ""),
@@ -119,6 +122,22 @@ function applyVoiceEditInstructions(job, transcript) {
     }
   );
 
+  applyStringCommand(
+    lowerTranscript,
+    /(?:schedule(?:d)?(?:\s+for|\s+on)?|dispatch(?:\s+for)?)\s+(?:is|to|for|on|=|:)?\s*([^.;]+)/i,
+    (value) => {
+      nextJob.scheduledFor = normalizeScheduleDateValue(value);
+    }
+  );
+
+  applyStringCommand(
+    lowerTranscript,
+    /(?:assign(?:ed)? to|technician is|dispatcher is|crew is)\s+(?:is|to|=|:)?\s*([^.;]+)/i,
+    (value) => {
+      nextJob.assignedTo = sanitizeString(value, "");
+    }
+  );
+
   applyVoiceLineItemCommand(lowerTranscript, nextJob);
 
   return nextJob;
@@ -139,6 +158,8 @@ function buildEditableJobUpdate(job, form) {
     },
     tradeType: sanitizeString(source.tradeType, sanitizeString(job?.tradeType, "general")),
     laborRate: parseNonNegativeMoney(source.laborRate, parseNonNegativeMoney(job?.laborRate, 0)),
+    scheduledFor: normalizeScheduleDateValue(source.scheduledFor),
+    assignedTo: sanitizeString(source.assignedTo, ""),
     summary: sanitizeString(source.summary, ""),
     recommendedFollowUp: sanitizeString(source.recommendedFollowUp, ""),
     customerMessage: sanitizeString(source.customerMessage, ""),
@@ -187,6 +208,14 @@ function summarizeVoiceEditChanges(beforeJob, afterJob) {
   appendChangeSummary(changes, beforeCustomer.address, afterCustomer.address, "customer.address", "Job location");
   appendChangeSummary(changes, before.tradeType, after.tradeType, "tradeType", "Trade type");
   appendChangeSummary(changes, before.laborRate, after.laborRate, "laborRate", "Labor rate");
+  appendChangeSummary(
+    changes,
+    before.scheduledFor,
+    after.scheduledFor,
+    "scheduledFor",
+    "Scheduled date"
+  );
+  appendChangeSummary(changes, before.assignedTo, after.assignedTo, "assignedTo", "Assigned to");
   appendChangeSummary(changes, before.summary, after.summary, "summary", "Scope summary");
   appendChangeSummary(
     changes,

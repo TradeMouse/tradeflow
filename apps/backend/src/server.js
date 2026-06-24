@@ -2262,6 +2262,8 @@ function normalizeJob(rawJob) {
   const lineItems = normalizeLineItems(rawJob.lineItems);
   const recommendedFollowUp = sanitizeString(rawJob.recommendedFollowUp, 16_000) || "";
   const customerMessage = sanitizeString(rawJob.customerMessage, 16_000) || "";
+  const scheduledFor = sanitizeScheduleDate(rawJob.scheduledFor);
+  const assignedTo = sanitizeString(rawJob.assignedTo, 128) || "";
   const createdAt = sanitizeString(rawJob.createdAt, 64) || new Date().toISOString();
   const customerSignOff = normalizeCustomerSignOff(rawJob.customerSignOff);
   const delivery = normalizeDelivery(rawJob.delivery);
@@ -2282,6 +2284,8 @@ function normalizeJob(rawJob) {
     lineItems,
     recommendedFollowUp,
     customerMessage,
+    scheduledFor,
+    assignedTo,
     createdAt,
     customerSignOff,
     delivery
@@ -2493,6 +2497,54 @@ function normalizeDeliveryAttempts(value) {
   }
 
   return normalized;
+}
+
+function sanitizeScheduleDate(value) {
+  const text = sanitizeString(value, 32).trim();
+  if (!text) {
+    return "";
+  }
+
+  const lower = text.toLowerCase();
+  if (lower === "today") {
+    return formatLocalDateKey(new Date());
+  }
+
+  if (lower === "tomorrow") {
+    return formatLocalDateKey(addDays(new Date(), 1));
+  }
+
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+    return text;
+  }
+
+  const parsed = Date.parse(text);
+  if (!Number.isFinite(parsed)) {
+    return "";
+  }
+
+  return formatLocalDateKey(new Date(parsed));
+}
+
+function formatLocalDateKey(date) {
+  const source = date instanceof Date ? date : new Date(date);
+  if (!Number.isFinite(source.getTime())) {
+    return "";
+  }
+
+  const year = source.getFullYear();
+  const month = String(source.getMonth() + 1).padStart(2, "0");
+  const day = String(source.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function addDays(date, days) {
+  const source = date instanceof Date ? date : new Date(date);
+  if (!Number.isFinite(source.getTime())) {
+    return new Date();
+  }
+
+  return new Date(source.getFullYear(), source.getMonth(), source.getDate() + days);
 }
 
 function parseMediaUploadPayload(payload) {

@@ -141,6 +141,8 @@ function buildCreateJobDraft(intake, options = {}) {
     rawTranscript: "",
     photos: [],
     status: "draft",
+    scheduledFor: "",
+    assignedTo: "",
     summary,
     lineItems: tradeTemplate.starterLineItems,
     recommendedFollowUp: buildRecommendedFollowUp(urgency),

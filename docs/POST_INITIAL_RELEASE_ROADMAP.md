@@ -134,6 +134,10 @@ Acceptance:
 
 Target: Support small-team operational workflows.
 
+Current implementation note:
+
+- The mobile job detail and job list screens now expose schedule date and assignment fields, plus a dispatch summary for scanning the queue at a glance.
+
 Goals:
 
 - Add job scheduling fields and calendar-style views.

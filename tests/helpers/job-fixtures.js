@@ -11,6 +11,8 @@ export function makeBackendJob(id, overrides = {}) {
     rawTranscript: "Initial transcript",
     photos: [],
     status: "draft",
+    scheduledFor: "",
+    assignedTo: "",
     summary: "",
     lineItems: [],
     recommendedFollowUp: "",
@@ -66,6 +68,8 @@ export function makeHttpRepositoryJob(overrides = {}) {
     rawTranscript: overrides.rawTranscript || "Repaired valve and tested pressure.",
     photos: overrides.photos || [],
     status: overrides.status || "draft",
+    scheduledFor: overrides.scheduledFor || "",
+    assignedTo: overrides.assignedTo || "",
     summary: overrides.summary || "Draft summary",
     lineItems: overrides.lineItems || [
       { description: "Labor", quantity: 1.5, unitPrice: 95, total: 142.5 }
@@ -93,6 +97,8 @@ export function makeMobileJob(id = "job-mobile-1", overrides = {}) {
     recommendedFollowUp: "",
     customerMessage: "Default message",
     rawTranscript: "",
+    scheduledFor: "",
+    assignedTo: "",
     customerSignOff: null,
     photos: [],
     createdAt: new Date().toISOString(),

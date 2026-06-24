@@ -1,5 +1,6 @@
 import React from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
+import { describeJobSchedule } from "../jobs/scheduling.js";
 
 const COLORS = Object.freeze({
   wash: "#eef3ef",
@@ -26,11 +27,14 @@ export function JobListFrame({ children }) {
 export function JobListHero({
   jobCount,
   readyCount,
+  dispatchOverview,
   loading,
   creatingJob,
   onCreateJob,
   onOpenConfig
 }) {
+  const scheduleOverview = describeDispatchOverview(dispatchOverview);
+
   return (
     <View style={styles.heroCard}>
       <View style={styles.brandRow}>
@@ -51,6 +55,21 @@ export function JobListHero({
         <View style={styles.metricCard}>
           <Text style={styles.metricValue}>{readyCount}</Text>
           <Text style={styles.metricLabel}>ready to send</Text>
+        </View>
+      </View>
+
+      <View style={styles.dispatchRow}>
+        <View style={styles.dispatchChip}>
+          <Text style={styles.dispatchChipValue}>{scheduleOverview.scheduledTodayCount}</Text>
+          <Text style={styles.dispatchChipLabel}>scheduled today</Text>
+        </View>
+        <View style={styles.dispatchChip}>
+          <Text style={styles.dispatchChipValue}>{scheduleOverview.upcomingCount}</Text>
+          <Text style={styles.dispatchChipLabel}>upcoming</Text>
+        </View>
+        <View style={styles.dispatchChip}>
+          <Text style={styles.dispatchChipValue}>{scheduleOverview.needsAssignmentCount}</Text>
+          <Text style={styles.dispatchChipLabel}>needs assignment</Text>
         </View>
       </View>
 
@@ -150,6 +169,7 @@ export function QueueStatusBanner({
 
 export function JobCard({ job, conflictDetail, onPress }) {
   const hasConflictDetail = Number(conflictDetail?.conflictCount || 0) > 0;
+  const schedule = describeJobSchedule(job);
 
   return (
     <Pressable
@@ -163,6 +183,7 @@ export function JobCard({ job, conflictDetail, onPress }) {
         </View>
       </View>
       <Text style={styles.cardMeta}>{job.tradeType || "General service"}</Text>
+      <Text style={styles.cardScheduleMeta}>{schedule.label}</Text>
       {hasConflictDetail ? (
         <View style={styles.cardConflictBanner}>
           <Text style={styles.cardConflictTitle}>
@@ -206,6 +227,15 @@ function toReadableStatus(status) {
     default:
       return "In Progress";
   }
+}
+
+function describeDispatchOverview(dispatchOverview) {
+  const overview = dispatchOverview && typeof dispatchOverview === "object" ? dispatchOverview : {};
+  return {
+    scheduledTodayCount: Math.max(0, Number(overview.scheduledTodayCount || 0)),
+    upcomingCount: Math.max(0, Number(overview.upcomingCount || 0)),
+    needsAssignmentCount: Math.max(0, Number(overview.needsAssignmentCount || 0))
+  };
 }
 
 const styles = StyleSheet.create({
@@ -271,6 +301,33 @@ const styles = StyleSheet.create({
   metricLabel: {
     color: "#b8c5bf",
     marginTop: 1
+  },
+  dispatchRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    marginBottom: 14
+  },
+  dispatchChip: {
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.16)",
+    backgroundColor: "rgba(255, 255, 255, 0.05)",
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    marginRight: 8,
+    marginBottom: 8,
+    minWidth: 104
+  },
+  dispatchChipValue: {
+    color: COLORS.sidebarText,
+    fontSize: 16,
+    fontWeight: "800"
+  },
+  dispatchChipLabel: {
+    color: "#b8c5bf",
+    fontSize: 11,
+    marginTop: 1,
+    textTransform: "uppercase"
   },
   headingRow: {
     flexDirection: "row",
@@ -409,6 +466,11 @@ const styles = StyleSheet.create({
   },
   cardMeta: {
     color: COLORS.muted
+  },
+  cardScheduleMeta: {
+    color: COLORS.accentDark,
+    marginTop: 4,
+    fontWeight: "600"
   },
   cardConflictBanner: {
     borderRadius: 8,

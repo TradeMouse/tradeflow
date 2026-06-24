@@ -2478,6 +2478,42 @@ test("backend does not decrypt encrypted records when only key ring is configure
   }
 });
 
+test("backend preserves schedule fields through job read/write roundtrip", async () => {
+  const scheduledJob = makeJob("job-schedule-roundtrip", {
+    scheduledFor: "2026-06-24",
+    assignedTo: "Dana"
+  });
+
+  const backend = await startBackend({
+    seedJobs: [scheduledJob]
+  });
+
+  try {
+    const findResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(scheduledJob.id)}`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+
+    assert.equal(findResponse.status, 200);
+    const findBody = await findResponse.json();
+    assert.equal(findBody.job?.scheduledFor, scheduledJob.scheduledFor);
+    assert.equal(findBody.job?.assignedTo, scheduledJob.assignedTo);
+
+    const upsertResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(scheduledJob.id)}`, {
+      method: "PUT",
+      headers: authHeaders(),
+      body: JSON.stringify(findBody.job)
+    });
+    assert.equal(upsertResponse.status, 200);
+
+    const upsertBody = await upsertResponse.json();
+    assert.equal(upsertBody.job?.scheduledFor, scheduledJob.scheduledFor);
+    assert.equal(upsertBody.job?.assignedTo, scheduledJob.assignedTo);
+  } finally {
+    await backend.stop();
+  }
+});
+
 test("backend safely redacts undecryptable encrypted payloads while keeping APIs operational", async () => {
   const undecryptableRecord = {
     version: 1,

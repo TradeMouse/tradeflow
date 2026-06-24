@@ -175,6 +175,7 @@ As of 2026-06-18:
 - Organization-level default labor rate can be set in the backend config screen and is used to prefill new quick drafts and voice-capture drafts.
 - Customer and job history is now being surfaced in the mobile job detail view so repeat work is easier to spot before a new estimate is sent.
 - Estimate items now include an optional supplier pricing browser lookup so workers can compare prices before entering a manual unit price.
+- Dispatch and scheduling now live in the mobile job flow with schedule date and assignment fields plus list-screen dispatch summaries.
 
 ## What Still Needs To Be Done
 
@@ -188,7 +189,7 @@ As of 2026-06-18:
 - Customer portal enhancements and estimate history.
 - Low-confidence confirmation UI for voice edits.
 - Customer and CRM integrations (contacts, job history, follow-up reminders).
-- Dispatch/scheduling and team assignment workflows.
+- Advanced dispatch optimization, calendar sync, and route-planning workflows.
 - In-app payments and deposit collection.
 - Tenant admin controls, audit logs, and policy packs for larger organizations.
 
