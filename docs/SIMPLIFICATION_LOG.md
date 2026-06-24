@@ -135,6 +135,22 @@ Validation:
 - `npm.cmd run lint` passed.
 - `npm.cmd test` passed: `231/231`.
 
+### Step 7 - Backend media route extraction
+
+Status: In Progress
+
+Changes:
+
+- Added `apps/backend/src/routes/media-api.js`.
+- Moved `/api/media` upload and media read handling out of `apps/backend/src/server.js`.
+- Kept media auth, org scoping, MIME validation, and file path containment checks in the new route module.
+- Kept upload/read behavior and media URLs unchanged.
+
+Validation:
+
+- `npm.cmd run lint` passed.
+- `npm.cmd test -- tests/backend-provider-endpoints.integration.test.js tests/backend-observability.test.js` passed: `64/64`.
+
 ## Current simplification status
 
 Completed and pushed to `origin/main`:
@@ -156,7 +172,7 @@ Active follow-on work should stay small, test-backed, and behavior-preserving:
 3. Consolidate additional exact-match backend/web JSON and sanitization helpers only where semantics match.
 4. Keep historical docs in `docs/archive/` or `docs/evidence/` instead of growing active runbooks.
 
-Backend route extraction is currently focused on provider handlers after the public sign-off and auth/session splits.
+Backend route extraction is currently focused on media handlers after the public sign-off and auth/session splits.
 
 ## Recommended next candidates
 
@@ -166,3 +182,5 @@ Future simplification should continue in small, test-backed slices:
 2. Extract more mobile presentational sections from `job-detail-screen.js` and `backend-config-screen.js`.
 3. Consolidate additional exact-match backend/web JSON and sanitization helpers only where semantics match.
 4. Keep historical docs in `docs/archive/` or `docs/evidence/` instead of growing active runbooks.
+
+The next backend candidate after media should be the remaining job send/delivery handler if the current simplification pass continues.
