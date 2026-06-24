@@ -1,7 +1,8 @@
-import { sanitizeString } from "../utils/sanitize.js";
+﻿import { sanitizeString } from "../utils/sanitize.js";
 
 export {
   buildDispatchOverview,
+  buildDispatchSections,
   describeJobSchedule,
   formatScheduleDateDisplay,
   formatScheduleDateKey,
@@ -42,6 +43,38 @@ function buildDispatchOverview(jobs, now = new Date()) {
   };
 }
 
+function buildDispatchSections(jobs, now = new Date()) {
+  const items = Array.isArray(jobs) ? jobs : [];
+  const unscheduledJobs = [];
+  const jobsByDate = new Map();
+
+  for (const job of items) {
+    const scheduleKey = normalizeScheduleDateValue(job?.scheduledFor);
+    if (!scheduleKey) {
+      unscheduledJobs.push(job);
+      continue;
+    }
+
+    if (!jobsByDate.has(scheduleKey)) {
+      jobsByDate.set(scheduleKey, []);
+    }
+
+    jobsByDate.get(scheduleKey).push(job);
+  }
+
+  const sections = [];
+  if (unscheduledJobs.length > 0) {
+    sections.push(createDispatchSection("unscheduled", "Needs scheduling", unscheduledJobs));
+  }
+
+  for (const dateKey of [...jobsByDate.keys()].sort()) {
+    const jobsForDate = jobsByDate.get(dateKey) || [];
+    sections.push(createDispatchSection(dateKey, formatScheduleDateDisplay(dateKey, now), jobsForDate));
+  }
+
+  return sections;
+}
+
 function describeJobSchedule(job, now = new Date()) {
   const scheduledFor = normalizeScheduleDateValue(job?.scheduledFor);
   const assignedTo = sanitizeString(job?.assignedTo, "");
@@ -59,7 +92,7 @@ function describeJobSchedule(job, now = new Date()) {
     return {
       scheduledFor,
       assignedTo,
-      label: `Scheduled ${scheduleLabel} · Assigned to ${assignedTo}`
+      label: `Scheduled ${scheduleLabel} - Assigned to ${assignedTo}`
     };
   }
 
@@ -67,14 +100,14 @@ function describeJobSchedule(job, now = new Date()) {
     return {
       scheduledFor,
       assignedTo: "",
-      label: `Scheduled ${scheduleLabel} · Needs assignment`
+      label: `Scheduled ${scheduleLabel} - Needs assignment`
     };
   }
 
   return {
     scheduledFor: "",
     assignedTo,
-    label: `Assigned to ${assignedTo} · No date set`
+    label: `Assigned to ${assignedTo} - No date set`
   };
 }
 
@@ -168,4 +201,13 @@ function parseScheduleDateKey(value) {
   }
 
   return parsed;
+}
+
+function createDispatchSection(key, title, data) {
+  return {
+    key,
+    title,
+    count: Array.isArray(data) ? data.length : 0,
+    data: Array.isArray(data) ? data : []
+  };
 }

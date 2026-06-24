@@ -10,6 +10,7 @@ This index keeps the active release docs easy to find while preserving historica
 - `docs/ACCESS_TOKEN_ONBOARDING_PLAN.md` - access-code bootstrap model for joining a Tradeflow workspace.
 - `docs/POST_INITIAL_RELEASE_ROADMAP.md` - roadmap for post-initial-release product expansion.
 - `docs/CUSTOMER_ESTIMATE_SIGNOFF_PLAN.md` - implementation plan for customer estimate approval/sign-off.
+- `docs/R5_PAYMENTS_AND_DEPOSITS_DISCOVERY.md` - discovery slice for deposits and hosted checkout after sign-off.
 - `docs/PHASE5_PLAY_FIRST_SUBMISSION_RUNBOOK.md` - one-time Google Play first manual upload and EAS submit runbook.
 - `docs/PHASE5_ANDROID_RELEASE_GO_NO_GO_CHECKLIST.md` - blunt Android release gate for deciding whether the app is ready for store closeout.
 - `docs/PHASE5_STORE_READINESS_DISCLOSURES.md` - Android permission/data disclosure package.

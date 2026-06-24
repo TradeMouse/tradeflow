@@ -12,6 +12,7 @@ Tradeflow is ready for Android release closeout, with the core product flow impl
 - Backend transcription and structured extraction through Deepgram and OpenAI.
 - Editable customer, contact, job, estimate, and message fields after voice processing.
 - Approve/send flow with persisted delivery metadata.
+- Dispatch and scheduling screens now group jobs by schedule date and assignment state.
 - Session auth, managed backend defaults, and admin-gated custom backend settings.
 - Offline queue, retry, conflict visibility, and clear-conflict actions.
 - Backend observability, metrics gates, CI checks, and reliability runbooks.
@@ -136,7 +137,7 @@ Target: Support small-team operational workflows.
 
 Current implementation note:
 
-- The mobile job detail and job list screens now expose schedule date and assignment fields, plus a dispatch summary for scanning the queue at a glance.
+- The mobile job detail and job list screens now expose schedule date and assignment fields, plus a calendar-style dispatch grouping view for scanning the queue at a glance.
 
 Goals:
 
@@ -154,6 +155,10 @@ Acceptance:
 ## Phase R5 - Payments And Deposits
 
 Target: Convert approved estimates into paid work.
+
+Current implementation note:
+
+- Initial R5 discovery is captured in `docs/R5_PAYMENTS_AND_DEPOSITS_DISCOVERY.md`; payment implementation has not started yet.
 
 Goals:
 
@@ -225,6 +230,7 @@ Later enterprise priority:
 ## Related Planning Docs
 
 - `docs/CUSTOMER_ESTIMATE_SIGNOFF_PLAN.md` - detailed implementation plan for customer estimate approval.
+- `docs/R5_PAYMENTS_AND_DEPOSITS_DISCOVERY.md` - discovery slice for deposit requests and hosted checkout after sign-off.
 
 ## Dependencies And Risks
 

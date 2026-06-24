@@ -11,7 +11,8 @@ Current post-release focus:
 
 - R3 customer/job history is complete.
 - R3.5 supplier pricing and vendor lookup is complete as an optional browser lookup from estimate items.
-- R4 dispatch and scheduling is now the active implementation slice, starting with schedule date and assignment fields in the mobile job flow.
+- R4 dispatch and scheduling is now the active implementation slice, with schedule date, assignment fields, and calendar-style grouping in the mobile job flow.
+- R5 payments and deposits is the next roadmap slice and has begun with discovery in `docs/R5_PAYMENTS_AND_DEPOSITS_DISCOVERY.md`.
 
 ## Progress update (2026-05-16)
 

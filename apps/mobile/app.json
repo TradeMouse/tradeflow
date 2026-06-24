@@ -2,7 +2,7 @@
   "expo": {
     "name": "Tradeflow",
     "slug": "tradeflow",
-    "version": "0.2.21",
+    "version": "0.2.22",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "splash": {
@@ -25,14 +25,14 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.tradeflow.mobile",
-      "buildNumber": "19",
+      "buildNumber": "20",
       "infoPlist": {
         "NSMicrophoneUsageDescription": "Allow Tradeflow to record voice notes for job processing."
       }
     },
     "android": {
       "package": "com.tradeflow.mobile",
-      "versionCode": 21,
+      "versionCode": 22,
       "permissions": [
         "android.permission.RECORD_AUDIO",
         "android.permission.CAMERA"

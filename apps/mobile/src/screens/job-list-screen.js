@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from "react";
-import { Alert, FlatList, RefreshControl } from "react-native";
+import { Alert, RefreshControl, SectionList } from "react-native";
 import {
   EmptyJobsState,
   ErrorBanner,
+  DispatchSectionHeader,
   JobCard,
   JobListFrame,
   JobListHero,
@@ -10,7 +11,7 @@ import {
   JOB_LIST_CONTENT_STYLES,
   QueueStatusBanner
 } from "./job-list-components";
-import { buildDispatchOverview } from "../jobs/scheduling.js";
+import { buildDispatchOverview, buildDispatchSections } from "../jobs/scheduling.js";
 import { sanitizeString } from "../utils/sanitize.js";
 
 export function JobListScreen({
@@ -33,6 +34,7 @@ export function JobListScreen({
     [jobs]
   );
   const dispatchOverview = useMemo(() => buildDispatchOverview(jobs), [jobs]);
+  const dispatchSections = useMemo(() => buildDispatchSections(jobs), [jobs]);
   const pendingQueueCount = Math.max(0, Number(queueStatus?.pendingCount || 0));
   const conflictQueueCount = Math.max(0, Number(queueStatus?.conflictCount || 0));
   const hasQueuedOperations = pendingQueueCount > 0 || conflictQueueCount > 0;
@@ -63,31 +65,9 @@ export function JobListScreen({
 
   return (
     <JobListFrame>
-      <JobListHero
-        jobCount={jobs.length}
-        readyCount={readyCount}
-        dispatchOverview={dispatchOverview}
-        loading={loading}
-        creatingJob={creatingJob}
-        onCreateJob={onCreateJob}
-        onOpenConfig={onOpenConfig}
-      />
-
-      <ErrorBanner errorText={errorText} />
-      {hasQueuedOperations ? (
-        <QueueStatusBanner
-          pendingQueueCount={pendingQueueCount}
-          conflictQueueCount={conflictQueueCount}
-          retryingOfflineQueue={retryingOfflineQueue}
-          clearingAllConflicts={clearingAllConflicts}
-          onClearAllConflicts={handleClearAllConflicts}
-          onRetryOfflineQueue={() => onRetryOfflineQueue?.()}
-        />
-      ) : null}
-
-      <FlatList
+      <SectionList
         contentContainerStyle={jobs.length === 0 ? JOB_LIST_CONTENT_STYLES.empty : JOB_LIST_CONTENT_STYLES.list}
-        data={jobs}
+        sections={dispatchSections}
         keyExtractor={(item) => item.id}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={onRefresh} tintColor={JOB_LIST_COLORS.accent} />}
         renderItem={({ item }) => (
@@ -97,7 +77,36 @@ export function JobListScreen({
             onPress={() => onSelectJob(item.id)}
           />
         )}
+        renderSectionHeader={({ section }) => (
+          <DispatchSectionHeader title={section.title} count={section.count} />
+        )}
+        ListHeaderComponent={
+          <>
+            <JobListHero
+              jobCount={jobs.length}
+              readyCount={readyCount}
+              dispatchOverview={dispatchOverview}
+              loading={loading}
+              creatingJob={creatingJob}
+              onCreateJob={onCreateJob}
+              onOpenConfig={onOpenConfig}
+            />
+
+            <ErrorBanner errorText={errorText} />
+            {hasQueuedOperations ? (
+              <QueueStatusBanner
+                pendingQueueCount={pendingQueueCount}
+                conflictQueueCount={conflictQueueCount}
+                retryingOfflineQueue={retryingOfflineQueue}
+                clearingAllConflicts={clearingAllConflicts}
+                onClearAllConflicts={handleClearAllConflicts}
+                onRetryOfflineQueue={() => onRetryOfflineQueue?.()}
+              />
+            ) : null}
+          </>
+        }
         ListEmptyComponent={<EmptyJobsState />}
+        stickySectionHeadersEnabled={false}
       />
     </JobListFrame>
   );

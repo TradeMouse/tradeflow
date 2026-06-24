@@ -199,6 +199,20 @@ export function JobCard({ job, conflictDetail, onPress }) {
   );
 }
 
+export function DispatchSectionHeader({ title, count }) {
+  return (
+    <View style={styles.sectionHeader}>
+      <View style={styles.sectionHeaderText}>
+        <Text style={styles.sectionHeaderTitle}>{title}</Text>
+        <Text style={styles.sectionHeaderSubtitle}>Grouped by schedule date</Text>
+      </View>
+      <View style={styles.sectionHeaderBadge}>
+        <Text style={styles.sectionHeaderBadgeText}>{count}</Text>
+      </View>
+    </View>
+  );
+}
+
 export function EmptyJobsState() {
   return (
     <View style={styles.emptyState}>
@@ -471,6 +485,40 @@ const styles = StyleSheet.create({
     color: COLORS.accentDark,
     marginTop: 4,
     fontWeight: "600"
+  },
+  sectionHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginTop: 4,
+    marginBottom: 8,
+    paddingHorizontal: 4
+  },
+  sectionHeaderText: {
+    flex: 1,
+    paddingRight: 8
+  },
+  sectionHeaderTitle: {
+    color: COLORS.ink,
+    fontSize: 16,
+    fontWeight: "700"
+  },
+  sectionHeaderSubtitle: {
+    color: COLORS.muted,
+    marginTop: 1,
+    fontSize: 12
+  },
+  sectionHeaderBadge: {
+    borderRadius: 999,
+    backgroundColor: COLORS.accentWash,
+    minWidth: 32,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    alignItems: "center"
+  },
+  sectionHeaderBadgeText: {
+    color: COLORS.accentDark,
+    fontWeight: "800"
   },
   cardConflictBanner: {
     borderRadius: 8,

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { buildDispatchOverview } from "../apps/mobile/src/jobs/scheduling.js";
+import { buildDispatchOverview, buildDispatchSections } from "../apps/mobile/src/jobs/scheduling.js";
 import {
   applyVoiceEditInstructions,
   buildEditableJobUpdate,
@@ -103,4 +103,44 @@ test("buildDispatchOverview tracks scheduled and unassigned work", () => {
     upcomingCount: 1,
     needsAssignmentCount: 1
   });
+});
+
+test("buildDispatchSections groups jobs into calendar-style buckets", () => {
+  const now = new Date(2026, 5, 24, 12, 0, 0);
+  const sections = buildDispatchSections([
+    {
+      id: "job-unscheduled",
+      scheduledFor: "",
+      assignedTo: ""
+    },
+    {
+      id: "job-today",
+      scheduledFor: "2026-06-24",
+      assignedTo: "Dana"
+    },
+    {
+      id: "job-tomorrow",
+      scheduledFor: "2026-06-25",
+      assignedTo: "Morgan"
+    },
+    {
+      id: "job-later",
+      scheduledFor: "2026-06-27",
+      assignedTo: "Leah"
+    }
+  ], now);
+
+  assert.deepEqual(
+    sections.map((section) => section.key),
+    [
+      "unscheduled",
+      "2026-06-24",
+      "2026-06-25",
+      "2026-06-27"
+    ]
+  );
+  assert.deepEqual(sections[0].data.map((item) => item.id), ["job-unscheduled"]);
+  assert.equal(sections[1].count, 1);
+  assert.equal(sections[2].count, 1);
+  assert.equal(sections[3].count, 1);
 });
