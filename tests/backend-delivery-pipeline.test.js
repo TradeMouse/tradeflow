@@ -26,6 +26,15 @@ test("delivery pipeline falls back to simulated send when config is missing", as
   assert.equal(readiness.ready, true);
   assert.equal(readiness.sms.provider, "simulated");
   assert.equal(readiness.email.provider, "simulated");
+  assert.deepEqual(readiness.sms.missing, [
+    "TRADEFLOW_SMS_TWILIO_ACCOUNT_SID",
+    "TRADEFLOW_SMS_TWILIO_FROM_NUMBER",
+    "TRADEFLOW_SMS_TWILIO_API_KEY_SID+TRADEFLOW_SMS_TWILIO_API_KEY_SECRET or TRADEFLOW_SMS_TWILIO_AUTH_TOKEN"
+  ]);
+  assert.deepEqual(readiness.email.missing, [
+    "TRADEFLOW_EMAIL_RESEND_API_KEY",
+    "TRADEFLOW_EMAIL_RESEND_FROM_ADDRESS"
+  ]);
 
   const result = await pipeline.send({
     channel: "sms",
@@ -185,6 +194,70 @@ test("delivery pipeline sends SMS through Twilio API key auth when configured", 
   assert.equal(result.providerStatus, "queued");
   assert.equal(result.providerMessageId, "SM9876543210");
   assert.equal(result.statusCode, 201);
+});
+
+test("delivery pipeline expands Twilio Accounts base URL to the Messages endpoint", async () => {
+  const calls = [];
+  const pipeline = createDeliveryPipeline({
+    env: {
+      TRADEFLOW_SMS_TWILIO_ACCOUNT_SID: "AC1234567890",
+      TRADEFLOW_SMS_TWILIO_AUTH_TOKEN: "twilio-secret",
+      TRADEFLOW_SMS_TWILIO_FROM_NUMBER: "+15551234567",
+      TRADEFLOW_SMS_TWILIO_URL: "https://api.twilio.com/2010-04-01/Accounts"
+    },
+    fetchImpl: async (url, init) => {
+      calls.push({ url, init });
+      return makeJsonResponse(true, 201, {
+        sid: "SM222233334444",
+        status: "queued"
+      });
+    }
+  });
+
+  const result = await pipeline.send({
+    channel: "sms",
+    recipient: "+15550004444",
+    message: "Estimate ready.",
+    idempotencyKey: "sms-base-url-key",
+    job: { id: "job-sms-base-url", customer: { name: "Alex" }, tradeType: "estimate" }
+  });
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "https://api.twilio.com/2010-04-01/Accounts/AC1234567890/Messages.json");
+  assert.equal(result.ok, true);
+  assert.equal(result.provider, "twilio");
+});
+
+test("delivery pipeline expands Twilio account URL to the Messages endpoint", async () => {
+  const calls = [];
+  const pipeline = createDeliveryPipeline({
+    env: {
+      TRADEFLOW_SMS_TWILIO_ACCOUNT_SID: "AC1234567890",
+      TRADEFLOW_SMS_TWILIO_AUTH_TOKEN: "twilio-secret",
+      TRADEFLOW_SMS_TWILIO_FROM_NUMBER: "+15551234567",
+      TRADEFLOW_SMS_TWILIO_URL: "https://api.twilio.com/2010-04-01/Accounts/AC1234567890"
+    },
+    fetchImpl: async (url, init) => {
+      calls.push({ url, init });
+      return makeJsonResponse(true, 201, {
+        sid: "SM333344445555",
+        status: "queued"
+      });
+    }
+  });
+
+  const result = await pipeline.send({
+    channel: "sms",
+    recipient: "+15550005555",
+    message: "Estimate ready.",
+    idempotencyKey: "sms-account-url-key",
+    job: { id: "job-sms-account-url", customer: { name: "Casey" }, tradeType: "estimate" }
+  });
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "https://api.twilio.com/2010-04-01/Accounts/AC1234567890/Messages.json");
+  assert.equal(result.ok, true);
+  assert.equal(result.provider, "twilio");
 });
 
 test("delivery pipeline sends email through Resend when configured", async () => {
@@ -393,4 +466,9 @@ test("strict delivery readiness requires both sms and email configuration", asyn
   assert.equal(readiness.ready, false);
   assert.equal(readiness.sms.configured, true);
   assert.equal(readiness.email.configured, false);
+  assert.deepEqual(readiness.sms.missing, []);
+  assert.deepEqual(readiness.email.missing, [
+    "TRADEFLOW_EMAIL_RESEND_API_KEY",
+    "TRADEFLOW_EMAIL_RESEND_FROM_ADDRESS"
+  ]);
 });

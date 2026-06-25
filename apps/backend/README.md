@@ -111,6 +111,7 @@ Readiness endpoints:
 
 - `GET /health` remains a compatibility/status endpoint and always responds `200`; it now includes persistence metadata plus `providerReadiness` and `deliveryReadiness` details.
 - `GET /health/ready` is the strict readiness probe: it returns `503` when strict persistence mode is on and durability is degraded, or when provider strict mode or delivery strict mode is enabled and the relevant configuration is not ready; it returns `200` otherwise.
+- Delivery readiness reports safe missing-variable names for Twilio/Resend configuration. For real SMS delivery, `deliveryReadiness.sms.configured` must be `true`; `provider=simulated` means the backend did not call Twilio.
 
 Observability endpoints and headers:
 
@@ -277,8 +278,8 @@ See `docs/PHASE3_PROVIDER_SLO.md` for current SLO/error-budget policy.
 - `TRADEFLOW_SMS_TWILIO_API_KEY_SID` (preferred Twilio API key SID for SMS sends)
 - `TRADEFLOW_SMS_TWILIO_API_KEY_SECRET` (preferred Twilio API key secret for SMS sends)
 - `TRADEFLOW_SMS_TWILIO_AUTH_TOKEN` (fallback Twilio auth token for SMS sends)
-- `TRADEFLOW_SMS_TWILIO_FROM_NUMBER` (Twilio sender number in E.164 format)
-- `TRADEFLOW_SMS_TWILIO_URL` (optional, default `https://api.twilio.com/2010-04-01/Accounts/<ACCOUNT_SID>/Messages.json`)
+- `TRADEFLOW_SMS_TWILIO_FROM_NUMBER` (Twilio sender number in E.164 format; this is the `From` number, while the selected job customer phone is sent as Twilio `To`)
+- `TRADEFLOW_SMS_TWILIO_URL` (optional; leave blank for the default `https://api.twilio.com/2010-04-01/Accounts/<ACCOUNT_SID>/Messages.json`; base account URLs like `https://api.twilio.com/2010-04-01/Accounts` are expanded to the Messages endpoint)
 - `TRADEFLOW_SMS_TWILIO_TIMEOUT_MS` (optional, default `20000`)
 - `TRADEFLOW_EMAIL_RESEND_API_KEY` (Resend API key for email sends)
 - `TRADEFLOW_EMAIL_RESEND_FROM_ADDRESS` (verified Resend sender address)

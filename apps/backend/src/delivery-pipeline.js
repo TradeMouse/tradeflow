@@ -6,6 +6,8 @@ const RESEND_DEFAULT_URL = "https://api.resend.com/emails";
 
 export function createDeliveryPipeline({ env = process.env, fetchImpl = globalThis.fetch } = {}) {
   const strictMode = readBooleanFlag(env.TRADEFLOW_DELIVERY_STRICT_MODE, false);
+  const smsConfiguration = resolveTwilioSmsConfiguration(env);
+  const emailConfiguration = resolveResendEmailConfiguration(env);
   const smsClient = createTwilioSmsClient({
     fetchImpl,
     accountSid: env.TRADEFLOW_SMS_TWILIO_ACCOUNT_SID,
@@ -37,12 +39,14 @@ export function createDeliveryPipeline({ env = process.env, fetchImpl = globalTh
       sms: {
         configured: smsConfigured,
         provider: smsConfigured ? "twilio" : "simulated",
-        reason: smsConfigured ? "configured" : "provider_configuration_missing"
+        reason: smsConfigured ? "configured" : "provider_configuration_missing",
+        missing: smsConfigured ? [] : smsConfiguration.missing
       },
       email: {
         configured: emailConfigured,
         provider: emailConfigured ? "resend" : "simulated",
-        reason: emailConfigured ? "configured" : "provider_configuration_missing"
+        reason: emailConfigured ? "configured" : "provider_configuration_missing",
+        missing: emailConfigured ? [] : emailConfiguration.missing
       }
     };
   }
@@ -138,6 +142,44 @@ export function createDeliveryPipeline({ env = process.env, fetchImpl = globalTh
   };
 }
 
+function resolveTwilioSmsConfiguration(env) {
+  const accountSid = sanitizeString(env?.TRADEFLOW_SMS_TWILIO_ACCOUNT_SID, 128) || "";
+  const apiKeySid = sanitizeString(env?.TRADEFLOW_SMS_TWILIO_API_KEY_SID, 128) || "";
+  const apiKeySecret = sanitizeString(env?.TRADEFLOW_SMS_TWILIO_API_KEY_SECRET, 256) || "";
+  const authToken = sanitizeString(env?.TRADEFLOW_SMS_TWILIO_AUTH_TOKEN, 256) || "";
+  const fromNumber = sanitizeString(env?.TRADEFLOW_SMS_TWILIO_FROM_NUMBER, 64) || "";
+  const hasApiKeyAuth = Boolean(apiKeySid && apiKeySecret);
+  const hasAuthToken = Boolean(authToken);
+  const missing = [];
+
+  if (!accountSid) {
+    missing.push("TRADEFLOW_SMS_TWILIO_ACCOUNT_SID");
+  }
+  if (!fromNumber) {
+    missing.push("TRADEFLOW_SMS_TWILIO_FROM_NUMBER");
+  }
+  if (!hasApiKeyAuth && !hasAuthToken) {
+    missing.push("TRADEFLOW_SMS_TWILIO_API_KEY_SID+TRADEFLOW_SMS_TWILIO_API_KEY_SECRET or TRADEFLOW_SMS_TWILIO_AUTH_TOKEN");
+  }
+
+  return { missing };
+}
+
+function resolveResendEmailConfiguration(env) {
+  const apiKey = sanitizeString(env?.TRADEFLOW_EMAIL_RESEND_API_KEY, 256) || "";
+  const fromAddress = sanitizeString(env?.TRADEFLOW_EMAIL_RESEND_FROM_ADDRESS, 512) || "";
+  const missing = [];
+
+  if (!apiKey) {
+    missing.push("TRADEFLOW_EMAIL_RESEND_API_KEY");
+  }
+  if (!fromAddress) {
+    missing.push("TRADEFLOW_EMAIL_RESEND_FROM_ADDRESS");
+  }
+
+  return { missing };
+}
+
 function createTwilioSmsClient({
   fetchImpl,
   accountSid,
@@ -163,7 +205,10 @@ function createTwilioSmsClient({
     return null;
   }
 
-  const endpoint = sanitizeString(url, 2_000) || `${TWILIO_DEFAULT_URL}/${normalizedAccountSid}/Messages.json`;
+  const endpoint = resolveTwilioMessagesEndpoint({
+    accountSid: normalizedAccountSid,
+    url
+  });
   const timeout = parseTimeout(timeoutMs, DEFAULT_TIMEOUT_MS);
   const basicAuthUsername = hasApiKeyAuth ? normalizedApiKeySid : normalizedAccountSid;
   const basicAuthPassword = hasApiKeyAuth ? normalizedApiKeySecret : normalizedAuthToken;
@@ -306,6 +351,42 @@ function createResendEmailClient({ fetchImpl, apiKey, fromAddress, url, timeoutM
       });
     }
   };
+}
+
+function resolveTwilioMessagesEndpoint({ accountSid, url }) {
+  const normalizedAccountSid = sanitizeString(accountSid, 128) || "";
+  const configuredUrl = sanitizeString(url, 2_000) || "";
+  const defaultEndpoint = `${TWILIO_DEFAULT_URL}/${normalizedAccountSid}/Messages.json`;
+
+  if (!configuredUrl) {
+    return defaultEndpoint;
+  }
+
+  const replacedUrl = configuredUrl.replace(/<ACCOUNT_SID>/g, normalizedAccountSid);
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(replacedUrl);
+  } catch {
+    return replacedUrl;
+  }
+
+  const trimmedPath = parsedUrl.pathname.replace(/\/+$/g, "");
+  if (/\/Messages\.json$/i.test(trimmedPath)) {
+    parsedUrl.pathname = trimmedPath;
+    return parsedUrl.toString();
+  }
+
+  if (/\/Accounts$/i.test(trimmedPath)) {
+    parsedUrl.pathname = `${trimmedPath}/${normalizedAccountSid}/Messages.json`;
+    return parsedUrl.toString();
+  }
+
+  if (/\/Accounts\/[^/]+$/i.test(trimmedPath)) {
+    parsedUrl.pathname = `${trimmedPath}/Messages.json`;
+    return parsedUrl.toString();
+  }
+
+  return replacedUrl;
 }
 
 function buildDeliveryResult({
