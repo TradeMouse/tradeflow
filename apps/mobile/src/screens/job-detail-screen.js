@@ -7,7 +7,8 @@ import {
   StyleSheet,
   Text,
   TextInput,
-  View
+  View,
+  useWindowDimensions
 } from "react-native";
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from "expo-audio";
 import * as ImagePicker from "expo-image-picker";
@@ -54,6 +55,44 @@ const COLORS = Object.freeze({
   warnBg: "rgba(200, 117, 42, 0.16)"
 });
 
+const JOB_DETAIL_SECTIONS = [
+  {
+    key: "capture",
+    label: "Voice",
+    description: "Capture notes and photos."
+  },
+  {
+    key: "details",
+    label: "Customer",
+    description: "Customer and job details."
+  },
+  {
+    key: "schedule",
+    label: "Dispatch",
+    description: "Schedule and assign the work."
+  },
+  {
+    key: "history",
+    label: "History",
+    description: "Recent work for this customer."
+  },
+  {
+    key: "estimate",
+    label: "Estimate",
+    description: "Summary, line items, and pricing."
+  },
+  {
+    key: "message",
+    label: "Message",
+    description: "Customer-facing message text."
+  },
+  {
+    key: "send",
+    label: "Send",
+    description: "Delivery details and final actions."
+  }
+];
+
 export function JobDetailScreen({
   jobs,
   job,
@@ -86,12 +125,31 @@ export function JobDetailScreen({
   const [isRecording, setIsRecording] = useState(false);
   const [captureErrorText, setCaptureErrorText] = useState("");
   const [clearingJobConflicts, setClearingJobConflicts] = useState(false);
+  const [activeSectionIndex, setActiveSectionIndex] = useState(0);
+  const [pagerWidth, setPagerWidth] = useState(0);
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const pagerRef = useRef(null);
   const recordingStartedAtRef = useRef(0);
+  const { width: windowWidth } = useWindowDimensions();
+  const sectionPageCount = JOB_DETAIL_SECTIONS.length;
+  const resolvedPageWidth = pagerWidth || Math.max(windowWidth - 32, 1);
 
   useEffect(() => {
     setEditForm(createEditableJobForm(job));
   }, [job]);
+
+  useEffect(() => {
+    setActiveSectionIndex(0);
+    if (pagerRef.current) {
+      pagerRef.current.scrollTo({ x: 0, animated: false });
+    }
+  }, [job?.id]);
+
+  useEffect(() => {
+    if (pagerRef.current) {
+      pagerRef.current.scrollTo({ x: activeSectionIndex * resolvedPageWidth, animated: false });
+    }
+  }, [activeSectionIndex, resolvedPageWidth]);
 
   useEffect(() => () => {
     audioRecorder.stop().catch(() => {});
@@ -151,6 +209,7 @@ export function JobDetailScreen({
   const hasQueuedOperations = pendingQueueCount > 0 || conflictQueueCount > 0;
   const conflictErrorText = sanitizeString(queueStatus?.latestConflictError, "");
   const queueRetryHint = sanitizeString(queueStatus?.retryHint, "");
+  const successfulDelivery = hasSuccessfulDelivery(editableJob);
   const activeWorkflowState = useMemo(() => {
     if (workflowState) {
       return workflowState;
@@ -230,6 +289,32 @@ export function JobDetailScreen({
       ...current,
       lineItems: current.lineItems.filter((_, itemIndex) => itemIndex !== index)
     }));
+  }
+
+  function handleSectionJump(index) {
+    const normalizedIndex = Math.max(0, Math.min(index, sectionPageCount - 1));
+    setActiveSectionIndex(normalizedIndex);
+    if (pagerRef.current) {
+      pagerRef.current.scrollTo({ x: normalizedIndex * resolvedPageWidth, animated: true });
+    }
+  }
+
+  function handlePagerLayout(event) {
+    const width = Number(event?.nativeEvent?.layout?.width || 0);
+    if (Number.isFinite(width) && width > 0) {
+      setPagerWidth(width);
+    }
+  }
+
+  function handlePagerMomentumEnd(event) {
+    if (!resolvedPageWidth) {
+      return;
+    }
+
+    const offsetX = Number(event?.nativeEvent?.contentOffset?.x || 0);
+    const nextIndex = Math.round(offsetX / resolvedPageWidth);
+    const normalizedIndex = Math.max(0, Math.min(nextIndex, sectionPageCount - 1));
+    setActiveSectionIndex(normalizedIndex);
   }
 
   async function handleVendorPricingLookup(lineItem) {
@@ -453,327 +538,367 @@ export function JobDetailScreen({
   }
 
   return (
-    <ScrollView contentContainerStyle={styles.screen}>
-      <JobDetailHeroPanel
-        customerTitle={editForm.customerName || (isPlaceholderCustomerName(job.customer?.name) ? "New customer" : "Customer")}
-        tradeTypeLabel={editableJob.tradeType || "General service"}
-        scheduleLabel={scheduleSummary.label}
-        statusLabel={toReadableStatus(job.status, job.delivery)}
-        laborRateLabel={`Labor rate $${Number(editableJob.laborRate || 0).toFixed(2)}/hr`}
-        onBack={onBack}
-        onRefresh={onRefresh}
-        onOpenConfig={onOpenConfig}
-      />
-
-      <JobDetailStatusStack
-        activeWorkflowState={activeWorkflowState}
-        errorText={errorText}
-        captureErrorText={captureErrorText}
-        captureStatusText={captureStatusText}
-        captureResultText={captureResultText}
-        captureReviewState={captureReviewState}
-        onClearCaptureReview={onClearCaptureReview}
-        hasQueuedOperations={hasQueuedOperations}
-        pendingQueueCount={pendingQueueCount}
-        conflictQueueCount={conflictQueueCount}
-        conflictErrorText={conflictErrorText}
-        queueRetryHint={queueRetryHint}
-        retryingOfflineQueue={retryingOfflineQueue}
-        clearingJobConflicts={clearingJobConflicts}
-        onClearConflicts={handleClearConflicts}
-        onRetryOfflineQueue={onRetryOfflineQueue}
-        jobId={job.id}
-      />
-      <JobDetailCaptureSection
-        captureDisabled={captureDisabled}
-        isRecording={isRecording}
-        recordingBusy={recordingBusy}
-        captureBusy={captureBusy}
-        processingCapture={processingCapture}
-        savingJob={savingJob}
-        approving={approving}
-        onToggleRecording={handleToggleRecording}
-        onCapturePhoto={handleCapturePhoto}
-        onPickPhoto={handlePickPhoto}
-        photoSource={photoSource}
-        latestPhotoName={latestPhoto?.name || "Latest photo"}
-      />
-      <Section title="Customer & Job Details">
-        <Text style={styles.inputLabel}>Customer Name</Text>
-        <TextInput
-          autoCapitalize="words"
-          onChangeText={(value) => updateFormField("customerName", value)}
-          placeholder="Customer name"
-          placeholderTextColor="#8a9892"
-          style={styles.input}
-          value={editForm.customerName}
+    <View style={styles.screen}>
+      <ScrollView contentContainerStyle={styles.screenContent} showsVerticalScrollIndicator={false}>
+        <JobDetailHeroPanel
+          customerTitle={editForm.customerName || (isPlaceholderCustomerName(job.customer?.name) ? "New customer" : "Customer")}
+          tradeTypeLabel={editableJob.tradeType || "General service"}
+          scheduleLabel={scheduleSummary.label}
+          statusLabel={toReadableStatus(job.status, job.delivery)}
+          laborRateLabel={`Labor rate $${Number(editableJob.laborRate || 0).toFixed(2)}/hr`}
+          onBack={onBack}
+          onRefresh={onRefresh}
+          onOpenConfig={onOpenConfig}
         />
 
-        <Text style={styles.inputLabel}>Phone</Text>
-        <TextInput
-          keyboardType="phone-pad"
-          onChangeText={(value) => updateFormField("customerPhone", value)}
-          placeholder="Phone number"
-          placeholderTextColor="#8a9892"
-          style={styles.input}
-          value={editForm.customerPhone}
+        <JobDetailStatusStack
+          activeWorkflowState={activeWorkflowState}
+          errorText={errorText}
+          captureErrorText={captureErrorText}
+          captureStatusText={captureStatusText}
+          captureResultText={captureResultText}
+          captureReviewState={captureReviewState}
+          onClearCaptureReview={onClearCaptureReview}
+          hasQueuedOperations={hasQueuedOperations}
+          pendingQueueCount={pendingQueueCount}
+          conflictQueueCount={conflictQueueCount}
+          conflictErrorText={conflictErrorText}
+          queueRetryHint={queueRetryHint}
+          retryingOfflineQueue={retryingOfflineQueue}
+          clearingJobConflicts={clearingJobConflicts}
+          onClearConflicts={handleClearConflicts}
+          onRetryOfflineQueue={onRetryOfflineQueue}
+          jobId={job.id}
         />
 
-        <Text style={styles.inputLabel}>Email</Text>
-        <TextInput
-          autoCapitalize="none"
-          keyboardType="email-address"
-          onChangeText={(value) => updateFormField("customerEmail", value)}
-          placeholder="Email address"
-          placeholderTextColor="#8a9892"
-          style={styles.input}
-          value={editForm.customerEmail}
+        <SectionJumpBar
+          activeIndex={activeSectionIndex}
+          sections={JOB_DETAIL_SECTIONS}
+          onJump={handleSectionJump}
         />
 
-        <Text style={styles.inputLabel}>Job Location</Text>
-        <TextInput
-          multiline
-          onChangeText={(value) => updateFormField("customerAddress", value)}
-          placeholder="Street address or site location"
-          placeholderTextColor="#8a9892"
-          style={[styles.input, styles.compactTextArea]}
-          textAlignVertical="top"
-          value={editForm.customerAddress}
-        />
-
-        <Text style={styles.inputLabel}>Trade</Text>
-        <View style={styles.choiceRow}>
-          {TRADE_TYPE_OPTIONS.map((option) => (
-            <Pressable
-              key={option.value}
-              onPress={() => updateFormField("tradeType", option.value)}
-              style={({ pressed }) => [
-                styles.choiceChip,
-                editForm.tradeType === option.value && styles.choiceChipSelected,
-                pressed && styles.buttonPressed
-              ]}
-            >
-              <Text
-                style={[
-                  styles.choiceChipText,
-                  editForm.tradeType === option.value && styles.choiceChipTextSelected
-                ]}
-              >
-                {option.label}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-
-        <Text style={styles.inputLabel}>Labor Rate</Text>
-        <TextInput
-          keyboardType="decimal-pad"
-          onChangeText={(value) => updateFormField("laborRate", value)}
-          placeholder="Hourly rate"
-          placeholderTextColor="#8a9892"
-          style={styles.input}
-          value={editForm.laborRate}
-        />
-      </Section>
-
-      <Section title="Schedule & Dispatch">
-        <Text style={styles.bodyTextMuted}>
-          Pick a service day and owner so the crew knows what to dispatch next.
-        </Text>
-
-        <Text style={styles.inputLabel}>Scheduled Date</Text>
-        <TextInput
-          autoCapitalize="none"
-          onChangeText={(value) => updateFormField("scheduledFor", value)}
-          placeholder="YYYY-MM-DD"
-          placeholderTextColor="#8a9892"
-          style={styles.input}
-          value={editForm.scheduledFor}
-        />
-
-        <View style={styles.choiceRow}>
-          <Pressable
-            onPress={() => updateFormField("scheduledFor", formatScheduleDateKey(new Date()))}
-            style={({ pressed }) => [styles.choiceChip, pressed && styles.buttonPressed]}
+        <View onLayout={handlePagerLayout} style={styles.pagerShell}>
+          <ScrollView
+            ref={pagerRef}
+            horizontal
+            pagingEnabled
+            decelerationRate="fast"
+            onMomentumScrollEnd={handlePagerMomentumEnd}
+            showsHorizontalScrollIndicator={false}
+            style={styles.pager}
           >
-            <Text style={styles.choiceChipText}>Today</Text>
-          </Pressable>
-          <Pressable
-            onPress={() => updateFormField("scheduledFor", formatScheduleDateKey(addDays(new Date(), 1)))}
-            style={({ pressed }) => [styles.choiceChip, pressed && styles.buttonPressed]}
-          >
-            <Text style={styles.choiceChipText}>Tomorrow</Text>
-          </Pressable>
-          <Pressable
-            onPress={() => updateFormField("scheduledFor", "")}
-            style={({ pressed }) => [styles.choiceChip, pressed && styles.buttonPressed]}
-          >
-            <Text style={styles.choiceChipText}>Clear</Text>
-          </Pressable>
-        </View>
+            <View style={[styles.pagerPage, { width: resolvedPageWidth }]}>
+              <Text style={styles.pageLead}>Start here. Record the update first, then swipe to review the fields it changed.</Text>
+              <JobDetailCaptureSection
+                captureDisabled={captureDisabled}
+                isRecording={isRecording}
+                recordingBusy={recordingBusy}
+                captureBusy={captureBusy}
+                processingCapture={processingCapture}
+                savingJob={savingJob}
+                approving={approving}
+                onToggleRecording={handleToggleRecording}
+                onCapturePhoto={handleCapturePhoto}
+                onPickPhoto={handlePickPhoto}
+                photoSource={photoSource}
+                latestPhotoName={latestPhoto?.name || "Latest photo"}
+              />
+            </View>
 
-        <Text style={styles.inputLabel}>Assigned To</Text>
-        <TextInput
-          autoCapitalize="words"
-          onChangeText={(value) => updateFormField("assignedTo", value)}
-          placeholder="Dispatcher, tech, or crew"
-          placeholderTextColor="#8a9892"
-          style={styles.input}
-          value={editForm.assignedTo}
-        />
-
-        <Text style={styles.bodyTextMuted}>
-          Voice tip: say "schedule for 2026-06-30" or "assign to Mike" to update this section.
-        </Text>
-      </Section>
-
-      <Section title="Customer & Job History">
-        <Text style={styles.bodyTextMuted}>
-          Recent jobs tied to this customer. Tradeflow matches on name, phone, email, or address.
-        </Text>
-
-        {customerHistoryEntries.length > 0 ? (
-          <View style={styles.historyList}>
-            {customerHistoryEntries.map(({ job: historyJob, matchLabel }) => (
-              <View key={historyJob.id} style={styles.historyCard}>
-                <View style={styles.historyCardHeader}>
-                  <View style={styles.historyCardHeaderText}>
-                    <Text style={styles.historyCardTitle}>{historyJob.tradeType || "Service"}</Text>
-                    <Text style={styles.historyCardMeta}>{formatHistoryDate(historyJob.createdAt)}</Text>
-                  </View>
-                  <Text style={styles.historyCardPill}>{toReadableStatus(historyJob.status, historyJob.delivery)}</Text>
-                </View>
-
-                {historyJob.summary ? (
-                  <Text style={styles.historyCardSummary} numberOfLines={3}>
-                    {historyJob.summary}
-                  </Text>
-                ) : (
-                  <Text style={styles.historyCardSummaryMuted}>No summary was recorded for this job.</Text>
-                )}
-
-                <Text style={styles.historyCardMatch}>{matchLabel}</Text>
-              </View>
-            ))}
-          </View>
-        ) : (
-          <View style={styles.historyEmptyCard}>
-            <Text style={styles.historyEmptyTitle}>No earlier jobs found</Text>
-            <Text style={styles.historyEmptyText}>
-              Once this customer has more completed work, the recent jobs will appear here for quick reference.
-            </Text>
-          </View>
-        )}
-      </Section>
-
-      <Section title="Job Summary">
-        <TextInput
-          multiline
-          onChangeText={(value) => updateFormField("summary", value)}
-          placeholder="Job summary"
-          placeholderTextColor="#8a9892"
-          style={styles.textArea}
-          textAlignVertical="top"
-          value={editForm.summary}
-        />
-
-        <Text style={styles.inputLabel}>Follow-up Note</Text>
-        <TextInput
-          multiline
-          onChangeText={(value) => updateFormField("recommendedFollowUp", value)}
-          placeholder="Follow-up recommendation"
-          placeholderTextColor="#8a9892"
-          style={[styles.textArea, styles.shortTextArea]}
-          textAlignVertical="top"
-          value={editForm.recommendedFollowUp}
-        />
-      </Section>
-
-      <Section title="Estimate Items">
-        {editForm.lineItems.length === 0 ? (
-          <Text style={styles.bodyText}>No estimate items yet.</Text>
-        ) : (
-          <View>
-            {editForm.lineItems.map((item, index) => (
-              <View key={`${item.description || "line"}-${index}`} style={styles.lineItemRow}>
+            <View style={[styles.pagerPage, { width: resolvedPageWidth }]}>
+              <Section title="Customer & Job Details">
+                <Text style={styles.inputLabel}>Customer Name</Text>
                 <TextInput
-                  onChangeText={(value) => updateLineItem(index, "description", value)}
-                  placeholder="Description"
+                  autoCapitalize="words"
+                  onChangeText={(value) => updateFormField("customerName", value)}
+                  placeholder="Customer name"
                   placeholderTextColor="#8a9892"
                   style={styles.input}
-                  value={item.description}
+                  value={editForm.customerName}
                 />
-                <View style={styles.lineItemNumberRow}>
-                  <TextInput
-                    keyboardType="decimal-pad"
-                    onChangeText={(value) => updateLineItem(index, "quantity", value)}
-                    placeholder="Qty"
-                    placeholderTextColor="#8a9892"
-                    style={[styles.input, styles.numberInput]}
-                    value={item.quantity}
-                  />
-                  <TextInput
-                    keyboardType="decimal-pad"
-                    onChangeText={(value) => updateLineItem(index, "unitPrice", value)}
-                    placeholder="Price"
-                    placeholderTextColor="#8a9892"
-                    style={[styles.input, styles.numberInput]}
-                    value={item.unitPrice}
-                  />
+
+                <Text style={styles.inputLabel}>Phone</Text>
+                <TextInput
+                  keyboardType="phone-pad"
+                  onChangeText={(value) => updateFormField("customerPhone", value)}
+                  placeholder="Phone number"
+                  placeholderTextColor="#8a9892"
+                  style={styles.input}
+                  value={editForm.customerPhone}
+                />
+
+                <Text style={styles.inputLabel}>Email</Text>
+                <TextInput
+                  autoCapitalize="none"
+                  keyboardType="email-address"
+                  onChangeText={(value) => updateFormField("customerEmail", value)}
+                  placeholder="Email address"
+                  placeholderTextColor="#8a9892"
+                  style={styles.input}
+                  value={editForm.customerEmail}
+                />
+
+                <Text style={styles.inputLabel}>Job Location</Text>
+                <TextInput
+                  multiline
+                  onChangeText={(value) => updateFormField("customerAddress", value)}
+                  placeholder="Street address or site location"
+                  placeholderTextColor="#8a9892"
+                  style={[styles.input, styles.compactTextArea]}
+                  textAlignVertical="top"
+                  value={editForm.customerAddress}
+                />
+
+                <Text style={styles.inputLabel}>Trade</Text>
+                <View style={styles.choiceRow}>
+                  {TRADE_TYPE_OPTIONS.map((option) => (
+                    <Pressable
+                      key={option.value}
+                      onPress={() => updateFormField("tradeType", option.value)}
+                      style={({ pressed }) => [
+                        styles.choiceChip,
+                        editForm.tradeType === option.value && styles.choiceChipSelected,
+                        pressed && styles.buttonPressed
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.choiceChipText,
+                          editForm.tradeType === option.value && styles.choiceChipTextSelected
+                        ]}
+                      >
+                        {option.label}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+
+                <Text style={styles.inputLabel}>Labor Rate</Text>
+                <TextInput
+                  keyboardType="decimal-pad"
+                  onChangeText={(value) => updateFormField("laborRate", value)}
+                  placeholder="Hourly rate"
+                  placeholderTextColor="#8a9892"
+                  style={styles.input}
+                  value={editForm.laborRate}
+                />
+              </Section>
+            </View>
+
+            <View style={[styles.pagerPage, { width: resolvedPageWidth }]}>
+              <Section title="Schedule & Dispatch">
+                <Text style={styles.bodyTextMuted}>
+                  Pick a service day and owner so the crew knows what to dispatch next.
+                </Text>
+
+                <Text style={styles.inputLabel}>Scheduled Date</Text>
+                <TextInput
+                  autoCapitalize="none"
+                  onChangeText={(value) => updateFormField("scheduledFor", value)}
+                  placeholder="YYYY-MM-DD"
+                  placeholderTextColor="#8a9892"
+                  style={styles.input}
+                  value={editForm.scheduledFor}
+                />
+
+                <View style={styles.choiceRow}>
                   <Pressable
-                    onPress={() => removeLineItem(index)}
-                    style={({ pressed }) => [styles.removeButton, pressed && styles.buttonPressed]}
+                    onPress={() => updateFormField("scheduledFor", formatScheduleDateKey(new Date()))}
+                    style={({ pressed }) => [styles.choiceChip, pressed && styles.buttonPressed]}
                   >
-                    <Text style={styles.removeButtonText}>Remove</Text>
+                    <Text style={styles.choiceChipText}>Today</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => updateFormField("scheduledFor", formatScheduleDateKey(addDays(new Date(), 1)))}
+                    style={({ pressed }) => [styles.choiceChip, pressed && styles.buttonPressed]}
+                  >
+                    <Text style={styles.choiceChipText}>Tomorrow</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => updateFormField("scheduledFor", "")}
+                    style={({ pressed }) => [styles.choiceChip, pressed && styles.buttonPressed]}
+                  >
+                    <Text style={styles.choiceChipText}>Clear</Text>
                   </Pressable>
                 </View>
-                <View style={styles.lineItemActionRow}>
-                  <Pressable
-                    onPress={() => handleVendorPricingLookup(item)}
-                    style={({ pressed }) => [styles.lookupButton, pressed && styles.buttonPressed]}
-                  >
-                    <Text style={styles.lookupButtonText}>Lookup supplier pricing</Text>
-                  </Pressable>
-                  <Text style={styles.lookupHintText}>
-                    Opens a browser search for this item while keeping manual price entry available.
-                  </Text>
-                </View>
-              </View>
-            ))}
-            <Text style={styles.totalText}>Estimated total ${total.toFixed(2)}</Text>
-          </View>
-        )}
-        <Text style={styles.bodyTextMuted}>
-          Supplier lookup is optional. You can always type the price manually instead.
-        </Text>
-        <Pressable onPress={addLineItem} style={({ pressed }) => [styles.addButton, pressed && styles.buttonPressed]}>
-          <Text style={styles.addButtonText}>Add Estimate Item</Text>
-        </Pressable>
-      </Section>
 
-      <Section title="Customer Message">
-        <TextInput
-          multiline
-          onChangeText={(value) => updateFormField("customerMessage", value)}
-          placeholder="Message shown to the customer"
-          placeholderTextColor="#8a9892"
-          style={styles.textArea}
-          value={editForm.customerMessage}
-        />
-      </Section>
+                <Text style={styles.inputLabel}>Assigned To</Text>
+                <TextInput
+                  autoCapitalize="words"
+                  onChangeText={(value) => updateFormField("assignedTo", value)}
+                  placeholder="Dispatcher, tech, or crew"
+                  placeholderTextColor="#8a9892"
+                  style={styles.input}
+                  value={editForm.assignedTo}
+                />
 
-      <JobDetailDeliverySection deliveryMetadata={deliveryMetadata} hasDeliveryMetadata={hasDeliveryMetadata} />
-      <JobDetailActionPanel
-        savingJob={savingJob}
-        approving={approving}
-        processingCapture={processingCapture}
-        canSend={canSend}
-        retryableSend={retryableSend}
-        hasSuccessfulDelivery={hasSuccessfulDelivery(editableJob)}
-        onSavePress={handleSaveChanges}
-        onApprovePress={() => onApprove(editableJob, editForm.customerMessage)}
-      />
-    </ScrollView>
+                <Text style={styles.bodyTextMuted}>
+                  Voice tip: say "schedule for 2026-06-30" or "assign to Mike" to update this section.
+                </Text>
+              </Section>
+            </View>
+
+            <View style={[styles.pagerPage, { width: resolvedPageWidth }]}>
+              <Section title="Customer & Job History">
+                <Text style={styles.bodyTextMuted}>
+                  Recent jobs tied to this customer. Tradeflow matches on name, phone, email, or address.
+                </Text>
+
+                {customerHistoryEntries.length > 0 ? (
+                  <View style={styles.historyList}>
+                    {customerHistoryEntries.map(({ job: historyJob, matchLabel }) => (
+                      <View key={historyJob.id} style={styles.historyCard}>
+                        <View style={styles.historyCardHeader}>
+                          <View style={styles.historyCardHeaderText}>
+                            <Text style={styles.historyCardTitle}>{historyJob.tradeType || "Service"}</Text>
+                            <Text style={styles.historyCardMeta}>{formatHistoryDate(historyJob.createdAt)}</Text>
+                          </View>
+                          <Text style={styles.historyCardPill}>{toReadableStatus(historyJob.status, historyJob.delivery)}</Text>
+                        </View>
+
+                        {historyJob.summary ? (
+                          <Text style={styles.historyCardSummary} numberOfLines={3}>
+                            {historyJob.summary}
+                          </Text>
+                        ) : (
+                          <Text style={styles.historyCardSummaryMuted}>No summary was recorded for this job.</Text>
+                        )}
+
+                        <Text style={styles.historyCardMatch}>{matchLabel}</Text>
+                      </View>
+                    ))}
+                  </View>
+                ) : (
+                  <View style={styles.historyEmptyCard}>
+                    <Text style={styles.historyEmptyTitle}>No earlier jobs found</Text>
+                    <Text style={styles.historyEmptyText}>
+                      Once this customer has more completed work, the recent jobs will appear here for quick reference.
+                    </Text>
+                  </View>
+                )}
+              </Section>
+            </View>
+
+            <View style={[styles.pagerPage, { width: resolvedPageWidth }]}>
+              <Section title="Job Summary">
+                <TextInput
+                  multiline
+                  onChangeText={(value) => updateFormField("summary", value)}
+                  placeholder="Job summary"
+                  placeholderTextColor="#8a9892"
+                  style={styles.textArea}
+                  textAlignVertical="top"
+                  value={editForm.summary}
+                />
+
+                <Text style={styles.inputLabel}>Follow-up Note</Text>
+                <TextInput
+                  multiline
+                  onChangeText={(value) => updateFormField("recommendedFollowUp", value)}
+                  placeholder="Follow-up recommendation"
+                  placeholderTextColor="#8a9892"
+                  style={[styles.textArea, styles.shortTextArea]}
+                  textAlignVertical="top"
+                  value={editForm.recommendedFollowUp}
+                />
+              </Section>
+
+              <Section title="Estimate Items">
+                {editForm.lineItems.length === 0 ? (
+                  <Text style={styles.bodyText}>No estimate items yet.</Text>
+                ) : (
+                  <View>
+                    {editForm.lineItems.map((item, index) => (
+                      <View key={`${item.description || "line"}-${index}`} style={styles.lineItemRow}>
+                        <TextInput
+                          onChangeText={(value) => updateLineItem(index, "description", value)}
+                          placeholder="Description"
+                          placeholderTextColor="#8a9892"
+                          style={styles.input}
+                          value={item.description}
+                        />
+                        <View style={styles.lineItemNumberRow}>
+                          <TextInput
+                            keyboardType="decimal-pad"
+                            onChangeText={(value) => updateLineItem(index, "quantity", value)}
+                            placeholder="Qty"
+                            placeholderTextColor="#8a9892"
+                            style={[styles.input, styles.numberInput]}
+                            value={item.quantity}
+                          />
+                          <TextInput
+                            keyboardType="decimal-pad"
+                            onChangeText={(value) => updateLineItem(index, "unitPrice", value)}
+                            placeholder="Price"
+                            placeholderTextColor="#8a9892"
+                            style={[styles.input, styles.numberInput]}
+                            value={item.unitPrice}
+                          />
+                          <Pressable
+                            onPress={() => removeLineItem(index)}
+                            style={({ pressed }) => [styles.removeButton, pressed && styles.buttonPressed]}
+                          >
+                            <Text style={styles.removeButtonText}>Remove</Text>
+                          </Pressable>
+                        </View>
+                        <View style={styles.lineItemActionRow}>
+                          <Pressable
+                            onPress={() => handleVendorPricingLookup(item)}
+                            style={({ pressed }) => [styles.lookupButton, pressed && styles.buttonPressed]}
+                          >
+                            <Text style={styles.lookupButtonText}>Lookup supplier pricing</Text>
+                          </Pressable>
+                          <Text style={styles.lookupHintText}>
+                            Opens a browser search for this item while keeping manual price entry available.
+                          </Text>
+                        </View>
+                      </View>
+                    ))}
+                    <Text style={styles.totalText}>Estimated total ${total.toFixed(2)}</Text>
+                  </View>
+                )}
+                <Text style={styles.bodyTextMuted}>
+                  Supplier lookup is optional. You can always type the price manually instead.
+                </Text>
+                <Pressable onPress={addLineItem} style={({ pressed }) => [styles.addButton, pressed && styles.buttonPressed]}>
+                  <Text style={styles.addButtonText}>Add Estimate Item</Text>
+                </Pressable>
+              </Section>
+            </View>
+
+            <View style={[styles.pagerPage, { width: resolvedPageWidth }]}>
+              <Section title="Customer Message">
+                <Text style={styles.bodyTextMuted}>
+                  This note is shown to the customer when you send the estimate.
+                </Text>
+                <TextInput
+                  multiline
+                  onChangeText={(value) => updateFormField("customerMessage", value)}
+                  placeholder="Message shown to the customer"
+                  placeholderTextColor="#8a9892"
+                  style={styles.textArea}
+                  value={editForm.customerMessage}
+                />
+              </Section>
+            </View>
+
+            <View style={[styles.pagerPage, { width: resolvedPageWidth }]}>
+              <JobDetailDeliverySection deliveryMetadata={deliveryMetadata} hasDeliveryMetadata={hasDeliveryMetadata} />
+              <JobDetailActionPanel
+                savingJob={savingJob}
+                approving={approving}
+                processingCapture={processingCapture}
+                canSend={canSend}
+                retryableSend={retryableSend}
+                hasSuccessfulDelivery={successfulDelivery}
+                onSavePress={handleSaveChanges}
+                onApprovePress={() => onApprove(editableJob, editForm.customerMessage)}
+              />
+            </View>
+          </ScrollView>
+        </View>
+      </ScrollView>
+    </View>
   );
 }
 
@@ -782,6 +907,52 @@ function Section({ title, children }) {
     <View style={styles.section}>
       <Text style={styles.sectionTitle}>{title}</Text>
       {children}
+    </View>
+  );
+}
+
+function SectionJumpBar({ activeIndex, sections, onJump }) {
+  return (
+    <View style={styles.jumpBarCard}>
+      <View style={styles.jumpBarHeader}>
+        <Text style={styles.jumpBarTitle}>Jump to a section</Text>
+        <Text style={styles.jumpBarHint}>Swipe sideways or tap a section.</Text>
+      </View>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.jumpBarRow}
+      >
+        {sections.map((section, index) => {
+          const selected = index === activeIndex;
+          return (
+            <Pressable
+              key={section.key}
+              onPress={() => onJump(index)}
+              style={({ pressed }) => [
+                styles.jumpChip,
+                selected && styles.jumpChipSelected,
+                pressed && styles.buttonPressed
+              ]}
+            >
+              <Text style={[styles.jumpChipIndex, selected && styles.jumpChipIndexSelected]}>
+                {index + 1}
+              </Text>
+              <View style={styles.jumpChipTextWrap}>
+                <Text style={[styles.jumpChipLabel, selected && styles.jumpChipLabelSelected]}>
+                  {section.label}
+                </Text>
+                <Text
+                  style={[styles.jumpChipDescription, selected && styles.jumpChipDescriptionSelected]}
+                  numberOfLines={2}
+                >
+                  {section.description}
+                </Text>
+              </View>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
     </View>
   );
 }
@@ -885,9 +1056,99 @@ function isTrustedMediaUrl(photoUrl, mediaBaseUrl) {
 const styles = StyleSheet.create({
   screen: {
     backgroundColor: COLORS.wash,
+    flex: 1,
     paddingHorizontal: 16,
     paddingTop: 52,
+    paddingBottom: 0
+  },
+  screenContent: {
     paddingBottom: 28
+  },
+  jumpBarCard: {
+    backgroundColor: COLORS.panel,
+    borderColor: COLORS.line,
+    borderWidth: 1,
+    borderRadius: 14,
+    marginTop: 12,
+    paddingTop: 14,
+    paddingBottom: 14
+  },
+  jumpBarHeader: {
+    paddingHorizontal: 14
+  },
+  jumpBarTitle: {
+    color: COLORS.ink,
+    fontSize: 15,
+    fontWeight: "800"
+  },
+  jumpBarHint: {
+    color: COLORS.muted,
+    marginTop: 4
+  },
+  jumpBarRow: {
+    paddingHorizontal: 14,
+    paddingTop: 12
+  },
+  jumpChip: {
+    width: 164,
+    minHeight: 88,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: COLORS.line,
+    backgroundColor: "#f8fbf9",
+    marginRight: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 12
+  },
+  jumpChipSelected: {
+    borderColor: COLORS.accent,
+    backgroundColor: COLORS.sidebar
+  },
+  jumpChipIndex: {
+    color: COLORS.accentDark,
+    fontSize: 12,
+    fontWeight: "800",
+    textTransform: "uppercase"
+  },
+  jumpChipIndexSelected: {
+    color: "#8ad8d2"
+  },
+  jumpChipTextWrap: {
+    marginTop: 8
+  },
+  jumpChipLabel: {
+    color: COLORS.ink,
+    fontSize: 15,
+    fontWeight: "700"
+  },
+  jumpChipLabelSelected: {
+    color: COLORS.sidebarText
+  },
+  jumpChipDescription: {
+    color: COLORS.muted,
+    fontSize: 12,
+    lineHeight: 17,
+    marginTop: 4
+  },
+  jumpChipDescriptionSelected: {
+    color: "#dbece8"
+  },
+  pagerShell: {
+    marginTop: 12
+  },
+  pager: {
+    overflow: "visible"
+  },
+  pagerPage: {
+    paddingBottom: 6
+  },
+  pageLead: {
+    color: COLORS.accentDark,
+    fontWeight: "600",
+    lineHeight: 20,
+    marginTop: 2,
+    marginBottom: 12,
+    paddingHorizontal: 4
   },
   heroPanel: {
     backgroundColor: COLORS.sidebar,
