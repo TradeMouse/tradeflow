@@ -124,7 +124,7 @@ function applyVoiceEditInstructions(job, transcript) {
 
   applyStringCommand(
     lowerTranscript,
-    /(?:schedule(?:d)?(?:\s+for|\s+on)?|dispatch(?:\s+for)?)\s+(?:is|to|for|on|=|:)?\s*([^.;]+)/i,
+    /(?:schedule(?:d)?(?:\s+for|\s+on)?|dispatch(?:ed)?(?:\s+for|\s+to)?)(?:\s+and)?\s*(?:is|to|for|on|=|:)?\s*([^.;]+)/i,
     (value) => {
       nextJob.scheduledFor = normalizeScheduleDateValue(value);
     }
@@ -132,7 +132,7 @@ function applyVoiceEditInstructions(job, transcript) {
 
   applyStringCommand(
     lowerTranscript,
-    /(?:assign(?:ed)? to|technician is|dispatcher is|crew is)\s+(?:is|to|=|:)?\s*([^.;]+)/i,
+    /(?:assign(?:ed)? to|dispatch(?:ed)?(?:\s+to)?|technician is|dispatcher is|crew is)\s+(?:is|to|=|:)?\s*([^.;]+)/i,
     (value) => {
       nextJob.assignedTo = sanitizeString(value, "");
     }

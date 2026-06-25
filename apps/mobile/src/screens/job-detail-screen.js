@@ -484,6 +484,20 @@ export function JobDetailScreen({
         onRetryOfflineQueue={onRetryOfflineQueue}
         jobId={job.id}
       />
+      <JobDetailCaptureSection
+        captureDisabled={captureDisabled}
+        isRecording={isRecording}
+        recordingBusy={recordingBusy}
+        captureBusy={captureBusy}
+        processingCapture={processingCapture}
+        savingJob={savingJob}
+        approving={approving}
+        onToggleRecording={handleToggleRecording}
+        onCapturePhoto={handleCapturePhoto}
+        onPickPhoto={handlePickPhoto}
+        photoSource={photoSource}
+        latestPhotoName={latestPhoto?.name || "Latest photo"}
+      />
       <Section title="Customer & Job Details">
         <Text style={styles.inputLabel}>Customer Name</Text>
         <TextInput
@@ -749,20 +763,6 @@ export function JobDetailScreen({
       </Section>
 
       <JobDetailDeliverySection deliveryMetadata={deliveryMetadata} hasDeliveryMetadata={hasDeliveryMetadata} />
-      <JobDetailCaptureSection
-        captureDisabled={captureDisabled}
-        isRecording={isRecording}
-        recordingBusy={recordingBusy}
-        captureBusy={captureBusy}
-        processingCapture={processingCapture}
-        savingJob={savingJob}
-        approving={approving}
-        onToggleRecording={handleToggleRecording}
-        onCapturePhoto={handleCapturePhoto}
-        onPickPhoto={handlePickPhoto}
-        photoSource={photoSource}
-        latestPhotoName={latestPhoto?.name || "Latest photo"}
-      />
       <JobDetailActionPanel
         savingJob={savingJob}
         approving={approving}
@@ -824,6 +824,8 @@ function toReadableDeliveryStatus(status) {
       return "Sent";
     case "failed":
       return "Not Sent";
+    case "partial":
+      return "Partially Sent";
     default:
       return "In Progress";
   }
@@ -835,6 +837,8 @@ function toReadableChannel(channel) {
       return "Text Message";
     case "email":
       return "Email";
+    case "multi":
+      return "Multi-channel";
     default:
       return "Direct Message";
   }

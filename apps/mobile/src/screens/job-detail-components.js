@@ -244,6 +244,7 @@ export function JobDetailDeliverySection({ deliveryMetadata, hasDeliveryMetadata
     return null;
   }
 
+  const deliveryTargets = Array.isArray(deliveryMetadata.targets) ? deliveryMetadata.targets.filter(Boolean) : [];
   const signOffEntries = [
     ["Requested", deliveryMetadata.customerSignOff?.createdAt],
     ["Viewed", deliveryMetadata.customerSignOff?.viewedAt],
@@ -261,6 +262,16 @@ export function JobDetailDeliverySection({ deliveryMetadata, hasDeliveryMetadata
           <Text style={styles.bodyTextMuted}>Method {toReadableChannel(deliveryMetadata.channel)}</Text>
           <Text style={styles.bodyTextMuted}>To {deliveryMetadata.recipient}</Text>
           <Text style={styles.bodyTextMuted}>Attempts {deliveryMetadata.attemptCount}</Text>
+          {deliveryTargets.length > 1 ? (
+            <View style={styles.deliveryTargetList}>
+              <Text style={styles.bodyTextMuted}>Delivered to all contacts</Text>
+              {deliveryTargets.map((target, index) => (
+                <Text key={`${target.channel}-${target.recipient}-${index}`} style={styles.deliveryTargetText}>
+                  {toReadableChannel(target.channel)} {target.recipient}
+                </Text>
+              ))}
+            </View>
+          ) : null}
           {deliveryMetadata.lastAttemptAt ? (
             <Text style={styles.bodyTextMuted}>Last attempt {deliveryMetadata.lastAttemptAt}</Text>
           ) : null}
@@ -313,7 +324,7 @@ export function JobDetailCaptureSection({
 
   return (
     <DetailSection title="Voice & Photo Capture">
-      <Text style={styles.bodyTextMuted}>
+      <Text style={styles.captureIntroText}>
         Record a voice note and attach a photo before sending the estimate.
       </Text>
 
@@ -434,6 +445,8 @@ function toReadableDeliveryStatus(status) {
       return "Sent";
     case "failed":
       return "Not Sent";
+    case "partial":
+      return "Partially Sent";
     default:
       return "In Progress";
   }
@@ -445,6 +458,8 @@ function toReadableChannel(channel) {
       return "Text Message";
     case "email":
       return "Email";
+    case "multi":
+      return "Multi-channel";
     default:
       return "Direct Message";
   }
@@ -729,6 +744,12 @@ const styles = StyleSheet.create({
     color: COLORS.muted,
     marginTop: 2
   },
+  captureIntroText: {
+    color: COLORS.ink,
+    lineHeight: 20,
+    marginBottom: 10,
+    fontWeight: "600"
+  },
   signOffCard: {
     marginTop: 10,
     borderRadius: 10,
@@ -765,8 +786,10 @@ const styles = StyleSheet.create({
   },
   captureButton: {
     borderRadius: 8,
-    marginTop: 12,
-    paddingVertical: 11,
+    marginTop: 14,
+    minHeight: 58,
+    paddingVertical: 14,
+    alignSelf: "stretch",
     alignItems: "center"
   },
   captureStartButton: {
@@ -777,7 +800,19 @@ const styles = StyleSheet.create({
   },
   captureButtonText: {
     color: "#ffffff",
-    fontWeight: "700"
+    fontWeight: "700",
+    fontSize: 16,
+    letterSpacing: 0.2
+  },
+  deliveryTargetList: {
+    marginTop: 8,
+    marginBottom: 2,
+    paddingLeft: 2
+  },
+  deliveryTargetText: {
+    color: COLORS.ink,
+    marginTop: 4,
+    fontWeight: "600"
   },
   photoRow: {
     flexDirection: "row",

@@ -296,17 +296,24 @@ export function createTradeflowClient(config) {
       }
 
       try {
-        const target = resolveDeliveryTarget(approvedJob);
-        const idempotencyKey = buildSendIdempotencyKey(approvedJob, approvedJob.customerMessage);
+        const deliveryTargets = resolveDeliveryTargets(approvedJob);
+        const idempotencyKey = buildSendIdempotencyKey(
+          approvedJob,
+          approvedJob.customerMessage,
+          deliveryTargets
+        );
+        const primaryTarget = deliveryTargets[0];
         return await request(`/api/jobs/${encodeURIComponent(approvedJob.id)}/send`, {
           method: "POST",
           headers: {
             "Idempotency-Key": idempotencyKey
           },
           body: {
-            channel: target.channel,
-            recipient: target.recipient,
-            message: approvedJob.customerMessage || ""
+            channel: primaryTarget.channel,
+            recipient: primaryTarget.recipient,
+            deliveries: deliveryTargets,
+            message: approvedJob.customerMessage || "",
+            idempotencyKey
           }
         });
       } catch (error) {
@@ -908,28 +915,44 @@ function roundMoney(value) {
   return Math.round(Number(value || 0) * 100) / 100;
 }
 
-function resolveDeliveryTarget(job) {
+function resolveDeliveryTargets(job) {
+  const targets = [];
+
   const phone = sanitizeString(job?.customer?.phone, "");
   if (phone) {
-    return { channel: "sms", recipient: phone };
+    targets.push({ channel: "sms", recipient: phone });
   }
 
   const email = sanitizeString(job?.customer?.email, "");
   if (email) {
-    return { channel: "email", recipient: email };
+    targets.push({ channel: "email", recipient: email });
   }
 
-  throw new ApiError(
-    "Job approved, but no customer phone/email is available for send delivery.",
-    422
-  );
+  if (targets.length === 0) {
+    throw new ApiError(
+      "Job approved, but no customer phone/email is available for send delivery.",
+      422
+    );
+  }
+
+  return targets;
 }
 
-function buildSendIdempotencyKey(job, message) {
+function buildSendIdempotencyKey(job, message, targets = []) {
   const jobId = sanitizeString(job?.id, "job");
   const text = sanitizeString(message, "");
-  const requestId = buildClientRequestId();
-  return `mobile-send-${jobId}-${hashString(`${jobId}|${text}|${requestId}`)}`;
+  const targetSignature = Array.isArray(targets)
+    ? targets
+        .map((target) => {
+          const channel = sanitizeString(target?.channel, "");
+          const recipient = sanitizeString(target?.recipient, "");
+          return channel && recipient ? `${channel}:${recipient}` : "";
+        })
+        .filter(Boolean)
+        .sort()
+        .join("|")
+    : "";
+  return `mobile-send-${jobId}-${hashString(`${jobId}|${text}|${targetSignature}`)}`;
 }
 
 function hashString(value) {

@@ -17,15 +17,28 @@ export function buildDeliveryMetadataView(delivery, customerSignOffInput = null)
   const attempts = Array.isArray(deliverySource?.attempts) ? deliverySource.attempts.filter(Boolean) : [];
   const explicitAttemptCount = toPositiveInteger(deliverySource?.attemptCount);
   const attemptCount = explicitAttemptCount || attempts.length || 0;
+  const targets = normalizeDeliveryTargets(deliverySource?.targets);
   const latestAttempt = attempts.length > 0 ? attempts[attempts.length - 1] : null;
-  const provider = sanitize(latestAttempt?.provider);
-  const lastAttemptAt = sanitize(deliverySource?.lastAttemptAt) || sanitize(latestAttempt?.attemptedAt);
+  const latestTarget = targets.length > 0 ? targets[targets.length - 1] : null;
+  const normalizedTargets = targets.length > 0
+    ? targets
+    : channel !== "unknown" && recipient !== "unknown"
+      ? [{ channel, recipient, status, provider: sanitize(latestAttempt?.provider), lastError: "" }]
+      : [];
+  const targetCount = toPositiveInteger(deliverySource?.targetCount) || normalizedTargets.length || 0;
+  const provider = sanitize(deliverySource?.provider) || sanitize(latestTarget?.provider) || sanitize(latestAttempt?.provider);
+  const lastAttemptAt =
+    sanitize(deliverySource?.lastAttemptAt)
+    || sanitize(latestAttempt?.attemptedAt)
+    || sanitize(latestTarget?.attemptedAt);
 
   return {
     status,
     channel,
     recipient,
     attemptCount,
+    targetCount,
+    targets: normalizedTargets,
     provider,
     idempotencyKey,
     lastAttemptAt: formatIsoTimestamp(lastAttemptAt),
@@ -45,6 +58,39 @@ function toPositiveInteger(value) {
 
 function sanitize(value) {
   return typeof value === "string" ? value.trim() : "";
+}
+
+function normalizeDeliveryTargets(value) {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  const normalized = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") {
+      continue;
+    }
+
+    const channel = sanitize(item.channel);
+    const recipient = sanitize(item.recipient);
+    if (!channel || !recipient) {
+      continue;
+    }
+
+    normalized.push({
+      channel,
+      recipient,
+      status: sanitize(item.status) || "",
+      provider: sanitize(item.provider) || "",
+      providerStatus: sanitize(item.providerStatus) || "",
+      providerMessageId: sanitize(item.providerMessageId) || "",
+      error: sanitize(item.error) || sanitize(item.lastError) || "",
+      idempotencyKey: sanitize(item.idempotencyKey) || "",
+      attemptedAt: sanitize(item.attemptedAt) || ""
+    });
+  }
+
+  return normalized;
 }
 
 function formatIsoTimestamp(value) {

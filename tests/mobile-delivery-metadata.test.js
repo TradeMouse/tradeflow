@@ -53,3 +53,40 @@ test("falls back to attempt-derived fields when top-level values are missing", (
   assert.equal(view.provider, "simulated");
   assert.equal(view.lastAttemptAt, "2026-05-18T01:58:00.000Z");
 });
+
+test("preserves multi-target delivery metadata for rendering", () => {
+  const view = buildDeliveryMetadataView({
+    status: "sent",
+    channel: "multi",
+    recipient: "+15550001234, customer@example.com",
+    targetCount: 2,
+    targets: [
+      {
+        channel: "sms",
+        recipient: "+15550001234",
+        status: "sent",
+        provider: "twilio",
+        attemptedAt: "2026-05-18T01:57:30.000Z"
+      },
+      {
+        channel: "email",
+        recipient: "customer@example.com",
+        status: "sent",
+        provider: "resend",
+        attemptedAt: "2026-05-18T01:57:31.000Z"
+      }
+    ],
+    attempts: [
+      {
+        attemptNumber: 1,
+        provider: "multi"
+      }
+    ]
+  });
+
+  assert.equal(view.channel, "multi");
+  assert.equal(view.targetCount, 2);
+  assert.equal(view.targets.length, 2);
+  assert.equal(view.targets[0].channel, "sms");
+  assert.equal(view.targets[1].channel, "email");
+});

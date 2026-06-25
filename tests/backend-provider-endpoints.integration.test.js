@@ -606,6 +606,84 @@ test("send endpoint persists delivery metadata on the job record", async () => {
   }
 });
 
+test("send endpoint persists multi-target delivery metadata on the job record", async () => {
+  const job = makeJob("job-send-multi-target", {
+    status: "approved",
+    customer: {
+      name: "Jordan Smith",
+      phone: "+15550003333",
+      email: "customer@example.com",
+      address: "10 Oak Street"
+    },
+    tradeType: "estimate",
+    summary: "Completed faucet repair",
+    lineItems: [
+      { description: "Labor", quantity: 1.5, unitPrice: 95, total: 142.5 },
+      { description: "Parts and materials", quantity: 1, unitPrice: 28.5, total: 28.5 }
+    ],
+    recommendedFollowUp: "Check pressure next visit"
+  });
+  const backend = await startBackend({
+    seedJobs: [job],
+    envOverrides: {
+      TRADEFLOW_CUSTOMER_SIGNOFF_PAGE_BASE_URL: "https://customer.tradeflow.test/signoff",
+      TRADEFLOW_CUSTOMER_SIGNOFF_TOKEN_TTL_MS: "60000"
+    }
+  });
+
+  try {
+    const response = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(job.id)}/send`, {
+      method: "POST",
+      headers: {
+        ...authHeaders(),
+        "Idempotency-Key": "send-multi-key-1"
+      },
+      body: JSON.stringify({
+        deliveries: [
+          {
+            channel: "sms",
+            recipient: "+15550003333"
+          },
+          {
+            channel: "email",
+            recipient: "customer@example.com"
+          }
+        ],
+        message: ""
+      })
+    });
+
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.idempotency?.key, "send-multi-key-1");
+    assert.equal(body.delivery?.channel, "multi");
+    assert.equal(body.delivery?.targetCount, 2);
+    assert.equal(Array.isArray(body.delivery?.targets), true);
+    assert.equal(body.delivery?.targets?.length, 2);
+    assert.equal(body.delivery?.targets?.[0]?.channel, "sms");
+    assert.equal(body.delivery?.targets?.[1]?.channel, "email");
+    assert.equal(body.delivery?.attemptCount, 1);
+    assert.equal(body.delivery?.attempts?.length, 1);
+    assert.equal(body.delivery?.attempts?.[0]?.targets?.length, 2);
+    assert.equal(body.job?.customerSignOff?.status, "pending");
+    assert.match(body.job?.customerSignOff?.signOffUrl || "", /^https:\/\/customer\.tradeflow\.test\/signoff\?token=/);
+    assert.equal(body.persistence?.persisted, true);
+
+    const findResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(job.id)}`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(findResponse.status, 200);
+    const findBody = await findResponse.json();
+    assert.equal(findBody.job?.delivery?.channel, "multi");
+    assert.equal(findBody.job?.delivery?.targetCount, 2);
+    assert.equal(findBody.job?.delivery?.targets?.length, 2);
+    assert.equal(findBody.job?.delivery?.attempts?.length, 1);
+  } finally {
+    await backend.stop();
+  }
+});
+
 test("send endpoint falls back to the public signoff page route when no explicit base url is configured", async () => {
   const job = makeJob("job-send-fallback-signoff", {
     status: "approved",

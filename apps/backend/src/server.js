@@ -1495,47 +1495,87 @@ function normalizeDelivery(value) {
 
   const channel = sanitizeString(value.channel, 64);
   const recipient = sanitizeString(value.recipient, 512);
-  if (!channel || !recipient) {
-    return null;
-  }
+  const targets = normalizeDeliveryTargets(value.targets);
 
   const attempts = normalizeDeliveryAttempts(value.attempts);
   const latestAttempt = attempts[attempts.length - 1] || null;
+  const latestTarget = targets[targets.length - 1] || null;
   const firstAttemptAt =
     sanitizeString(value.firstAttemptAt, 64) || sanitizeString(attempts[0]?.attemptedAt, 64) || "";
   const lastAttemptAt =
     sanitizeString(value.lastAttemptAt, 64) ||
     sanitizeString(latestAttempt?.attemptedAt, 64) ||
+    sanitizeString(latestTarget?.attemptedAt, 64) ||
     "";
-  const status = sanitizeString(value.status, 64) || sanitizeString(latestAttempt?.status, 64) || "sent";
+  const normalizedChannel =
+    channel ||
+    summarizeDeliveryChannel(targets) ||
+    sanitizeString(latestAttempt?.channel, 64) ||
+    "";
+  const normalizedRecipient =
+    recipient ||
+    summarizeDeliveryRecipients(targets) ||
+    sanitizeString(latestAttempt?.recipient, 512) ||
+    "";
+  if (!normalizedChannel || !normalizedRecipient) {
+    return null;
+  }
+
+  const status =
+    sanitizeString(value.status, 64)
+    || sanitizeString(latestAttempt?.status, 64)
+    || summarizeDeliveryStatus(targets)
+    || "sent";
   const provider =
     sanitizeString(value.provider, 64)
     || sanitizeString(latestAttempt?.provider, 64)
+    || sanitizeString(latestTarget?.provider, 64)
     || "simulated";
   const providerStatusCode =
     sanitizePositiveInteger(value.providerStatusCode)
     || sanitizePositiveInteger(latestAttempt?.providerStatusCode)
+    || sanitizePositiveInteger(latestTarget?.providerStatusCode)
     || null;
   const providerStatus =
     sanitizeString(value.providerStatus, 64)
     || sanitizeString(latestAttempt?.providerStatus, 64)
+    || sanitizeString(latestTarget?.providerStatus, 64)
     || (status === "failed" ? "failed" : "sent");
   const providerMessageId =
     sanitizeString(value.providerMessageId, 256)
     || sanitizeString(latestAttempt?.providerMessageId, 256)
+    || sanitizeString(latestTarget?.providerMessageId, 256)
     || "";
   const error =
     sanitizeString(value.error, 512)
     || sanitizeString(latestAttempt?.error, 512)
+    || sanitizeString(latestTarget?.error, 512)
     || "";
   const lastError =
     sanitizeString(value.lastError, 512)
     || sanitizeString(latestAttempt?.lastError, 512)
+    || sanitizeString(latestTarget?.lastError, 512)
     || error;
+  const normalizedTargets = targets.length > 0
+    ? targets
+    : [{
+      channel: normalizedChannel,
+      recipient: normalizedRecipient,
+      status,
+      provider,
+      providerStatusCode,
+      providerStatus,
+      providerMessageId,
+      error,
+      lastError,
+      idempotencyKey: sanitizeString(value.idempotencyKey, 256) || "",
+      attemptedAt: lastAttemptAt || firstAttemptAt || ""
+    }];
+  const targetCount = sanitizePositiveInteger(value.targetCount) || normalizedTargets.length || 1;
 
   return {
-    channel,
-    recipient,
+    channel: normalizedChannel,
+    recipient: normalizedRecipient,
     message: sanitizeString(value.message, 4_000) || "",
     status,
     idempotencyKey: sanitizeString(value.idempotencyKey, 256) || "",
@@ -1548,6 +1588,8 @@ function normalizeDelivery(value) {
     providerMessageId,
     error,
     lastError,
+    targetCount,
+    targets: normalizedTargets,
     attempts
   };
 }
@@ -1567,17 +1609,27 @@ function normalizeDeliveryAttempts(value) {
     const attemptId = sanitizeString(item.attemptId, 256);
     const attemptNumber = sanitizePositiveInteger(item.attemptNumber);
     const attemptedAt = sanitizeString(item.attemptedAt, 64);
-    const channel = sanitizeString(item.channel, 64);
-    const recipient = sanitizeString(item.recipient, 512);
-    const status = sanitizeString(item.status, 64) || "sent";
+    const targets = normalizeDeliveryTargets(item.targets);
+    const channel =
+      sanitizeString(item.channel, 64)
+      || summarizeDeliveryChannel(targets)
+      || sanitizeString(targets[0]?.channel, 64);
+    const recipient =
+      sanitizeString(item.recipient, 512)
+      || summarizeDeliveryRecipients(targets)
+      || sanitizeString(targets[0]?.recipient, 512);
+    const status =
+      sanitizeString(item.status, 64)
+      || summarizeDeliveryStatus(targets)
+      || "sent";
 
     if (
       !idempotencyKey ||
       !attemptId ||
       attemptNumber === null ||
       !attemptedAt ||
-      !channel ||
-      !recipient
+      (!channel && targets.length === 0) ||
+      (!recipient && targets.length === 0)
     ) {
       continue;
     }
@@ -1596,11 +1648,97 @@ function normalizeDeliveryAttempts(value) {
       providerStatus: sanitizeString(item.providerStatus, 64) || (status === "failed" ? "failed" : "sent"),
       providerMessageId: sanitizeString(item.providerMessageId, 256) || "",
       error: sanitizeString(item.error, 512) || "",
-      lastError: sanitizeString(item.lastError, 512) || sanitizeString(item.error, 512) || ""
+      lastError: sanitizeString(item.lastError, 512) || sanitizeString(item.error, 512) || "",
+      targetCount: sanitizePositiveInteger(item.targetCount) || targets.length || 0,
+      targets
     });
   }
 
   return normalized;
+}
+
+function normalizeDeliveryTargets(value) {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  const normalized = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") {
+      continue;
+    }
+
+    const channel = sanitizeString(item.channel, 64);
+    const recipient = sanitizeString(item.recipient, 512);
+    if (!channel || !recipient) {
+      continue;
+    }
+
+    const status = sanitizeString(item.status, 64) || "";
+    const provider = sanitizeString(item.provider, 64) || "simulated";
+    const providerStatusCode = sanitizePositiveInteger(item.providerStatusCode) || null;
+    const providerStatus = sanitizeString(item.providerStatus, 64) || (status === "failed" ? "failed" : "sent");
+    const providerMessageId = sanitizeString(item.providerMessageId, 256) || "";
+    const error = sanitizeString(item.error, 512) || "";
+    const lastError = sanitizeString(item.lastError, 512) || error;
+    const attemptedAt = sanitizeString(item.attemptedAt, 64) || "";
+
+    normalized.push({
+      channel,
+      recipient,
+      status,
+      provider,
+      providerStatusCode,
+      providerStatus,
+      providerMessageId,
+      error,
+      lastError,
+      idempotencyKey: sanitizeString(item.idempotencyKey, 256) || "",
+      attemptedAt
+    });
+  }
+
+  return normalized;
+}
+
+function summarizeDeliveryChannel(targets) {
+  if (!Array.isArray(targets) || targets.length === 0) {
+    return "";
+  }
+
+  if (targets.length === 1) {
+    return sanitizeString(targets[0]?.channel, 64);
+  }
+
+  return "multi";
+}
+
+function summarizeDeliveryRecipients(targets) {
+  if (!Array.isArray(targets) || targets.length === 0) {
+    return "";
+  }
+
+  return targets
+    .map((target) => sanitizeString(target?.recipient, 512))
+    .filter(Boolean)
+    .join(", ");
+}
+
+function summarizeDeliveryStatus(targets) {
+  if (!Array.isArray(targets) || targets.length === 0) {
+    return "";
+  }
+
+  const sentCount = targets.filter((target) => sanitizeString(target?.status, 64) === "sent").length;
+  if (sentCount === targets.length) {
+    return "sent";
+  }
+
+  if (sentCount === 0) {
+    return "failed";
+  }
+
+  return "partial";
 }
 
 function sanitizeScheduleDate(value) {

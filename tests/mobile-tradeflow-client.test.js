@@ -229,6 +229,94 @@ test("mobile client approveAndSend uses email delivery when phone is blank", asy
   }
 });
 
+test("mobile client approveAndSend sends both sms and email deliveries when both contacts exist", async () => {
+  const requests = [];
+  const job = makeJob("job-mobile-dual-send", {
+    customer: {
+      name: "Dual Contact Customer",
+      phone: "+15550008888",
+      email: "customer@example.com",
+      address: "42 Service Lane"
+    },
+    customerMessage: "Dual-channel estimate."
+  });
+  const approvedJob = {
+    ...job,
+    status: "approved"
+  };
+
+  const client = createTradeflowClient({
+    baseUrl: "https://backend.test",
+    authToken: "token-mobile",
+    orgId: "org-mobile"
+  });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    requests.push({ url, init });
+    if (url.endsWith(`/api/jobs/${encodeURIComponent(job.id)}`)) {
+      return createJsonResponse(200, { job: approvedJob });
+    }
+
+    if (url.endsWith(`/api/jobs/${encodeURIComponent(job.id)}/send`)) {
+      return createJsonResponse(200, {
+        job: approvedJob,
+        delivery: {
+          channel: "multi",
+          recipient: "+15550008888, customer@example.com",
+          message: approvedJob.customerMessage,
+          status: "sent",
+          attemptCount: 1,
+          targetCount: 2,
+          targets: [
+            {
+              channel: "sms",
+              recipient: "+15550008888",
+              status: "sent",
+              provider: "twilio"
+            },
+            {
+              channel: "email",
+              recipient: "customer@example.com",
+              status: "sent",
+              provider: "resend"
+            }
+          ],
+          attempts: []
+        },
+        idempotency: {
+          key: "server-key",
+          replayed: false
+        }
+      });
+    }
+
+    return createJsonResponse(404, { error: "Not found" });
+  };
+
+  try {
+    const response = await client.approveAndSend(job, approvedJob.customerMessage);
+    assert.equal(response.delivery?.channel, "multi");
+    assert.equal(response.delivery?.targetCount, 2);
+    assert.equal(Array.isArray(response.delivery?.targets), true);
+    assert.equal(response.delivery?.targets?.length, 2);
+
+    const sendRequest = requests.find((entry) => entry.url.endsWith(`/api/jobs/${encodeURIComponent(job.id)}/send`));
+    const sendBody = JSON.parse(sendRequest.init.body || "{}");
+    assert.equal(sendBody.channel, "sms");
+    assert.equal(sendBody.recipient, "+15550008888");
+    assert.equal(Array.isArray(sendBody.deliveries), true);
+    assert.equal(sendBody.deliveries.length, 2);
+    assert.deepEqual(sendBody.deliveries.map((target) => target.channel), ["sms", "email"]);
+    assert.deepEqual(sendBody.deliveries.map((target) => target.recipient), [
+      "+15550008888",
+      "customer@example.com"
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("mobile client exposes approved job when delivery target validation fails", async () => {
   const requests = [];
   const job = makeJob("job-mobile-send-missing-contact", {
