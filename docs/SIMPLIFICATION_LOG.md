@@ -137,7 +137,7 @@ Validation:
 
 ### Step 7 - Backend media route extraction
 
-Status: In Progress
+Status: Done
 
 Changes:
 
@@ -151,6 +151,22 @@ Validation:
 - `npm.cmd run lint` passed.
 - `npm.cmd test -- tests/backend-provider-endpoints.integration.test.js tests/backend-observability.test.js` passed: `64/64`.
 
+### Step 8 - Backend job send/delivery route extraction
+
+Status: Done
+
+Changes:
+
+- Added `apps/backend/src/routes/job-send.js`.
+- Moved `/api/jobs/:id/send` handling out of `apps/backend/src/server.js`.
+- Kept idempotency, public sign-off, persistence, and delivery telemetry behavior unchanged.
+- Fixed initialization order so `publicCustomerSignOff` is created before job-send route wiring.
+
+Validation:
+
+- `npm.cmd run lint` passed.
+- `npm.cmd run test:backend` passed: `105/105`.
+
 ## Current simplification status
 
 Completed and pushed to `origin/main`:
@@ -160,6 +176,9 @@ Completed and pushed to `origin/main`:
 3. Mobile shared utility extraction.
 4. Job List presentational component split.
 5. Backend auth/session helper extraction.
+6. Backend sign-off route split and shared JSON helpers.
+7. Backend media route extraction.
+8. Backend job send/delivery route extraction.
 
 These changes reduce duplication and large-file pressure while preserving current app behavior and release direction.
 
@@ -172,7 +191,7 @@ Active follow-on work should stay small, test-backed, and behavior-preserving:
 3. Consolidate additional exact-match backend/web JSON and sanitization helpers only where semantics match.
 4. Keep historical docs in `docs/archive/` or `docs/evidence/` instead of growing active runbooks.
 
-Backend route extraction is currently focused on media handlers after the public sign-off and auth/session splits.
+Backend route extraction is currently focused on keeping large route handlers split out of `apps/backend/src/server.js`.
 
 ## Recommended next candidates
 
@@ -183,4 +202,4 @@ Future simplification should continue in small, test-backed slices:
 3. Consolidate additional exact-match backend/web JSON and sanitization helpers only where semantics match.
 4. Keep historical docs in `docs/archive/` or `docs/evidence/` instead of growing active runbooks.
 
-The next backend candidate after media should be the remaining job send/delivery handler if the current simplification pass continues.
+The next backend candidate should be the next remaining route or helper cluster still embedded in `apps/backend/src/server.js` if the current simplification pass continues.
