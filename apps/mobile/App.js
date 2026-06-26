@@ -6,7 +6,9 @@ import { buildQuickDraftJob } from "./src/jobs/create-job-draft";
 import { BackendConfigScreen } from "./src/screens/backend-config-screen";
 import { JobDetailScreen } from "./src/screens/job-detail-screen";
 import { JobListScreen } from "./src/screens/job-list-screen";
+import { ProductOnboardingScreen } from "./src/screens/product-onboarding-screen";
 import { loadBackendConfig, resolveAuthToken, saveBackendConfig } from "./src/storage/backend-config-store";
+import { completeProductOnboarding, loadProductOnboardingState } from "./src/storage/product-onboarding-store";
 import { classifyOfflineSyncError, createOfflineOperationQueue } from "./src/sync/offline-operation-queue";
 import { initializeCrashReporting } from "./src/telemetry/crash-reporting";
 import { logUiError, toUserFacingErrorMessage } from "./src/ui/user-facing-error";
@@ -15,6 +17,7 @@ import { normalizeSessionAuth, sessionAuthEquals } from "./src/utils/session-aut
 
 const SCREEN = Object.freeze({
   CONFIG: "config",
+  ONBOARDING: "onboarding",
   JOBS: "jobs",
   DETAIL: "detail"
 });
@@ -33,6 +36,8 @@ export default function App() {
   const [screen, setScreen] = useState(SCREEN.JOBS);
   const [bootstrapping, setBootstrapping] = useState(true);
   const [savingConfig, setSavingConfig] = useState(false);
+  const [productOnboardingComplete, setProductOnboardingComplete] = useState(false);
+  const [productOnboardingSaving, setProductOnboardingSaving] = useState(false);
   const [backendConfig, setBackendConfig] = useState(null);
   const [jobs, setJobs] = useState([]);
   const [jobsLoading, setJobsLoading] = useState(false);
@@ -91,6 +96,11 @@ export default function App() {
       }
       return nextScreen;
     });
+  }, []);
+
+  const replaceScreen = useCallback((nextScreen) => {
+    screenHistoryRef.current = [];
+    setScreen(nextScreen);
   }, []);
 
   const goBackWithinApp = useCallback(() => {
@@ -153,7 +163,10 @@ export default function App() {
     let active = true;
 
     (async () => {
-      const config = await loadBackendConfig();
+      const [config, onboardingState] = await Promise.all([
+        loadBackendConfig(),
+        loadProductOnboardingState(AsyncStorage)
+      ]);
       if (!active) {
         return;
       }
@@ -165,8 +178,11 @@ export default function App() {
 
       backendConfigRef.current = config;
       setBackendConfig(config);
+      setProductOnboardingComplete(onboardingState.completed);
       if (!hasUsableAuth(config)) {
-        navigateTo(SCREEN.CONFIG);
+        replaceScreen(SCREEN.CONFIG);
+      } else if (!onboardingState.completed) {
+        replaceScreen(SCREEN.ONBOARDING);
       }
       setBootstrapping(false);
     })();
@@ -174,7 +190,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [navigateTo, syncOfflineQueueContext]);
+  }, [replaceScreen, syncOfflineQueueContext]);
 
   const upsertJobInState = useCallback((job) => {
     if (!job || !job.id) {
@@ -623,11 +639,11 @@ export default function App() {
       await syncOfflineQueueContext(saved);
       backendConfigRef.current = saved;
       setBackendConfig(saved);
-      navigateTo(SCREEN.JOBS);
+      replaceScreen(!productOnboardingComplete && hasUsableAuth(saved) ? SCREEN.ONBOARDING : SCREEN.JOBS);
     } finally {
       setSavingConfig(false);
     }
-  }, [navigateTo, syncOfflineQueueContext]);
+  }, [productOnboardingComplete, replaceScreen, syncOfflineQueueContext]);
 
   const handleValidateConnection = useCallback(async (value) => {
     try {
@@ -700,10 +716,19 @@ export default function App() {
     return { ok: true };
   }, [backendConfig, navigateTo, syncOfflineQueueContext]);
 
-  const createDraftJob = useCallback(async (jobDraft, context = "create_job") => {
+  const createDraftJob = useCallback(async (jobDraft, context = "create_job", { replace = false } = {}) => {
     if (!client) {
       return false;
     }
+
+    const openDetailScreen = () => {
+      if (replace) {
+        replaceScreen(SCREEN.DETAIL);
+        return;
+      }
+
+      navigateTo(SCREEN.DETAIL);
+    };
 
     setCreatingJob(true);
     setJobsError("");
@@ -720,7 +745,7 @@ export default function App() {
       setCaptureStatusText("");
       setCaptureResultText("");
       setCaptureReviewState(null);
-      navigateTo(SCREEN.DETAIL);
+      openDetailScreen();
       return true;
     } catch (error) {
       logUiError(context, error);
@@ -738,7 +763,7 @@ export default function App() {
         setCaptureStatusText("");
         setCaptureResultText(queueMessage);
         setJobsError(queueMessage);
-        navigateTo(SCREEN.DETAIL);
+        openDetailScreen();
         Alert.alert("Create Job", queueMessage);
         return true;
       }
@@ -752,7 +777,7 @@ export default function App() {
         setCaptureReviewState(null);
         setDetailError(queueMessage);
         setJobsError(queueMessage);
-        navigateTo(SCREEN.DETAIL);
+        openDetailScreen();
         Alert.alert("Create Job", queueMessage);
         return true;
       }
@@ -764,21 +789,45 @@ export default function App() {
     } finally {
       setCreatingJob(false);
     }
-  }, [client, navigateTo, queueOperationFromFailure, upsertJobInState]);
+  }, [client, navigateTo, queueOperationFromFailure, replaceScreen, upsertJobInState]);
 
   const defaultLaborRate = backendConfig?.defaultLaborRate;
 
-  const handleCreateQuickDraft = useCallback(() => {
+  const handleCreateQuickDraft = useCallback((options) => {
     const draft = buildQuickDraftJob({
       defaultLaborRate
     });
-    return createDraftJob(draft, "create_job_quick");
+    return createDraftJob(draft, "create_job_quick", options);
   }, [createDraftJob, defaultLaborRate]);
 
   const handleStartCreateJob = useCallback(() => {
     setJobsError("");
     return handleCreateQuickDraft();
   }, [handleCreateQuickDraft]);
+
+  const markProductOnboardingComplete = useCallback(async ({ skipped = false } = {}) => {
+    setProductOnboardingSaving(true);
+    try {
+      const nextState = await completeProductOnboarding(AsyncStorage, { skipped });
+      setProductOnboardingComplete(nextState.completed);
+      return nextState;
+    } finally {
+      setProductOnboardingSaving(false);
+    }
+  }, []);
+
+  const handleSkipProductOnboarding = useCallback(async () => {
+    await markProductOnboardingComplete({ skipped: true });
+    replaceScreen(SCREEN.JOBS);
+  }, [markProductOnboardingComplete, replaceScreen]);
+
+  const handleStartFirstJobFromOnboarding = useCallback(async () => {
+    await markProductOnboardingComplete();
+    const created = await handleCreateQuickDraft({ replace: true });
+    if (!created) {
+      replaceScreen(SCREEN.JOBS);
+    }
+  }, [handleCreateQuickDraft, markProductOnboardingComplete, replaceScreen]);
 
   const selectedJobQueueStatus = useMemo(
     () => buildJobQueueStatus(offlineQueueSnapshot, selectedJob?.id),
@@ -803,6 +852,16 @@ export default function App() {
         onValidateConnection={handleValidateConnection}
         onSave={handleSaveConfig}
         saving={savingConfig}
+      />
+    );
+  }
+
+  if (screen === SCREEN.ONBOARDING) {
+    return (
+      <ProductOnboardingScreen
+        saving={productOnboardingSaving || creatingJob}
+        onSkip={handleSkipProductOnboarding}
+        onStartFirstJob={handleStartFirstJobFromOnboarding}
       />
     );
   }
