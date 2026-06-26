@@ -719,6 +719,16 @@ test("send endpoint falls back to the public signoff page route when no explicit
       new URL(body.job?.customerSignOff?.signOffUrl || "").searchParams.get("api"),
       `${backend.baseUrl}/api/customer-signoffs`
     );
+
+    const pageResponse = await fetch(body.job?.customerSignOff?.signOffUrl || "");
+    assert.equal(pageResponse.status, 200);
+    assert.match(pageResponse.headers.get("content-type") || "", /text\/html/);
+    assert.match(await pageResponse.text(), /Review and approve the estimate/);
+
+    const scriptResponse = await fetch(`${backend.baseUrl}/src/signoff.js`);
+    assert.equal(scriptResponse.status, 200);
+    assert.match(scriptResponse.headers.get("content-type") || "", /javascript/);
+    assert.match(await scriptResponse.text(), /api\/customer-signoffs/);
   } finally {
     await backend.stop();
   }
@@ -985,6 +995,61 @@ test("public customer sign-off query route supports customer-page lookup and app
     assert.equal(findBody.job?.customerSignOff?.approvalNote, "Looks good to me");
     assert.equal(findBody.job?.customerSignOff?.approvedByName, "Jordan Lee");
     assert.equal(findBody.job?.delivery?.message, "");
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("public customer sign-off query route accepts legacy note payload from customer page", async () => {
+  const job = makeJob("job-public-signoff-note", {
+    status: "approved",
+    customer: { name: "Jordan Lee", phone: "555-0102", address: "12 Maple Road" },
+    tradeType: "estimate",
+    summary: "Replace the faucet cartridge",
+    lineItems: [
+      { description: "Cartridge", quantity: 1, unitPrice: 45, total: 45 }
+    ]
+  });
+  const backend = await startBackend({
+    seedJobs: [job],
+    envOverrides: {
+      TRADEFLOW_CUSTOMER_SIGNOFF_TOKEN_TTL_MS: "60000"
+    }
+  });
+
+  try {
+    const sendResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(job.id)}/send`, {
+      method: "POST",
+      headers: {
+        ...authHeaders(),
+        "Idempotency-Key": "public-signoff-note-key"
+      },
+      body: JSON.stringify({
+        channel: "sms",
+        recipient: "+15550005555",
+        message: ""
+      })
+    });
+    assert.equal(sendResponse.status, 200);
+    const sendBody = await sendResponse.json();
+    const token = extractCustomerSignOffToken(sendBody.job?.customerSignOff?.signOffUrl || "");
+
+    const approvalResponse = await fetch(
+      `${backend.baseUrl}/api/customer-signoffs?token=${encodeURIComponent(token)}`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          note: "Customer page note"
+        })
+      }
+    );
+    assert.equal(approvalResponse.status, 200);
+    const approvalBody = await approvalResponse.json();
+    assert.equal(approvalBody.customerSignOff?.note, "Customer page note");
+    assert.equal(approvalBody.customerSignOff?.approvalNote, "Customer page note");
   } finally {
     await backend.stop();
   }

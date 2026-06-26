@@ -24,6 +24,27 @@ import {
 const DEFAULT_PORT = 4180;
 const moduleDirectory = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_DATA_FILE = resolve(moduleDirectory, "../data/jobs.json");
+const CUSTOMER_SIGNOFF_PAGE_PATH = resolve(moduleDirectory, "../../web/signoff.html");
+const CUSTOMER_SIGNOFF_ASSET_ROUTES = Object.freeze({
+  "/src/signoff.css": {
+    path: resolve(moduleDirectory, "../../web/src/signoff.css"),
+    contentType: "text/css; charset=utf-8"
+  },
+  "/src/signoff.js": {
+    path: resolve(moduleDirectory, "../../web/src/signoff.js"),
+    contentType: "text/javascript; charset=utf-8"
+  },
+  "/src/utils/sanitize.js": {
+    path: resolve(moduleDirectory, "../../web/src/utils/sanitize.js"),
+    contentType: "text/javascript; charset=utf-8"
+  }
+});
+const CUSTOMER_SIGNOFF_DOCUMENT_ROUTES = new Set([
+  "/signoff",
+  "/signoff.html",
+  "/customer-signoff",
+  "/customer-signoff.html"
+]);
 const STATUS_SEQUENCE = Object.freeze([
   "draft",
   "recording_added",
@@ -226,6 +247,29 @@ const server = createServer(async (request, response) => {
         providerReadiness,
         deliveryReadiness
       });
+      return;
+    }
+
+    if (CUSTOMER_SIGNOFF_DOCUMENT_ROUTES.has(url.pathname)) {
+      if (request.method !== "GET") {
+        writeJson(response, 405, { error: "Method not allowed" });
+        return;
+      }
+
+      await serveStaticFile(response, {
+        path: CUSTOMER_SIGNOFF_PAGE_PATH,
+        contentType: "text/html; charset=utf-8"
+      });
+      return;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(CUSTOMER_SIGNOFF_ASSET_ROUTES, url.pathname)) {
+      if (request.method !== "GET") {
+        writeJson(response, 405, { error: "Method not allowed" });
+        return;
+      }
+
+      await serveStaticFile(response, CUSTOMER_SIGNOFF_ASSET_ROUTES[url.pathname]);
       return;
     }
 
@@ -1981,6 +2025,16 @@ function setCorsHeaders(response, pathname = "") {
     "Access-Control-Expose-Headers",
     "x-tradeflow-request-id, x-tradeflow-client-request-id"
   );
+}
+
+async function serveStaticFile(response, { path, contentType }) {
+  const content = await readFile(path);
+  response.writeHead(200, {
+    "Content-Type": contentType,
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff"
+  });
+  response.end(content);
 }
 
 function writeJson(response, statusCode, payload) {

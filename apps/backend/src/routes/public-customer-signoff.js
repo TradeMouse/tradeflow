@@ -264,7 +264,7 @@ export function createPublicCustomerSignOffSupport({
       || sanitizeString(payload?.name, 128)
       || sanitizeString(lookupResult.job.customer?.name, 128)
       || "Customer";
-    const approvalNote = sanitizeString(payload?.approvalNote, 2_000) || "";
+    const approvalNote = sanitizeString(payload?.approvalNote, 2_000) || sanitizeString(payload?.note, 2_000) || "";
     const nextCustomerSignOff = {
       ...customerSignOff,
       status: "approved",

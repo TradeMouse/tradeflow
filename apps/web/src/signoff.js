@@ -28,15 +28,15 @@ async function bootstrap() {
   const token = sanitizeString(params.get("token"));
   const rawApi = sanitizeString(params.get("api"));
 
-  if (!token || !rawApi) {
+  if (!token) {
     showLoading(false);
-    showError("Missing token or api query parameter.");
+    showError("Missing token query parameter.");
     return;
   }
 
   try {
     state.token = token;
-    state.apiUrl = resolveApiUrl(rawApi);
+    state.apiUrl = resolveApiUrl(rawApi || "/api/customer-signoffs");
     setBusy(false);
     showLoading(true);
 
@@ -91,6 +91,7 @@ async function handleApproveSubmit(event) {
     };
 
     if (note) {
+      body.approvalNote = note;
       body.note = note;
     }
 

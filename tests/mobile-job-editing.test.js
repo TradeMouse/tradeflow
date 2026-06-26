@@ -76,6 +76,7 @@ test("buildEditableJobUpdate saves edited core fields and recomputes line totals
     customerMessage: "Estimate ready.",
     lineItems: [
       {
+        _editKey: "line-item-local-1",
         description: "Repair labor",
         quantity: "2",
         unitPrice: "125.5"

@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
+  KeyboardAvoidingView,
   Linking,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -119,7 +121,8 @@ export function JobDetailScreen({
   workflowState,
   onClearCaptureReview
 }) {
-  const [editForm, setEditForm] = useState(() => createEditableJobForm(job));
+  const lineItemKeySequenceRef = useRef(0);
+  const [editForm, setEditForm] = useState(() => createEditableJobFormWithLineItemKeys(job));
   const [recordingBusy, setRecordingBusy] = useState(false);
   const [captureBusy, setCaptureBusy] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
@@ -135,7 +138,7 @@ export function JobDetailScreen({
   const resolvedPageWidth = pagerWidth || Math.max(windowWidth - 32, 1);
 
   useEffect(() => {
-    setEditForm(createEditableJobForm(job));
+    setEditForm(createEditableJobFormWithLineItemKeys(job));
   }, [job]);
 
   useEffect(() => {
@@ -275,11 +278,7 @@ export function JobDetailScreen({
       ...current,
       lineItems: [
         ...current.lineItems,
-        {
-          description: "",
-          quantity: "1",
-          unitPrice: "0"
-        }
+        createBlankLineItemForm()
       ]
     }));
   }
@@ -315,6 +314,39 @@ export function JobDetailScreen({
     const nextIndex = Math.round(offsetX / resolvedPageWidth);
     const normalizedIndex = Math.max(0, Math.min(nextIndex, sectionPageCount - 1));
     setActiveSectionIndex(normalizedIndex);
+  }
+
+  function createEditableJobFormWithLineItemKeys(sourceJob) {
+    const form = createEditableJobForm(sourceJob);
+    return {
+      ...form,
+      lineItems: form.lineItems.map((item) => ensureLineItemEditKey(item))
+    };
+  }
+
+  function ensureLineItemEditKey(item) {
+    if (sanitizeString(item?._editKey, "")) {
+      return item;
+    }
+
+    return {
+      ...item,
+      _editKey: createLineItemEditKey()
+    };
+  }
+
+  function createBlankLineItemForm() {
+    return {
+      _editKey: createLineItemEditKey(),
+      description: "",
+      quantity: "1",
+      unitPrice: "0"
+    };
+  }
+
+  function createLineItemEditKey() {
+    lineItemKeySequenceRef.current += 1;
+    return `line-item-${lineItemKeySequenceRef.current}`;
   }
 
   async function handleVendorPricingLookup(lineItem) {
@@ -538,8 +570,17 @@ export function JobDetailScreen({
   }
 
   return (
-    <View style={styles.screen}>
-      <ScrollView contentContainerStyle={styles.screenContent} showsVerticalScrollIndicator={false}>
+    <KeyboardAvoidingView
+      behavior={Platform.OS === "ios" ? "padding" : "height"}
+      keyboardVerticalOffset={Platform.OS === "ios" ? 24 : 0}
+      style={styles.screen}
+    >
+      <ScrollView
+        contentContainerStyle={styles.screenContent}
+        keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
         <JobDetailHeroPanel
           customerTitle={editForm.customerName || (isPlaceholderCustomerName(job.customer?.name) ? "New customer" : "Customer")}
           tradeTypeLabel={editableJob.tradeType || "General service"}
@@ -584,6 +625,8 @@ export function JobDetailScreen({
             pagingEnabled
             decelerationRate="fast"
             onMomentumScrollEnd={handlePagerMomentumEnd}
+            keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+            keyboardShouldPersistTaps="handled"
             showsHorizontalScrollIndicator={false}
             style={styles.pager}
           >
@@ -809,7 +852,7 @@ export function JobDetailScreen({
                 ) : (
                   <View>
                     {editForm.lineItems.map((item, index) => (
-                      <View key={`${item.description || "line"}-${index}`} style={styles.lineItemRow}>
+                      <View key={item._editKey || `line-item-${index}`} style={styles.lineItemRow}>
                         <TextInput
                           onChangeText={(value) => updateLineItem(index, "description", value)}
                           placeholder="Description"
@@ -898,7 +941,7 @@ export function JobDetailScreen({
           </ScrollView>
         </View>
       </ScrollView>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -1062,7 +1105,7 @@ const styles = StyleSheet.create({
     paddingBottom: 0
   },
   screenContent: {
-    paddingBottom: 28
+    paddingBottom: 96
   },
   jumpBarCard: {
     backgroundColor: COLORS.panel,
