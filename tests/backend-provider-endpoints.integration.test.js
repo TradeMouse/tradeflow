@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,6 +27,42 @@ function makeSentDelivery(recipient = "+15550006666") {
     providerMessageId: "sim_old_revision_delivery",
     firstAttemptAt: "2026-05-14T00:00:00.000Z",
     lastAttemptAt: "2026-05-14T00:00:00.000Z"
+  };
+}
+
+async function startTwilioCaptureServer() {
+  const requests = [];
+  const server = createServer((request, response) => {
+    const chunks = [];
+    request.on("data", (chunk) => {
+      chunks.push(chunk);
+    });
+    request.on("end", () => {
+      requests.push({
+        method: request.method,
+        url: request.url,
+        body: Buffer.concat(chunks).toString("utf8")
+      });
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(JSON.stringify({ sid: "SM_CAPTURED_BY_TEST", status: "queued" }));
+    });
+  });
+
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      server.off("error", reject);
+      resolve();
+    });
+  });
+
+  const address = server.address();
+  const port = typeof address === "object" && address ? address.port : 0;
+
+  return {
+    url: `http://127.0.0.1:${port}/2010-04-01/Accounts/AC1234567890/Messages.json`,
+    requests,
+    close: () => new Promise((resolve) => server.close(resolve))
   };
 }
 
@@ -533,6 +570,69 @@ test("send endpoint rejects send attempts for jobs that are not approved", async
     assert.equal(findBody.job?.delivery, null);
   } finally {
     await backend.stop();
+  }
+});
+
+test("send endpoint blocks before provider delivery when strict persistence is degraded", async () => {
+  const tempDir = await mkdtemp(join(tmpdir(), "tradeflow-backend-test-"));
+  const twilio = await startTwilioCaptureServer();
+  const job = makeJob("job-send-persistence-degraded", {
+    status: "approved",
+    customer: { name: "Alex Rivera", phone: "+15550006666", address: "10 Oak Street" },
+    tradeType: "estimate",
+    summary: "Ready to send",
+    lineItems: [{ description: "Labor", quantity: 1, unitPrice: 95, total: 95 }]
+  });
+  const backend = await startBackend({
+    workspace: {
+      tempDir,
+      dataFile: join(tempDir, "jobs.json")
+    },
+    seedJobs: [job],
+    envOverrides: {
+      TRADEFLOW_BACKEND_PERSISTENCE_STRICT_MODE: "true",
+      TRADEFLOW_BACKEND_STORAGE_MODE: "journal",
+      TRADEFLOW_BACKEND_STORAGE_LOG_FILE: tempDir,
+      TRADEFLOW_SMS_TWILIO_ACCOUNT_SID: "AC1234567890",
+      TRADEFLOW_SMS_TWILIO_AUTH_TOKEN: "twilio-secret",
+      TRADEFLOW_SMS_TWILIO_FROM_NUMBER: "+15551234567",
+      TRADEFLOW_SMS_TWILIO_URL: twilio.url
+    }
+  });
+
+  try {
+    const listResponse = await fetch(`${backend.baseUrl}/api/jobs`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(listResponse.status, 200);
+    const listBody = await listResponse.json();
+    assert.equal(listBody.jobs?.[0]?.id, job.id);
+    assert.equal(listBody.persistence?.persisted, false);
+    assert.equal(listBody.persistence?.reason, "file_read_failed");
+
+    const response = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(job.id)}/send`, {
+      method: "POST",
+      headers: {
+        ...authHeaders(),
+        "Idempotency-Key": "degraded-persistence-send-key"
+      },
+      body: JSON.stringify({
+        channel: "sms",
+        recipient: "+15550006666",
+        message: "Estimate ready."
+      })
+    });
+
+    assert.equal(response.status, 503);
+    const body = await response.json();
+    assert.match(body.error, /blocked before delivery/i);
+    assert.equal(body.persistence?.persisted, false);
+    assert.equal(body.persistence?.reason, "file_read_failed");
+    assert.equal(twilio.requests.length, 0);
+  } finally {
+    await backend.stop();
+    await twilio.close();
   }
 });
 

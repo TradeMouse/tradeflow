@@ -187,6 +187,7 @@ const jobSendRoutes = createJobSendRouteSupport({
   observability,
   sanitizeProviderMetricReason,
   normalizeDelivery,
+  persistenceStrictMode,
   tokenMap,
   sessionStore
 });

@@ -14,6 +14,7 @@ export function createJobSendRouteSupport({
   observability,
   sanitizeProviderMetricReason,
   normalizeDelivery,
+  persistenceStrictMode = false,
   tokenMap,
   sessionStore
 } = {}) {
@@ -76,6 +77,23 @@ export function createJobSendRouteSupport({
     if (lookupResult.job.status !== "approved") {
       writeJson(response, 409, {
         error: `Job must be approved before send (current status: ${lookupResult.job.status})`,
+        persistence: lookupResult.persistence
+      });
+      return;
+    }
+
+    if (persistenceStrictMode && lookupResult.persistence?.persisted === false) {
+      observability.recordSendCall({ success: false, replayed: false });
+      observability.log("warn", "send_delivery_persist_failed", {
+        requestId: requestContext?.requestId || "",
+        orgId: orgResolution.orgId,
+        jobId,
+        reason: sanitizeProviderMetricReason(lookupResult.persistence?.reason || "persistence_degraded"),
+        statusCode: 503
+      });
+
+      writeJson(response, 503, {
+        error: "Persistent job storage is degraded; send blocked before delivery.",
         persistence: lookupResult.persistence
       });
       return;

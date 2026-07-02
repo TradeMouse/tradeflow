@@ -12,7 +12,7 @@ services:
     volumes:
       - ${TRADEFLOW_DATA_DIR:-/var/lib/tradeflow}:/var/lib/tradeflow
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4180/health').then((res) => process.exit(res.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4180/health/ready').then((res) => process.exit(res.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 10s
       timeout: 5s
       retries: 12
