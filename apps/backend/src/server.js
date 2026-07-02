@@ -857,7 +857,8 @@ class FileBackedJobStore {
       this.#lastPersistence = createPersistenceStatus({
         attempted: true,
         persisted: false,
-        reason: "file_read_failed"
+        reason: "snapshot_file_read_failed",
+        detail: formatFilesystemErrorDetail(error)
       });
     } finally {
       this.#loaded = true;
@@ -900,7 +901,7 @@ class FileBackedJobStore {
           persisted: true,
           reason: "durable"
         });
-      } catch {
+      } catch (error) {
         try {
           await unlink(temporaryPath);
         } catch {
@@ -909,7 +910,8 @@ class FileBackedJobStore {
         return createPersistenceStatus({
           attempted: true,
           persisted: false,
-          reason: "file_write_failed"
+          reason: "file_write_failed",
+          detail: formatFilesystemErrorDetail(error)
         });
       }
     });
@@ -1963,14 +1965,21 @@ function isValidStatusTransition(previousStatus, nextStatus) {
   return nextIndex === previousIndex + 1;
 }
 
-function createPersistenceStatus({ attempted, persisted, reason }) {
-  return {
+function createPersistenceStatus({ attempted, persisted, reason, detail }) {
+  const status = {
     attempted: Boolean(attempted),
     persisted: Boolean(persisted),
     degraded: !persisted,
     reason: sanitizeString(reason, 128) || "unknown",
     updatedAt: new Date().toISOString()
   };
+
+  const sanitizedDetail = sanitizeString(detail, 128);
+  if (sanitizedDetail) {
+    status.detail = sanitizedDetail;
+  }
+
+  return status;
 }
 
 function recordKey(orgId, id) {
@@ -2035,6 +2044,20 @@ function setCorsHeaders(response, pathname = "") {
     "Access-Control-Expose-Headers",
     "x-tradeflow-request-id, x-tradeflow-client-request-id"
   );
+}
+
+function formatFilesystemErrorDetail(error) {
+  if (!error || typeof error !== "object") {
+    return "";
+  }
+
+  const code = sanitizeString(error.code, 48);
+  const syscall = sanitizeString(error.syscall, 48);
+  const parts = [code, syscall]
+    .filter(Boolean)
+    .map((part) => part.replace(/[^a-z0-9_:-]/gi, "").slice(0, 48));
+
+  return parts.join(":").slice(0, 128);
 }
 
 async function serveStaticFile(response, { path, contentType }) {

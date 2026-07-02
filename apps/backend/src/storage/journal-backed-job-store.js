@@ -346,7 +346,8 @@ export class JournalBackedJobStore {
         status: this.#createPersistenceStatus({
           attempted: true,
           persisted: false,
-          reason: "file_read_failed"
+          reason: "snapshot_file_read_failed",
+          detail: formatFilesystemErrorDetail(error)
         })
       };
     }
@@ -432,7 +433,8 @@ export class JournalBackedJobStore {
         status: this.#createPersistenceStatus({
           attempted: true,
           persisted: false,
-          reason: "file_read_failed"
+          reason: "wal_file_read_failed",
+          detail: formatFilesystemErrorDetail(error)
         })
       };
     }
@@ -592,4 +594,22 @@ function normalizeLookupTokenHash(value) {
   }
 
   return null;
+}
+
+function formatFilesystemErrorDetail(error) {
+  if (!error || typeof error !== "object") {
+    return "";
+  }
+
+  const code = sanitizeDiagnosticPart(error.code);
+  const syscall = sanitizeDiagnosticPart(error.syscall);
+  return [code, syscall].filter(Boolean).join(":").slice(0, 128);
+}
+
+function sanitizeDiagnosticPart(value) {
+  if (typeof value !== "string") {
+    return "";
+  }
+
+  return value.replace(/[^a-z0-9_:-]/gi, "").slice(0, 48);
 }

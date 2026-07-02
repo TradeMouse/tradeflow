@@ -233,9 +233,10 @@ $metrics.metrics.http.'POST /api/providers/extract' | ConvertTo-Json -Depth 8
 - `GET /health/ready` returns `503` with `persistenceStrictMode=true` and `persistence.persisted=false`.
 - `GET /health` shows `persistence.degraded=true` and `persistence.reason` like:
   - `file_write_failed`
-  - `file_read_failed`
+  - `snapshot_file_read_failed` / `wal_file_read_failed`
   - `corrupt_store_recovered` / `corrupt_store_unrecoverable`
   - `wal_tail_corrupt_recovered` / `wal_tail_corrupt_unrecoverable`
+- Read/write failures may include `persistence.detail` with a sanitized filesystem code such as `EACCES:open`, `EISDIR:read`, or `ENOTDIR:open`.
 - Write paths return `503` with error `Durable persistence required in strict mode (...)`.
 
 ### Triage commands

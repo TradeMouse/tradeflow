@@ -609,7 +609,9 @@ test("send endpoint blocks before provider delivery when strict persistence is d
     const listBody = await listResponse.json();
     assert.equal(listBody.jobs?.[0]?.id, job.id);
     assert.equal(listBody.persistence?.persisted, false);
-    assert.equal(listBody.persistence?.reason, "file_read_failed");
+    assert.equal(listBody.persistence?.reason, "wal_file_read_failed");
+    assert.equal(typeof listBody.persistence?.detail, "string");
+    assert.equal(listBody.persistence.detail.length > 0, true);
 
     const response = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(job.id)}/send`, {
       method: "POST",
@@ -628,7 +630,9 @@ test("send endpoint blocks before provider delivery when strict persistence is d
     const body = await response.json();
     assert.match(body.error, /blocked before delivery/i);
     assert.equal(body.persistence?.persisted, false);
-    assert.equal(body.persistence?.reason, "file_read_failed");
+    assert.equal(body.persistence?.reason, "wal_file_read_failed");
+    assert.equal(typeof body.persistence?.detail, "string");
+    assert.equal(body.persistence.detail.length > 0, true);
     assert.equal(twilio.requests.length, 0);
   } finally {
     await backend.stop();
@@ -2421,6 +2425,33 @@ test("strict persistence mode reports not ready on /health/ready when persistenc
     const healthBody = await healthResponse.json();
     assert.equal(healthBody.ok, true);
     assert.equal(healthBody.persistenceStrictMode, true);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("strict persistence readiness reports snapshot read diagnostics", async () => {
+  const tempDir = await mkdtemp(join(tmpdir(), "tradeflow-backend-test-"));
+  const backend = await startBackend({
+    workspace: {
+      tempDir,
+      dataFile: tempDir
+    },
+    initializeDataFile: false,
+    envOverrides: {
+      TRADEFLOW_BACKEND_PERSISTENCE_STRICT_MODE: "true"
+    }
+  });
+
+  try {
+    const readyResponse = await fetch(`${backend.baseUrl}/health/ready`);
+    assert.equal(readyResponse.status, 503);
+    const readyBody = await readyResponse.json();
+    assert.equal(readyBody.ready, false);
+    assert.equal(readyBody.persistence?.persisted, false);
+    assert.equal(readyBody.persistence?.reason, "snapshot_file_read_failed");
+    assert.equal(typeof readyBody.persistence?.detail, "string");
+    assert.equal(readyBody.persistence.detail.length > 0, true);
   } finally {
     await backend.stop();
   }
