@@ -59,6 +59,72 @@ if [[ ! -f "${ENV_FILE}" ]]; then
   exit 1
 fi
 
+read_env_value() {
+  local key="$1"
+  local raw
+  raw="$(grep -E "^${key}=" "${ENV_FILE}" | tail -n 1 | cut -d '=' -f 2- || true)"
+  raw="${raw%%#*}"
+  raw="${raw%\"}"
+  raw="${raw#\"}"
+  raw="${raw%\'}"
+  raw="${raw#\'}"
+  printf '%s' "${raw}"
+}
+
+ensure_host_directory() {
+  local directory="$1"
+  local label="$2"
+
+  if [[ -z "${directory}" ]]; then
+    echo "${label} resolved to an empty path." >&2
+    exit 1
+  fi
+
+  if [[ "${directory}" != /* ]]; then
+    echo "${label} must be an absolute host path; got ${directory}." >&2
+    exit 1
+  fi
+
+  if [[ ! -d "${directory}" ]]; then
+    if ! mkdir -p "${directory}" 2>/dev/null; then
+      if command -v sudo >/dev/null 2>&1 && sudo -n mkdir -p "${directory}"; then
+        :
+      else
+        echo "Could not create ${label} at ${directory}." >&2
+        echo "Run: sudo mkdir -p ${directory}" >&2
+        exit 1
+      fi
+    fi
+  fi
+
+  if [[ ! -w "${directory}" ]] && command -v sudo >/dev/null 2>&1; then
+    sudo -n chown -R 1000:1000 "${directory}" >/dev/null 2>&1 || true
+  fi
+}
+
+DATA_DIR="${TRADEFLOW_DATA_DIR:-$(read_env_value TRADEFLOW_DATA_DIR)}"
+DATA_DIR="${DATA_DIR:-/var/lib/tradeflow}"
+DATA_FILE="${TRADEFLOW_BACKEND_DATA_FILE:-$(read_env_value TRADEFLOW_BACKEND_DATA_FILE)}"
+DATA_FILE="${DATA_FILE:-${DATA_DIR%/}/jobs.json}"
+STORAGE_LOG_FILE="${TRADEFLOW_BACKEND_STORAGE_LOG_FILE:-$(read_env_value TRADEFLOW_BACKEND_STORAGE_LOG_FILE)}"
+STORAGE_LOG_FILE="${STORAGE_LOG_FILE:-${DATA_FILE}.wal.jsonl}"
+
+if [[ "${DATA_FILE}" == "${DATA_DIR}" ]] || [[ -d "${DATA_FILE}" ]]; then
+  echo "TRADEFLOW_BACKEND_DATA_FILE must be a file path, not a directory: ${DATA_FILE}" >&2
+  echo "Use: TRADEFLOW_BACKEND_DATA_FILE=${DATA_DIR%/}/jobs.json" >&2
+  exit 1
+fi
+
+if [[ "${STORAGE_LOG_FILE}" == "${DATA_DIR}" ]] || [[ -d "${STORAGE_LOG_FILE}" ]]; then
+  echo "TRADEFLOW_BACKEND_STORAGE_LOG_FILE must be a file path, not a directory: ${STORAGE_LOG_FILE}" >&2
+  echo "Use: TRADEFLOW_BACKEND_STORAGE_LOG_FILE=${DATA_FILE}.wal.jsonl" >&2
+  exit 1
+fi
+
+ensure_host_directory "${DATA_DIR}" "TRADEFLOW_DATA_DIR"
+ensure_host_directory "$(dirname "${DATA_FILE}")" "TRADEFLOW_BACKEND_DATA_FILE parent directory"
+ensure_host_directory "$(dirname "${STORAGE_LOG_FILE}")" "TRADEFLOW_BACKEND_STORAGE_LOG_FILE parent directory"
+
 if ! command -v docker >/dev/null 2>&1; then
   echo "Docker is not installed or not on PATH." >&2
   exit 1
@@ -80,33 +146,38 @@ compose() {
 }
 
 backend_health() {
-  compose exec -T backend node -e "const res = await fetch('http://127.0.0.1:4180/health'); const body = await res.text(); console.log(body); if (!res.ok) process.exit(1);"
+  compose exec -T backend node -e "const res = await fetch('http://127.0.0.1:4180/health'); const body = await res.text(); console.log(res.status); console.log(body); if (!res.ok) process.exit(1);"
 }
 
 backend_ready() {
-  compose exec -T backend node -e "const res = await fetch('http://127.0.0.1:4180/health/ready'); const body = await res.text(); console.log(res.status); console.log(body);"
+  compose exec -T backend node -e "const res = await fetch('http://127.0.0.1:4180/health/ready'); const body = await res.text(); console.log(res.status); console.log(body); if (!res.ok) process.exit(1);"
 }
 
 printf 'Stopping existing Tradeflow backend and Caddy containers if present...\n'
 compose down --remove-orphans
 
-printf 'Starting Tradeflow API backend and Caddy with Docker Compose...\n'
-compose up -d --build --remove-orphans backend caddy
-compose ps
+printf 'Starting Tradeflow API backend with Docker Compose...\n'
+compose up -d --build --remove-orphans backend
+compose ps backend
 
-printf 'Waiting for backend /health to pass...\n'
+printf 'Waiting for backend /health/ready to pass...\n'
 for attempt in $(seq 1 "${HEALTH_RETRIES}"); do
-  if backend_health; then
-    printf 'Backend health check passed on attempt %s.\n' "${attempt}"
-    printf 'Backend readiness signal (/health/ready):\n'
-    backend_ready || true
+  if backend_ready; then
+    printf 'Backend readiness check passed on attempt %s.\n' "${attempt}"
+    printf 'Backend compatibility health signal (/health):\n'
+    backend_health || true
+    printf 'Starting Caddy after backend readiness passed...\n'
+    compose up -d --build --remove-orphans caddy
+    compose ps
     exit 0
   fi
 
-  printf 'Backend health check failed on attempt %s/%s; retrying in %ss...\n' "${attempt}" "${HEALTH_RETRIES}" "${HEALTH_INTERVAL_SECONDS}" >&2
+  printf 'Backend readiness check failed on attempt %s/%s; retrying in %ss...\n' "${attempt}" "${HEALTH_RETRIES}" "${HEALTH_INTERVAL_SECONDS}" >&2
   sleep "${HEALTH_INTERVAL_SECONDS}"
 done
 
-printf 'Backend did not become healthy. Recent backend logs:\n' >&2
+printf 'Backend did not become ready. Compatibility health signal (/health):\n' >&2
+backend_health >&2 || true
+printf 'Recent backend logs:\n' >&2
 compose logs --tail=120 backend >&2
 exit 1
