@@ -102,6 +102,41 @@ ensure_host_directory() {
   fi
 }
 
+describe_host_path() {
+  local path="$1"
+  local label="$2"
+
+  if [[ -e "${path}" || -L "${path}" ]]; then
+    ls -ld "${path}" >&2 || true
+    stat -Lc "${label}: type=%F mode=%a owner=%U:%G size=%s path=%n" "${path}" >&2 || true
+  else
+    echo "${label}: missing (${path})" >&2
+  fi
+}
+
+ensure_optional_regular_file() {
+  local file_path="$1"
+  local label="$2"
+
+  if [[ -e "${file_path}" || -L "${file_path}" ]]; then
+    if [[ ! -f "${file_path}" ]]; then
+      echo "${label} must be a regular file when it exists: ${file_path}" >&2
+      describe_host_path "${file_path}" "${label}"
+      exit 1
+    fi
+
+    if [[ ! -r "${file_path}" ]]; then
+      if command -v sudo >/dev/null 2>&1 && sudo -n test -r "${file_path}"; then
+        echo "${label} is not readable by the deploy user but is readable through sudo: ${file_path}" >&2
+      else
+        echo "${label} exists but is not readable: ${file_path}" >&2
+        describe_host_path "${file_path}" "${label}"
+        exit 1
+      fi
+    fi
+  fi
+}
+
 DATA_DIR="${TRADEFLOW_DATA_DIR:-$(read_env_value TRADEFLOW_DATA_DIR)}"
 DATA_DIR="${DATA_DIR:-/var/lib/tradeflow}"
 DATA_FILE="${TRADEFLOW_BACKEND_DATA_FILE:-$(read_env_value TRADEFLOW_BACKEND_DATA_FILE)}"
@@ -124,6 +159,8 @@ fi
 ensure_host_directory "${DATA_DIR}" "TRADEFLOW_DATA_DIR"
 ensure_host_directory "$(dirname "${DATA_FILE}")" "TRADEFLOW_BACKEND_DATA_FILE parent directory"
 ensure_host_directory "$(dirname "${STORAGE_LOG_FILE}")" "TRADEFLOW_BACKEND_STORAGE_LOG_FILE parent directory"
+ensure_optional_regular_file "${DATA_FILE}" "TRADEFLOW_BACKEND_DATA_FILE"
+ensure_optional_regular_file "${STORAGE_LOG_FILE}" "TRADEFLOW_BACKEND_STORAGE_LOG_FILE"
 
 if ! command -v docker >/dev/null 2>&1; then
   echo "Docker is not installed or not on PATH." >&2
@@ -146,11 +183,35 @@ compose() {
 }
 
 backend_health() {
-  compose exec -T backend node -e "const res = await fetch('http://127.0.0.1:4180/health'); const body = await res.text(); console.log(res.status); console.log(body); if (!res.ok) process.exit(1);"
+  compose exec -T backend node -e "fetch('http://127.0.0.1:4180/health').then(async (res) => { const body = await res.text(); console.log(res.status); console.log(body); if (!res.ok) process.exit(1); }).catch((error) => { console.log('000'); console.log(JSON.stringify({ error: 'fetch_failed', code: error?.cause?.code || error?.code || 'unknown' })); process.exit(1); });"
 }
 
 backend_ready() {
-  compose exec -T backend node -e "const res = await fetch('http://127.0.0.1:4180/health/ready'); const body = await res.text(); console.log(res.status); console.log(body); if (!res.ok) process.exit(1);"
+  compose exec -T backend node -e "fetch('http://127.0.0.1:4180/health/ready').then(async (res) => { const body = await res.text(); console.log(res.status); console.log(body); if (!res.ok) process.exit(1); }).catch((error) => { console.log('000'); console.log(JSON.stringify({ error: 'fetch_failed', code: error?.cause?.code || error?.code || 'unknown' })); process.exit(1); });"
+}
+
+backend_storage_diagnostics() {
+  compose exec -T backend node --input-type=module -e "
+    import { readFile, stat } from 'node:fs/promises';
+    const dataFile = process.env.TRADEFLOW_BACKEND_DATA_FILE || '/var/lib/tradeflow/jobs.json';
+    const walFile = process.env.TRADEFLOW_BACKEND_STORAGE_LOG_FILE || dataFile + '.wal.jsonl';
+    for (const [label, path] of [['dataFile', dataFile], ['walFile', walFile]]) {
+      try {
+        const info = await stat(path);
+        const type = info.isFile() ? 'file' : info.isDirectory() ? 'directory' : 'other';
+        console.log(JSON.stringify({ label, path, type, mode: (info.mode & 0o777).toString(8), size: info.size }));
+      } catch (error) {
+        console.log(JSON.stringify({ label, path, statError: { code: error?.code || 'unknown', syscall: error?.syscall || 'unknown' } }));
+      }
+
+      try {
+        await readFile(path);
+        console.log(JSON.stringify({ label, path, read: 'ok' }));
+      } catch (error) {
+        console.log(JSON.stringify({ label, path, readError: { code: error?.code || 'unknown', syscall: error?.syscall || 'unknown', name: error?.name || 'Error' } }));
+      }
+    }
+  "
 }
 
 printf 'Stopping existing Tradeflow backend and Caddy containers if present...\n'
@@ -178,6 +239,8 @@ done
 
 printf 'Backend did not become ready. Compatibility health signal (/health):\n' >&2
 backend_health >&2 || true
+printf 'Backend storage diagnostics from inside the container:\n' >&2
+backend_storage_diagnostics >&2 || true
 printf 'Recent backend logs:\n' >&2
 compose logs --tail=120 backend >&2
 exit 1
