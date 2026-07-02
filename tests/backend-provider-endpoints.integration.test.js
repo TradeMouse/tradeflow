@@ -9,10 +9,24 @@ import {
   decryptSensitiveFieldForTest,
   encryptSensitiveFieldForTest
 } from "./helpers/encryption-test-helpers.js";
-import { makeBackendJob as makeJob, makeWalUpsertEntry } from "./helpers/job-fixtures.js";
+import { makeBackendJob as makeJob, makeCustomerSignOff, makeWalUpsertEntry } from "./helpers/job-fixtures.js";
 
 function extractCustomerSignOffToken(signOffUrl) {
   return new URL(signOffUrl).searchParams.get("token");
+}
+
+function makeSentDelivery(recipient = "+15550006666") {
+  return {
+    channel: "sms",
+    recipient,
+    status: "sent",
+    provider: "simulated",
+    providerStatus: "sent",
+    providerStatusCode: 200,
+    providerMessageId: "sim_old_revision_delivery",
+    firstAttemptAt: "2026-05-14T00:00:00.000Z",
+    lastAttemptAt: "2026-05-14T00:00:00.000Z"
+  };
 }
 
 test("provider endpoints require bearer auth", async () => {
@@ -517,6 +531,107 @@ test("send endpoint rejects send attempts for jobs that are not approved", async
     const findBody = await findResponse.json();
     assert.equal(findBody.job?.status, "draft");
     assert.equal(findBody.job?.delivery, null);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("estimate revisions can reopen sent jobs and resend signed-off jobs", async () => {
+  const sentJob = makeJob("job-revision-save", {
+    status: "approved",
+    customer: { name: "Alex Rivera", phone: "+15550006666", address: "10 Oak Street" },
+    tradeType: "estimate",
+    summary: "Original sent scope",
+    lineItems: [{ description: "Labor", quantity: 1, unitPrice: 95, total: 95 }],
+    delivery: makeSentDelivery("+15550006666"),
+    customerSignOff: makeCustomerSignOff({
+      tokenHash: "sent-revision-token-hash",
+      status: "pending"
+    })
+  });
+  const signedOffJob = makeJob("job-revision-resend", {
+    status: "customer_signed_off",
+    customer: { name: "Jordan Lee", phone: "+15550007777", address: "12 Maple Road" },
+    tradeType: "estimate",
+    summary: "Original signed-off scope",
+    lineItems: [{ description: "Repair", quantity: 1, unitPrice: 145, total: 145 }],
+    delivery: makeSentDelivery("+15550007777"),
+    customerSignOff: makeCustomerSignOff({
+      tokenHash: "signed-off-revision-token-hash",
+      status: "approved",
+      approvedAt: "2026-05-14T00:05:00.000Z",
+      signedOffAt: "2026-05-14T00:05:00.000Z",
+      approvedByName: "Jordan Lee",
+      approvalNote: "Approved original estimate."
+    })
+  });
+  const backend = await startBackend({
+    seedJobs: [sentJob, signedOffJob],
+    envOverrides: {
+      TRADEFLOW_CUSTOMER_SIGNOFF_PAGE_BASE_URL: "https://customer.tradeflow.test/signoff",
+      TRADEFLOW_CUSTOMER_SIGNOFF_TOKEN_TTL_MS: "60000"
+    }
+  });
+
+  try {
+    const saveRevisionResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(sentJob.id)}`, {
+      method: "PUT",
+      headers: authHeaders(),
+      body: JSON.stringify({
+        ...sentJob,
+        status: "ready_for_review",
+        summary: "Updated sent estimate scope",
+        delivery: null,
+        customerSignOff: null
+      })
+    });
+
+    assert.equal(saveRevisionResponse.status, 200);
+    const saveRevisionBody = await saveRevisionResponse.json();
+    assert.equal(saveRevisionBody.job?.status, "ready_for_review");
+    assert.equal(saveRevisionBody.job?.summary, "Updated sent estimate scope");
+    assert.equal(saveRevisionBody.job?.delivery, null);
+    assert.equal(saveRevisionBody.job?.customerSignOff, null);
+
+    const approveRevisionResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(signedOffJob.id)}`, {
+      method: "PUT",
+      headers: authHeaders(),
+      body: JSON.stringify({
+        ...signedOffJob,
+        status: "approved",
+        summary: "Updated signed-off estimate scope",
+        delivery: null,
+        customerSignOff: null
+      })
+    });
+
+    assert.equal(approveRevisionResponse.status, 200);
+    const approveRevisionBody = await approveRevisionResponse.json();
+    assert.equal(approveRevisionBody.job?.status, "approved");
+    assert.equal(approveRevisionBody.job?.summary, "Updated signed-off estimate scope");
+    assert.equal(approveRevisionBody.job?.delivery, null);
+    assert.equal(approveRevisionBody.job?.customerSignOff, null);
+
+    const resendResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(signedOffJob.id)}/send`, {
+      method: "POST",
+      headers: {
+        ...authHeaders(),
+        "Idempotency-Key": "revision-resend-key-1"
+      },
+      body: JSON.stringify({
+        channel: "sms",
+        recipient: "+15550007777",
+        message: "Updated estimate is ready."
+      })
+    });
+
+    assert.equal(resendResponse.status, 200);
+    const resendBody = await resendResponse.json();
+    assert.equal(resendBody.delivery?.status, "sent");
+    assert.equal(resendBody.delivery?.message, "Updated estimate is ready.");
+    assert.equal(resendBody.job?.customerSignOff?.status, "pending");
+    assert.match(resendBody.job?.customerSignOff?.signOffUrl || "", /^https:\/\/customer\.tradeflow\.test\/signoff\?token=/);
+    assert.notEqual(resendBody.job?.customerSignOff?.tokenHash, signedOffJob.customerSignOff.tokenHash);
   } finally {
     await backend.stop();
   }

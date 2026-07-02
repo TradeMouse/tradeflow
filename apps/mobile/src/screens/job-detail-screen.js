@@ -33,9 +33,12 @@ import {
   buildEditableJobUpdate,
   canSendEstimate,
   createEditableJobForm,
+  hasEstimateRevisionChanges,
   hasSuccessfulDelivery,
+  isEstimateRevisionCandidate,
   isJobSendRetryable,
-  isPlaceholderCustomerName
+  isPlaceholderCustomerName,
+  prepareEstimateRevision
 } from "../jobs/job-editing";
 import { sanitizeString } from "../utils/sanitize.js";
 import { buildDeliveryMetadataView } from "../ui/delivery-metadata.js";
@@ -191,8 +194,13 @@ export function JobDetailScreen({
       : { uri: photoUrl };
   }, [latestPhoto?.url, mediaBaseUrl, mediaHeaders]);
 
-  const retryableSend = isJobSendRetryable(editableJob);
-  const canSend = canSendEstimate(editableJob);
+  const estimateRevisionCandidate = isEstimateRevisionCandidate(job);
+  const hasRevisionChanges = hasEstimateRevisionChanges(job, editableJob);
+  const estimateActionJob = estimateRevisionCandidate
+    ? prepareEstimateRevision(editableJob)
+    : editableJob;
+  const retryableSend = isJobSendRetryable(estimateActionJob);
+  const canSend = canSendEstimate(estimateActionJob);
   const captureDisabled = approving || processingCapture || recordingBusy || captureBusy || savingJob;
   const deliveryMetadata = useMemo(
     () => buildDeliveryMetadataView(job.delivery, job.customerSignOff),
@@ -212,7 +220,7 @@ export function JobDetailScreen({
   const hasQueuedOperations = pendingQueueCount > 0 || conflictQueueCount > 0;
   const conflictErrorText = sanitizeString(queueStatus?.latestConflictError, "");
   const queueRetryHint = sanitizeString(queueStatus?.retryHint, "");
-  const successfulDelivery = hasSuccessfulDelivery(editableJob);
+  const successfulDelivery = hasSuccessfulDelivery(job);
   const activeWorkflowState = useMemo(() => {
     if (workflowState) {
       return workflowState;
@@ -370,7 +378,11 @@ export function JobDetailScreen({
       return;
     }
 
-    await onSaveJob(editableJob);
+    await onSaveJob(
+      estimateRevisionCandidate && hasRevisionChanges
+        ? estimateActionJob
+        : editableJob
+    );
   }
 
   async function handleClearConflicts() {
@@ -934,8 +946,10 @@ export function JobDetailScreen({
                 canSend={canSend}
                 retryableSend={retryableSend}
                 hasSuccessfulDelivery={successfulDelivery}
+                revisionCandidate={estimateRevisionCandidate}
+                hasRevisionChanges={hasRevisionChanges}
                 onSavePress={handleSaveChanges}
-                onApprovePress={() => onApprove(editableJob, editForm.customerMessage)}
+                onApprovePress={() => onApprove(estimateActionJob, editForm.customerMessage)}
               />
             </View>
           </ScrollView>
@@ -1027,6 +1041,8 @@ function toReadableStatus(status, delivery) {
       return "Ready to Send";
     case "approved":
       return hasSuccessfulDelivery({ delivery }) ? "Sent" : "Send Pending";
+    case "customer_signed_off":
+      return "Customer Signed Off";
     default:
       return "In Progress";
   }

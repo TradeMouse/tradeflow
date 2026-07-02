@@ -10,9 +10,12 @@ export {
   canSendEstimate,
   buildEditableJobUpdate,
   createEditableJobForm,
+  hasEstimateRevisionChanges,
   hasSuccessfulDelivery,
+  isEstimateRevisionCandidate,
   isJobSendRetryable,
   isPlaceholderCustomerName,
+  prepareEstimateRevision,
   summarizeVoiceEditChanges
 };
 
@@ -172,6 +175,24 @@ function canSendEstimate(job) {
   return status === "ready_for_review" || isJobSendRetryable(job);
 }
 
+function isEstimateRevisionCandidate(job) {
+  const status = sanitizeString(job?.status, "");
+  return status === "customer_signed_off" || (status === "approved" && hasSuccessfulDelivery(job));
+}
+
+function prepareEstimateRevision(job) {
+  if (!isEstimateRevisionCandidate(job)) {
+    return job;
+  }
+
+  return {
+    ...(job || {}),
+    status: "ready_for_review",
+    delivery: null,
+    customerSignOff: null
+  };
+}
+
 function hasSuccessfulDelivery(job) {
   return sanitizeString(job?.delivery?.status, "").toLowerCase() === "sent";
 }
@@ -193,6 +214,10 @@ function appendVoiceTranscriptToScopeNotes(currentNotes, transcript) {
 
 function isPlaceholderCustomerName(value) {
   return sanitizeString(value, "").toLowerCase() === PLACEHOLDER_CUSTOMER_NAME.toLowerCase();
+}
+
+function hasEstimateRevisionChanges(beforeJob, afterJob) {
+  return summarizeVoiceEditChanges(beforeJob, afterJob).length > 0;
 }
 
 function summarizeVoiceEditChanges(beforeJob, afterJob) {

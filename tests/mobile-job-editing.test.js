@@ -6,8 +6,11 @@ import {
   canSendEstimate,
   buildEditableJobUpdate,
   createEditableJobForm,
+  hasEstimateRevisionChanges,
   hasSuccessfulDelivery,
+  isEstimateRevisionCandidate,
   isJobSendRetryable,
+  prepareEstimateRevision,
   summarizeVoiceEditChanges
 } from "../apps/mobile/src/jobs/job-editing.js";
 
@@ -189,4 +192,39 @@ test("send eligibility supports approved recovery before delivery succeeds", () 
     false
   );
   assert.equal(canSendEstimate({ ...BASE_JOB, status: "draft" }), false);
+});
+
+test("sent and signed-off estimates can be prepared as clean revisions", () => {
+  const sentJob = {
+    ...BASE_JOB,
+    status: "approved",
+    delivery: { status: "sent" },
+    customerSignOff: { status: "pending", tokenHash: "old-token" }
+  };
+  const signedOffJob = {
+    ...BASE_JOB,
+    status: "customer_signed_off",
+    delivery: { status: "sent" },
+    customerSignOff: { status: "approved", tokenHash: "old-token" }
+  };
+
+  assert.equal(isEstimateRevisionCandidate(sentJob), true);
+  assert.equal(isEstimateRevisionCandidate(signedOffJob), true);
+  assert.equal(isEstimateRevisionCandidate({ ...BASE_JOB, status: "ready_for_review" }), false);
+  assert.equal(canSendEstimate(signedOffJob), false);
+
+  const revision = prepareEstimateRevision(signedOffJob);
+
+  assert.notEqual(revision, signedOffJob);
+  assert.equal(revision.status, "ready_for_review");
+  assert.equal(revision.delivery, null);
+  assert.equal(revision.customerSignOff, null);
+  assert.equal(canSendEstimate(revision), true);
+  assert.equal(signedOffJob.delivery.status, "sent");
+  assert.equal(signedOffJob.customerSignOff.status, "approved");
+  assert.equal(hasEstimateRevisionChanges(signedOffJob, signedOffJob), false);
+  assert.equal(
+    hasEstimateRevisionChanges(signedOffJob, { ...signedOffJob, summary: "Updated estimate scope" }),
+    true
+  );
 });

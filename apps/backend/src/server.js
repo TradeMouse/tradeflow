@@ -54,6 +54,11 @@ const STATUS_SEQUENCE = Object.freeze([
   "approved",
   "customer_signed_off"
 ]);
+const ESTIMATE_REVISION_STATUS_TRANSITIONS = new Set([
+  "approved->ready_for_review",
+  "customer_signed_off->ready_for_review",
+  "customer_signed_off->approved"
+]);
 const SENSITIVE_JOB_FIELDS = Object.freeze([
   "customer.phone",
   "customer.address",
@@ -1940,6 +1945,10 @@ function createProviderRequestLimiter({ maxRequests, windowMs }) {
 
 function isValidStatusTransition(previousStatus, nextStatus) {
   if (previousStatus === nextStatus) {
+    return true;
+  }
+
+  if (ESTIMATE_REVISION_STATUS_TRANSITIONS.has(`${previousStatus}->${nextStatus}`)) {
     return true;
   }
 

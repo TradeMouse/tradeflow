@@ -384,9 +384,26 @@ export function JobDetailActionPanel({
   canSend,
   retryableSend,
   hasSuccessfulDelivery,
+  revisionCandidate,
+  hasRevisionChanges,
   onSavePress,
   onApprovePress
 }) {
+  const saveLabel = savingJob
+    ? "Saving..."
+    : revisionCandidate && hasRevisionChanges
+      ? "Save Revised Estimate"
+      : "Save Changes";
+  const sendLabel = approving
+    ? "Sending..."
+    : retryableSend
+      ? "Retry Send"
+      : revisionCandidate
+        ? "Send Revised Estimate"
+        : canSend
+          ? "Send Estimate"
+          : "Complete Details Before Sending";
+
   return (
     <>
       <Pressable
@@ -398,7 +415,7 @@ export function JobDetailActionPanel({
           pressed && styles.buttonPressed
         ]}
       >
-        <Text style={styles.secondaryButtonText}>{savingJob ? "Saving..." : "Save Changes"}</Text>
+        <Text style={styles.secondaryButtonText}>{saveLabel}</Text>
       </Pressable>
 
       <Pressable
@@ -410,9 +427,7 @@ export function JobDetailActionPanel({
           pressed && styles.buttonPressed
         ]}
       >
-        <Text style={styles.primaryButtonText}>
-          {approving ? "Sending..." : retryableSend ? "Retry Send" : canSend ? "Send Estimate" : "Complete Details Before Sending"}
-        </Text>
+        <Text style={styles.primaryButtonText}>{sendLabel}</Text>
       </Pressable>
 
       {retryableSend ? (
@@ -423,7 +438,7 @@ export function JobDetailActionPanel({
 
       {!canSend ? (
         <Text style={styles.pendingNote}>
-          {hasSuccessfulDelivery ? "This estimate has already been sent." : "Finish voice note processing before sending this estimate."}
+          {hasSuccessfulDelivery ? "Edit and save this estimate before sending a new revision." : "Finish voice note processing before sending this estimate."}
         </Text>
       ) : null}
     </>

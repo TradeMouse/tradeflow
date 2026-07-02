@@ -238,6 +238,8 @@ function toReadableStatus(status) {
       return "Ready to Send";
     case "approved":
       return "Sent";
+    case "customer_signed_off":
+      return "Customer Signed Off";
     default:
       return "In Progress";
   }
