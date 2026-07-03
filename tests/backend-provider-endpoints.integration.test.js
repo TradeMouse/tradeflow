@@ -2335,7 +2335,7 @@ test("journal mode safely recovers from WAL tail corruption and preserves valid 
     const ids = new Set((listBody.jobs || []).map((job) => job.id));
     assert.equal(ids.has(snapshotJob.id), true);
     assert.equal(ids.has(walJob.id), true);
-    assert.equal(listBody.persistence?.persisted, false);
+    assert.equal(listBody.persistence?.persisted, true);
     assert.equal(listBody.persistence?.reason, "wal_tail_corrupt_recovered");
 
     const files = await readdir(tempDir);

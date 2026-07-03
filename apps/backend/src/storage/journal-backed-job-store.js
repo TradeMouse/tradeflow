@@ -377,7 +377,14 @@ export class JournalBackedJobStore {
           break;
         }
 
-        const resolved = this.#helpers.deserializePersistedRecord(parsed.record);
+        let resolved;
+        try {
+          resolved = this.#helpers.deserializePersistedRecord(parsed.record);
+        } catch {
+          hasTailCorruption = true;
+          break;
+        }
+
         if (!resolved.record) {
           hasTailCorruption = true;
           break;
@@ -401,7 +408,7 @@ export class JournalBackedJobStore {
           needsPolicyRewrite,
           status: this.#createPersistenceStatus({
             attempted: true,
-            persisted: false,
+            persisted: recovered,
             reason: recovered ? "wal_tail_corrupt_recovered" : "wal_tail_corrupt_unrecoverable"
           })
         };

@@ -235,7 +235,8 @@ $metrics.metrics.http.'POST /api/providers/extract' | ConvertTo-Json -Depth 8
   - `file_write_failed`
   - `snapshot_file_read_failed` / `wal_file_read_failed`
   - `corrupt_store_recovered` / `corrupt_store_unrecoverable`
-  - `wal_tail_corrupt_recovered` / `wal_tail_corrupt_unrecoverable`
+  - `wal_tail_corrupt_unrecoverable`
+- `GET /health` may show `persistence.persisted=true` with reason `wal_tail_corrupt_recovered` after the backend rewrites the WAL to the valid prefix; readiness should pass, but the `.corrupt-*` backup still needs audit.
 - Read/write failures may include `persistence.detail` with a sanitized filesystem code such as `EACCES:open`, `EISDIR:read`, or `ENOTDIR:open`.
 - Write paths return `503` with error `Durable persistence required in strict mode (...)`.
 
@@ -267,7 +268,7 @@ Get-ChildItem -Force "C:\Users\Nick\Documents\tradeflow\apps\backend\data"
 ### Mitigations
 
 1. Restore filesystem health (permissions, free space, directory availability).
-2. If corruption was recovered, inspect `.corrupt-*` backup files and reconcile missing records from last known good backup.
+2. If corruption was recovered, inspect `.corrupt-*` backup files and reconcile missing records from last known good backup; successful WAL-tail recovery should keep strict readiness online after the valid prefix is rewritten.
 3. Restart backend after storage remediation.
 4. If service availability is critical during repair, temporarily set `TRADEFLOW_BACKEND_PERSISTENCE_STRICT_MODE=false` and restart (degraded-write mode), then re-enable strict mode after fix.
 
@@ -279,7 +280,7 @@ Get-ChildItem -Force "C:\Users\Nick\Documents\tradeflow\apps\backend\data"
 ### Verification
 
 1. `GET /health/ready` returns `200` with `ready=true`.
-2. `GET /health` shows `persistence.persisted=true`, `degraded=false`, `reason` stable (`durable` or expected startup state).
+2. `GET /health` shows `persistence.persisted=true`, `degraded=false`, `reason` stable (`durable`, `wal_tail_corrupt_recovered`, or expected startup state).
 3. A write path succeeds (`POST /api/jobs/:id/send` or `PUT /api/jobs/:id`) and response `persistence.persisted=true`.
 4. Metrics gate command passes.
 
