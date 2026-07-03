@@ -90,3 +90,60 @@ test("preserves multi-target delivery metadata for rendering", () => {
   assert.equal(view.targets[0].channel, "sms");
   assert.equal(view.targets[1].channel, "email");
 });
+
+test("normalizes customer sign-off aliases and timestamps", () => {
+  const view = buildDeliveryMetadataView(null, {
+    state: "accepted",
+    approvalNote: " Looks good ",
+    requestedAt: "not-a-date",
+    viewed_at: "2026-07-03T08:30:00-07:00",
+    approved_at: "2026-07-03T08:45:00-07:00",
+    expires_at: "2026-07-10T08:45:00-07:00"
+  });
+
+  assert.equal(view.status, "unknown");
+  assert.equal(view.customerSignOff.status, "signed_off");
+  assert.equal(view.customerSignOff.statusLabel, "Signed off");
+  assert.equal(view.customerSignOff.note, "Looks good");
+  assert.equal(view.customerSignOff.createdAt, "not-a-date");
+  assert.equal(view.customerSignOff.viewedAt, "2026-07-03T15:30:00.000Z");
+  assert.equal(view.customerSignOff.signedOffAt, "2026-07-03T15:45:00.000Z");
+  assert.equal(view.customerSignOff.expiresAt, "2026-07-10T15:45:00.000Z");
+});
+
+test("filters unusable targets and falls back to customer sign-off from delivery", () => {
+  const view = buildDeliveryMetadataView({
+    channel: "sms",
+    recipient: "+15550001111",
+    targets: [
+      null,
+      { channel: "sms", recipient: "  " },
+      {
+        channel: " sms ",
+        recipient: " +15550001111 ",
+        status: " sent ",
+        providerStatus: " queued ",
+        providerMessageId: " SM123 ",
+        lastError: " transient ",
+        idempotencyKey: " key-1 ",
+        attemptedAt: "bad-date"
+      }
+    ],
+    customerSignOff: {
+      status: "mystery",
+      updated_at: "2026-07-03T10:00:00-07:00"
+    }
+  });
+
+  assert.equal(view.targets.length, 1);
+  assert.equal(view.targetCount, 1);
+  assert.equal(view.targets[0].channel, "sms");
+  assert.equal(view.targets[0].recipient, "+15550001111");
+  assert.equal(view.targets[0].providerStatus, "queued");
+  assert.equal(view.targets[0].providerMessageId, "SM123");
+  assert.equal(view.targets[0].error, "transient");
+  assert.equal(view.targets[0].attemptedAt, "bad-date");
+  assert.equal(view.customerSignOff.status, "mystery");
+  assert.equal(view.customerSignOff.statusLabel, "Unknown");
+  assert.equal(view.customerSignOff.updatedAt, "2026-07-03T17:00:00.000Z");
+});

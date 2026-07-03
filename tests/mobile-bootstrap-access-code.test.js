@@ -20,6 +20,18 @@ test("bootstrap access code parser accepts alternate bootstrap query keys", () =
   );
 });
 
+test("bootstrap access code parser extracts encoded codes from text and fragments", () => {
+  assert.equal(
+    parseBootstrapAccessCode("Join here: https://join.tradeflow.test/#inviteCode=crew+one"),
+    "crew one"
+  );
+  assert.equal(parseBootstrapAccessCode("token=%E0%A4%A"), "%E0%A4%A");
+});
+
+test("bootstrap access code parser ignores malformed invite urls without query codes", () => {
+  assert.equal(parseBootstrapAccessCode("https://%zz"), "https://%zz");
+});
+
 test("bootstrap access code parser returns empty string for missing input", () => {
   assert.equal(parseBootstrapAccessCode("   "), "");
 });
