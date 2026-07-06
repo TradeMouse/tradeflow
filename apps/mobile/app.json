@@ -32,7 +32,7 @@
     },
     "android": {
       "package": "com.tradeflow.mobile",
-      "versionCode": 29,
+      "versionCode": 30,
       "softwareKeyboardLayoutMode": "resize",
       "permissions": [
         "android.permission.RECORD_AUDIO",
