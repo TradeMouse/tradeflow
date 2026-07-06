@@ -222,9 +222,9 @@ export function JobDetailScreen({
   const queueRetryHint = sanitizeString(queueStatus?.retryHint, "");
   const successfulDelivery = hasSuccessfulDelivery(job);
   const jumpBarLayout = useMemo(() => {
-    const tileColumns = windowWidth >= 760 ? 3 : windowWidth < 360 ? 1 : 2;
+    const tileColumns = windowWidth >= 760 ? 4 : windowWidth >= 320 ? 3 : 2;
     const horizontalPadding = 16 + 14;
-    const gap = tileColumns > 1 ? 10 : 0;
+    const gap = tileColumns > 1 ? 8 : 0;
     const availableWidth = Math.max(windowWidth - horizontalPadding * 2, 0);
     const tileWidth = tileColumns > 0
       ? Math.floor((availableWidth - gap * (tileColumns - 1)) / tileColumns)
@@ -998,10 +998,12 @@ function SectionJumpBar({ activeIndex, sections, onJump, tileColumns, tileWidth 
           return (
             <Pressable
               key={section.key}
+              accessibilityRole="button"
+              accessibilityLabel={`${index + 1}. ${section.label}. ${section.description}`}
               onPress={() => onJump(index)}
               style={({ pressed }) => [
                 styles.jumpChip,
-                { width: tileWidth, marginRight: isEndOfRow ? 0 : 10 },
+                { width: tileWidth, marginRight: isEndOfRow ? 0 : 8 },
                 selected && styles.jumpChipSelected,
                 pressed && styles.buttonPressed
               ]}
@@ -1009,17 +1011,12 @@ function SectionJumpBar({ activeIndex, sections, onJump, tileColumns, tileWidth 
               <Text style={[styles.jumpChipIndex, selected && styles.jumpChipIndexSelected]}>
                 {index + 1}
               </Text>
-              <View style={styles.jumpChipTextWrap}>
-                <Text style={[styles.jumpChipLabel, selected && styles.jumpChipLabelSelected]}>
-                  {section.label}
-                </Text>
-                <Text
-                  style={[styles.jumpChipDescription, selected && styles.jumpChipDescriptionSelected]}
-                  numberOfLines={2}
-                >
-                  {section.description}
-                </Text>
-              </View>
+              <Text
+                style={[styles.jumpChipLabel, selected && styles.jumpChipLabelSelected]}
+                numberOfLines={1}
+              >
+                {section.label}
+              </Text>
             </Pressable>
           );
         })}
@@ -1164,17 +1161,19 @@ const styles = StyleSheet.create({
     alignItems: "stretch",
     paddingHorizontal: 14,
     paddingTop: 12,
-    paddingBottom: 4
+    paddingBottom: 2
   },
   jumpChip: {
-    minHeight: 88,
+    minHeight: 60,
     borderRadius: 12,
     borderWidth: 1,
     borderColor: COLORS.line,
     backgroundColor: "#f8fbf9",
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-    marginBottom: 10
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+    marginBottom: 8,
+    alignItems: "center",
+    justifyContent: "center"
   },
   jumpChipSelected: {
     borderColor: COLORS.accent,
@@ -1182,32 +1181,22 @@ const styles = StyleSheet.create({
   },
   jumpChipIndex: {
     color: COLORS.accentDark,
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: "800",
     textTransform: "uppercase"
   },
   jumpChipIndexSelected: {
     color: "#8ad8d2"
   },
-  jumpChipTextWrap: {
-    marginTop: 8
-  },
   jumpChipLabel: {
     color: COLORS.ink,
-    fontSize: 15,
-    fontWeight: "700"
+    fontSize: 13,
+    fontWeight: "700",
+    marginTop: 4,
+    textAlign: "center"
   },
   jumpChipLabelSelected: {
     color: COLORS.sidebarText
-  },
-  jumpChipDescription: {
-    color: COLORS.muted,
-    fontSize: 12,
-    lineHeight: 17,
-    marginTop: 4
-  },
-  jumpChipDescriptionSelected: {
-    color: "#dbece8"
   },
   pagerShell: {
     marginTop: 12
