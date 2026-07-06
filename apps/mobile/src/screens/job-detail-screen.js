@@ -221,6 +221,20 @@ export function JobDetailScreen({
   const conflictErrorText = sanitizeString(queueStatus?.latestConflictError, "");
   const queueRetryHint = sanitizeString(queueStatus?.retryHint, "");
   const successfulDelivery = hasSuccessfulDelivery(job);
+  const jumpBarLayout = useMemo(() => {
+    const tileColumns = windowWidth >= 760 ? 3 : windowWidth < 360 ? 1 : 2;
+    const horizontalPadding = 16 + 14;
+    const gap = tileColumns > 1 ? 10 : 0;
+    const availableWidth = Math.max(windowWidth - horizontalPadding * 2, 0);
+    const tileWidth = tileColumns > 0
+      ? Math.floor((availableWidth - gap * (tileColumns - 1)) / tileColumns)
+      : availableWidth;
+
+    return {
+      tileColumns,
+      tileWidth: Math.max(tileWidth, 0)
+    };
+  }, [windowWidth]);
   const activeWorkflowState = useMemo(() => {
     if (workflowState) {
       return workflowState;
@@ -627,6 +641,8 @@ export function JobDetailScreen({
         <SectionJumpBar
           activeIndex={activeSectionIndex}
           sections={JOB_DETAIL_SECTIONS}
+          tileColumns={jumpBarLayout.tileColumns}
+          tileWidth={jumpBarLayout.tileWidth}
           onJump={handleSectionJump}
         />
 
@@ -968,26 +984,24 @@ function Section({ title, children }) {
   );
 }
 
-function SectionJumpBar({ activeIndex, sections, onJump }) {
+function SectionJumpBar({ activeIndex, sections, onJump, tileColumns, tileWidth }) {
   return (
     <View style={styles.jumpBarCard}>
       <View style={styles.jumpBarHeader}>
         <Text style={styles.jumpBarTitle}>Jump to a section</Text>
         <Text style={styles.jumpBarHint}>Swipe sideways or tap a section.</Text>
       </View>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.jumpBarRow}
-      >
+      <View style={styles.jumpBarGrid}>
         {sections.map((section, index) => {
           const selected = index === activeIndex;
+          const isEndOfRow = tileColumns > 0 && (index + 1) % tileColumns === 0;
           return (
             <Pressable
               key={section.key}
               onPress={() => onJump(index)}
               style={({ pressed }) => [
                 styles.jumpChip,
+                { width: tileWidth, marginRight: isEndOfRow ? 0 : 10 },
                 selected && styles.jumpChipSelected,
                 pressed && styles.buttonPressed
               ]}
@@ -1009,7 +1023,7 @@ function SectionJumpBar({ activeIndex, sections, onJump }) {
             </Pressable>
           );
         })}
-      </ScrollView>
+      </View>
     </View>
   );
 }
@@ -1144,20 +1158,23 @@ const styles = StyleSheet.create({
     color: COLORS.muted,
     marginTop: 4
   },
-  jumpBarRow: {
+  jumpBarGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "stretch",
     paddingHorizontal: 14,
-    paddingTop: 12
+    paddingTop: 12,
+    paddingBottom: 4
   },
   jumpChip: {
-    width: 164,
     minHeight: 88,
     borderRadius: 12,
     borderWidth: 1,
     borderColor: COLORS.line,
     backgroundColor: "#f8fbf9",
-    marginRight: 10,
     paddingHorizontal: 12,
-    paddingVertical: 12
+    paddingVertical: 12,
+    marginBottom: 10
   },
   jumpChipSelected: {
     borderColor: COLORS.accent,
