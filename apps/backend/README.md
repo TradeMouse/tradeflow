@@ -136,6 +136,27 @@ Current caveats:
 - Remove retired keys from `TRADEFLOW_BACKEND_ENCRYPTION_KEY_RING` only after persistence rewrites are verified.
 - If all configured keys fail to decrypt a value, the redacted runtime value is returned until the correct key is restored.
 
+## Retention and clearing
+
+Backend storage is org-scoped; there is no per-user retention partition inside an org.
+
+Current retention matrix:
+
+- Media files (job-site photos): retain for up to 365 days from upload, then purge by scheduled cleanup job owned by backend operations.
+- Customer/job record fields (customer name/phone/address, job notes, extracted summary/line items): retain for up to 7 years to support normal contractor recordkeeping and dispute workflows, then archive/purge per org policy.
+- Delivery metadata (method, target, attempts, timestamps, provider metadata): retain for up to 24 months for support/audit troubleshooting, then purge.
+- Raw transcripts:
+  - default policy remains scrubbed (not persisted);
+  - if `TRADEFLOW_BACKEND_TRANSCRIPT_POLICY=store` is enabled for an org, retain raw transcript for up to 30 days and purge on schedule.
+
+Clearing and purge controls:
+
+- `DELETE /api/orgs/data` clears the authenticated org's stored jobs and media directory.
+- `POST /api/orgs/data/retention` runs the same org-scoped cleanup hook under a retention-oriented operation label.
+- Backend-only purge workflows should be authenticated, org-scoped, and produce redacted audit logs.
+- Org-level legal hold, when needed, must be time-bounded and documented in incident/release notes.
+- Encryption at rest remains an additional protection layer; it does not replace retention or purge controls.
+
 ## Provider pipeline behavior
 
 Selected stack (Task A Option 2):

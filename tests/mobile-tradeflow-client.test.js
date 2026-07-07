@@ -1207,6 +1207,51 @@ test("mobile client validateConnection checks health and job listing with auth/o
   }
 });
 
+test("mobile client clearOrgData deletes the current org workspace data", async () => {
+  const requests = [];
+  const client = createTradeflowClient({
+    baseUrl: "https://backend.test",
+    authToken: "token-mobile",
+    orgId: "org-mobile",
+    sessionAuth: {
+      accessToken: "session-token-mobile",
+      refreshToken: "refresh-token-mobile"
+    }
+  });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    requests.push({ url, init });
+    if (url.endsWith("/api/orgs/data")) {
+      return createJsonResponse(200, {
+        ok: true,
+        orgId: "org-mobile",
+        mode: "purge",
+        deletedCount: 4,
+        mediaRemovedCount: 1,
+        mediaPurged: true
+      });
+    }
+
+    return createJsonResponse(404, { error: "Not found" });
+  };
+
+  try {
+    const result = await client.clearOrgData();
+    assert.equal(result.mode, "purge");
+    assert.equal(result.deletedCount, 4);
+    assert.equal(result.mediaRemovedCount, 1);
+
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].url, "https://backend.test/api/orgs/data");
+    assert.equal(requests[0].init.method, "DELETE");
+    assert.equal(requests[0].init.headers.Authorization, "Bearer session-token-mobile");
+    assert.equal(requests[0].init.headers["x-tradeflow-org"], "org-mobile");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("mobile client prefers session access token over static auth token", async () => {
   const requests = [];
   const client = createTradeflowClient({

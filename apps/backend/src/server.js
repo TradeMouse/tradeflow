@@ -331,6 +331,57 @@ const server = createServer(async (request, response) => {
       return;
     }
 
+    if (url.pathname === "/api/orgs/data" || url.pathname === "/api/orgs/data/retention") {
+      const auth = authenticate(request, tokenMap, sessionStore);
+      if (!auth.ok) {
+        writeJson(response, auth.status, { error: auth.error });
+        return;
+      }
+
+      const orgResolution = resolveRequestOrg(request, auth.principal.orgId);
+      if (!orgResolution.ok) {
+        writeJson(response, 403, { error: orgResolution.error });
+        return;
+      }
+
+      const isRetentionRoute = url.pathname === "/api/orgs/data/retention";
+      const expectedMethod = isRetentionRoute ? "POST" : "DELETE";
+      if (request.method !== expectedMethod) {
+        writeJson(response, 405, { error: "Method not allowed" });
+        return;
+      }
+
+      const purgeResult = await getStore().deleteByOrg(orgResolution.orgId);
+      if (!purgeResult.ok) {
+        writeJson(response, purgeResult.status, {
+          error: purgeResult.error,
+          persistence: purgeResult.persistence
+        });
+        return;
+      }
+
+      const mediaCleanup = await mediaRoutes.purgeOrgMediaDirectory(orgResolution.orgId);
+      if (!mediaCleanup.ok) {
+        observability.log("warn", "org_media_purge_failed", {
+          requestId: requestContext.requestId,
+          orgId: orgResolution.orgId,
+          reason: sanitizeProviderMetricReason(mediaCleanup.error || "media_purge_failed"),
+          statusCode: mediaCleanup.status
+        });
+      }
+
+      writeJson(response, 200, {
+        ok: true,
+        orgId: orgResolution.orgId,
+        mode: isRetentionRoute ? "retention" : "purge",
+        deletedCount: purgeResult.deletedCount || 0,
+        mediaRemovedCount: mediaCleanup.removedCount || 0,
+        mediaPurged: Boolean(mediaCleanup.ok && mediaCleanup.purged),
+        persistence: purgeResult.persistence
+      });
+      return;
+    }
+
     const providerRoute = providerRoutes.parseProviderApiRoute(url.pathname);
     if (providerRoute) {
       if (request.method !== "POST") {
@@ -699,6 +750,45 @@ class FileBackedJobStore {
     };
   }
 
+  async deleteByOrg(orgId) {
+    await this.#ensureLoaded();
+
+    const normalizedOrgId = sanitizeString(orgId, 128) || "";
+    if (!normalizedOrgId) {
+      return {
+        ok: false,
+        status: 422,
+        error: "Org id is required",
+        persistence: clone(this.#lastPersistence)
+      };
+    }
+
+    const deletion = this.#splitRecordsByOrg(normalizedOrgId);
+    if (deletion.deletedJobs.length === 0) {
+      return {
+        ok: true,
+        status: 200,
+        deletedCount: 0,
+        deletedJobs: [],
+        persistence: clone(this.#lastPersistence)
+      };
+    }
+
+    if (this.#strictPersistenceMode) {
+      return this.#runStrictDelete(deletion);
+    }
+
+    this.#records = deletion.remainingRecords;
+    const persistence = await this.#persist(this.#records);
+    return {
+      ok: true,
+      status: 200,
+      deletedCount: deletion.deletedJobs.length,
+      deletedJobs: deletion.deletedJobs.map((job) => clone(job)),
+      persistence
+    };
+  }
+
   getPersistenceSnapshot() {
     return clone(this.#lastPersistence);
   }
@@ -785,6 +875,33 @@ class FileBackedJobStore {
         ok: true,
         status: 200,
         job: clone(normalizedJob),
+        persistence
+      };
+    });
+
+    this.#strictWriteQueue = operation.then(() => undefined, () => undefined);
+    return operation;
+  }
+
+  async #runStrictDelete(deletion) {
+    const operation = this.#strictWriteQueue.then(async () => {
+      const candidateRecords = new Map(deletion.remainingRecords);
+      const persistence = await this.#persist(candidateRecords);
+      if (!persistence.persisted) {
+        return {
+          ok: false,
+          status: 503,
+          error: `Durable persistence required in strict mode (${persistence.reason})`,
+          persistence
+        };
+      }
+
+      this.#records = candidateRecords;
+      return {
+        ok: true,
+        status: 200,
+        deletedCount: deletion.deletedJobs.length,
+        deletedJobs: deletion.deletedJobs.map((job) => clone(job)),
         persistence
       };
     });
@@ -919,6 +1036,25 @@ class FileBackedJobStore {
     const status = await this.#writeQueue;
     this.#lastPersistence = status;
     return clone(status);
+  }
+
+  #splitRecordsByOrg(orgId) {
+    const remainingRecords = new Map();
+    const deletedJobs = [];
+
+    for (const [key, record] of this.#records.entries()) {
+      if (record.orgId === orgId) {
+        deletedJobs.push(record.job);
+        continue;
+      }
+
+      remainingRecords.set(key, record);
+    }
+
+    return {
+      remainingRecords,
+      deletedJobs
+    };
   }
 }
 

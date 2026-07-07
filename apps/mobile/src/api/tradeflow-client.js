@@ -210,6 +210,11 @@ export function createTradeflowClient(config) {
     clearSessionAuth: () => {
       return clearSessionAuthState();
     },
+    clearOrgData: async () => {
+      return request("/api/orgs/data", {
+        method: "DELETE"
+      });
+    },
     signInWithAccessCode: async ({ accessCode, orgId: signInOrgId } = {}) => {
       const normalizedAccessCode = parseBootstrapAccessCode(accessCode);
       if (!normalizedAccessCode) {

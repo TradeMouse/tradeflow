@@ -39,6 +39,7 @@ This folder now contains a practical Expo + React Native baseline wired to exist
 - Queue-at-rest change in this slice: persisted queued payloads are minimized (raw transcript and non-allowlisted fields are excluded).
 - Persisted-error change in this slice: queue entries now store sanitized error summaries plus stable error codes.
 - Retention change in this slice: TTL + max-cap queue retention controls are now enforced.
+- Local clearing behavior: backend config and session auth are device-local, and offline queue state is scoped by backend URL, org, and session fingerprint; when that scope changes, queued local operations are discarded and rebuilt for the new context.
 - Verification status: `.\tools\node-v24.15.0\node.exe --test tests/mobile-offline-sync.test.js` (`13/13`), `.\tools\node-v24.15.0\node.exe --test tests/*.test.js` (`173/173`), `.\tools\node-v24.15.0\npm.cmd run typecheck` (pass), `.\tools\node-v24.15.0\npm.cmd run lint` (pass).
 
 ## Phase 4 Slice 2 status (implementation complete, manual runtime verification pending)

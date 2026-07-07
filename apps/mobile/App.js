@@ -9,6 +9,7 @@ import { JobListScreen } from "./src/screens/job-list-screen";
 import { ProductOnboardingScreen } from "./src/screens/product-onboarding-screen";
 import { loadBackendConfig, resolveAuthToken, saveBackendConfig } from "./src/storage/backend-config-store";
 import { completeProductOnboarding, loadProductOnboardingState } from "./src/storage/product-onboarding-store";
+import { clearBackendCredentials, shouldResetLocalJobState } from "./src/storage/local-device-state.js";
 import { classifyOfflineSyncError, createOfflineOperationQueue } from "./src/sync/offline-operation-queue";
 import { initializeCrashReporting } from "./src/telemetry/crash-reporting";
 import { logUiError, toUserFacingErrorMessage } from "./src/ui/user-facing-error";
@@ -36,6 +37,7 @@ export default function App() {
   const [screen, setScreen] = useState(SCREEN.JOBS);
   const [bootstrapping, setBootstrapping] = useState(true);
   const [savingConfig, setSavingConfig] = useState(false);
+  const [clearingWorkspace, setClearingWorkspace] = useState(false);
   const [productOnboardingComplete, setProductOnboardingComplete] = useState(false);
   const [productOnboardingSaving, setProductOnboardingSaving] = useState(false);
   const [backendConfig, setBackendConfig] = useState(null);
@@ -58,6 +60,7 @@ export default function App() {
   const [offlineQueueFlushing, setOfflineQueueFlushing] = useState(false);
   const [offlineQueueContextSyncing, setOfflineQueueContextSyncing] = useState(false);
   const backendConfigRef = useRef(null);
+  const localDeviceContextRef = useRef(0);
   const screenHistoryRef = useRef([]);
 
   const offlineQueue = useMemo(
@@ -85,9 +88,25 @@ export default function App() {
     }
   }, [offlineQueue]);
 
-  useEffect(() => {
-    backendConfigRef.current = backendConfig;
-  }, [backendConfig]);
+  const clearVisibleJobState = useCallback(() => {
+    localDeviceContextRef.current += 1;
+    screenHistoryRef.current = [];
+    setJobs([]);
+    setJobsError("");
+    setSelectedJob(null);
+    setDetailLoading(false);
+    setDetailError("");
+    setApproveLoading(false);
+    setCaptureProcessing(false);
+    setCaptureStatusText("");
+    setCaptureResultText("");
+    setCaptureReviewState(null);
+    setCreatingJob(false);
+    setSavingJobDetails(false);
+    setJobsLoading(false);
+    setOfflineQueueFlushing(false);
+    setOfflineQueueSnapshot({ ...EMPTY_QUEUE_SNAPSHOT });
+  }, []);
 
   const navigateTo = useCallback((nextScreen) => {
     setScreen((current) => {
@@ -115,6 +134,26 @@ export default function App() {
     return true;
   }, []);
 
+  const clearVisibleJobState = useCallback(() => {
+    setJobs([]);
+    setJobsLoading(false);
+    setJobsError("");
+    setSelectedJob(null);
+    setDetailLoading(false);
+    setDetailError("");
+    setApproveLoading(false);
+    setCaptureProcessing(false);
+    setCaptureStatusText("");
+    setCaptureResultText("");
+    setCaptureReviewState(null);
+    setCreatingJob(false);
+    setSavingJobDetails(false);
+  }, []);
+
+  const isStaleLocalDeviceContext = useCallback((contextFingerprint) => (
+    contextFingerprint !== localDeviceContextRef.current
+  ), []);
+
   useEffect(() => {
     if (Platform.OS !== "android") {
       return undefined;
@@ -134,6 +173,9 @@ export default function App() {
           sessionAuth: normalizedSessionAuth
         };
 
+        if (!normalizedSessionAuth) {
+          clearVisibleJobState();
+        }
         await syncOfflineQueueContext(nextConfig);
         backendConfigRef.current = nextConfig;
         setBackendConfig(nextConfig);
@@ -147,7 +189,7 @@ export default function App() {
     if (!normalizedSessionAuth) {
       navigateTo(SCREEN.CONFIG);
     }
-  }, [navigateTo, syncOfflineQueueContext]);
+  }, [clearVisibleJobState, navigateTo, syncOfflineQueueContext]);
 
   const client = useMemo(
     () => (backendConfig
@@ -332,21 +374,28 @@ export default function App() {
       return;
     }
 
+    const requestContext = localDeviceContextRef.current;
     setJobsLoading(true);
     setJobsError("");
 
     try {
       const data = await client.listJobs();
+      if (isStaleLocalDeviceContext(requestContext)) {
+        return;
+      }
       const sorted = data.slice().sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
       setJobs(sorted);
     } catch (error) {
+      if (isStaleLocalDeviceContext(requestContext)) {
+        return;
+      }
       logUiError("jobs_list", error);
       setJobsError(toUserFacingErrorMessage(error, { context: "jobs_list" }));
       maybeRedirectToConfigForSession(error, navigateTo);
     } finally {
       setJobsLoading(false);
     }
-  }, [client, navigateTo]);
+  }, [client, isStaleLocalDeviceContext, navigateTo]);
 
   useEffect(() => {
     if (!client) {
@@ -361,6 +410,7 @@ export default function App() {
       return;
     }
 
+    const requestContext = localDeviceContextRef.current;
     setDetailLoading(true);
     setDetailError("");
     setCaptureResultText("");
@@ -369,6 +419,9 @@ export default function App() {
 
     try {
       const payload = await client.getJob(jobId);
+      if (isStaleLocalDeviceContext(requestContext)) {
+        return;
+      }
       if (!payload?.job) {
         throw new Error("Job not found.");
       }
@@ -376,6 +429,9 @@ export default function App() {
       setSelectedJob(payload.job);
       navigateTo(SCREEN.DETAIL);
     } catch (error) {
+      if (isStaleLocalDeviceContext(requestContext)) {
+        return;
+      }
       logUiError("job_detail", error);
       const message = toUserFacingErrorMessage(error, { context: "job_detail" });
       setDetailError(message);
@@ -384,18 +440,22 @@ export default function App() {
     } finally {
       setDetailLoading(false);
     }
-  }, [client, navigateTo]);
+  }, [client, isStaleLocalDeviceContext, navigateTo]);
 
   const refreshSelectedJob = useCallback(async () => {
     if (!client || !selectedJob?.id) {
       return;
     }
 
+    const requestContext = localDeviceContextRef.current;
     setDetailLoading(true);
     setDetailError("");
 
     try {
       const payload = await client.getJob(selectedJob.id);
+      if (isStaleLocalDeviceContext(requestContext)) {
+        return;
+      }
       if (!payload?.job) {
         throw new Error("Job not found.");
       }
@@ -403,13 +463,16 @@ export default function App() {
       setSelectedJob(payload.job);
       setJobs((previous) => previous.map((item) => (item.id === payload.job.id ? payload.job : item)));
     } catch (error) {
+      if (isStaleLocalDeviceContext(requestContext)) {
+        return;
+      }
       logUiError("job_refresh", error);
       setDetailError(toUserFacingErrorMessage(error, { context: "job_refresh" }));
       maybeRedirectToConfigForSession(error, navigateTo);
     } finally {
       setDetailLoading(false);
     }
-  }, [client, navigateTo, selectedJob?.id]);
+  }, [client, isStaleLocalDeviceContext, navigateTo, selectedJob?.id]);
 
   const handleProcessVoiceCapture = useCallback(async ({ job, uri, mimeType, durationMillis }) => {
     const jobForProcessing = job && job.id ? job : selectedJob;
@@ -417,6 +480,7 @@ export default function App() {
       return;
     }
 
+    const requestContext = localDeviceContextRef.current;
     setCaptureProcessing(true);
     setCaptureStatusText("Processing voice note...");
     setCaptureResultText("");
@@ -431,6 +495,9 @@ export default function App() {
         mimeType: sanitizeString(mimeType, "audio/mp4") || "audio/mp4"
       });
 
+      if (isStaleLocalDeviceContext(requestContext)) {
+        return;
+      }
       if (!result?.job) {
         throw new Error("Backend did not return job after capture processing.");
       }
@@ -444,6 +511,9 @@ export default function App() {
       );
       setCaptureStatusText("");
     } catch (error) {
+      if (isStaleLocalDeviceContext(requestContext)) {
+        return;
+      }
       logUiError("voice_capture", error);
       const message = toUserFacingErrorMessage(error, { context: "voice_capture" });
       setCaptureStatusText("");
@@ -454,7 +524,7 @@ export default function App() {
     } finally {
       setCaptureProcessing(false);
     }
-  }, [client, navigateTo, selectedJob, upsertJobInState]);
+  }, [client, isStaleLocalDeviceContext, navigateTo, selectedJob, upsertJobInState]);
 
   const handleClearCaptureReview = useCallback(() => {
     setCaptureReviewState(null);
@@ -465,6 +535,7 @@ export default function App() {
       return;
     }
 
+    const requestContext = localDeviceContextRef.current;
     setCaptureProcessing(true);
     setCaptureStatusText("Uploading photo...");
     setCaptureResultText("");
@@ -499,6 +570,9 @@ export default function App() {
         photos: nextPhotos
       });
 
+      if (isStaleLocalDeviceContext(requestContext)) {
+        return;
+      }
       if (!payload?.job) {
         throw new Error("Backend did not return job after photo save.");
       }
@@ -507,6 +581,9 @@ export default function App() {
       setCaptureStatusText("");
       setCaptureResultText("Photo added to this job.");
     } catch (error) {
+      if (isStaleLocalDeviceContext(requestContext)) {
+        return;
+      }
       logUiError("photo_capture", error);
       const message = toUserFacingErrorMessage(error, { context: "photo_capture" });
       setCaptureStatusText("");
@@ -516,18 +593,22 @@ export default function App() {
     } finally {
       setCaptureProcessing(false);
     }
-  }, [client, navigateTo, selectedJob, upsertJobInState]);
+  }, [client, isStaleLocalDeviceContext, navigateTo, selectedJob, upsertJobInState]);
 
   const handleApproveAndSend = useCallback(async (job, customerMessage) => {
     if (!client) {
       return;
     }
 
+    const requestContext = localDeviceContextRef.current;
     setApproveLoading(true);
     setDetailError("");
 
     try {
       const payload = await client.approveAndSend(job, customerMessage);
+      if (isStaleLocalDeviceContext(requestContext)) {
+        return;
+      }
       if (!payload?.job) {
         throw new Error("Missing job payload from backend.");
       }
@@ -537,6 +618,9 @@ export default function App() {
       setCaptureReviewState(null);
       Alert.alert("Job Sent", "Estimate sent and recorded.");
     } catch (error) {
+      if (isStaleLocalDeviceContext(requestContext)) {
+        return;
+      }
       logUiError("approve_send", error);
       const jobForQueue = error?.approvedJob || job;
       if (error?.approvedJob) {
@@ -577,13 +661,14 @@ export default function App() {
     } finally {
       setApproveLoading(false);
     }
-  }, [client, navigateTo, queueOperationFromFailure]);
+  }, [client, isStaleLocalDeviceContext, navigateTo, queueOperationFromFailure]);
 
   const handleSaveJobChanges = useCallback(async (job) => {
     if (!client || !job?.id) {
       return false;
     }
 
+    const requestContext = localDeviceContextRef.current;
     setSavingJobDetails(true);
     setDetailError("");
     setCaptureResultText("");
@@ -591,6 +676,9 @@ export default function App() {
 
     try {
       const payload = await client.saveJob(job);
+      if (isStaleLocalDeviceContext(requestContext)) {
+        return false;
+      }
       if (!payload?.job) {
         throw new Error("Backend did not return saved job.");
       }
@@ -605,6 +693,10 @@ export default function App() {
         job,
         error
       });
+
+      if (isStaleLocalDeviceContext(requestContext)) {
+        return false;
+      }
 
       if (queued.classification?.type === "transient") {
         const queueMessage = "Changes queued for retry. They will sync automatically when the backend is reachable.";
@@ -629,13 +721,16 @@ export default function App() {
     } finally {
       setSavingJobDetails(false);
     }
-  }, [client, navigateTo, queueOperationFromFailure, upsertJobInState]);
+  }, [client, isStaleLocalDeviceContext, navigateTo, queueOperationFromFailure, upsertJobInState]);
 
   const handleSaveConfig = useCallback(async (value) => {
     setSavingConfig(true);
 
     try {
       const saved = await saveBackendConfig(value);
+      if (shouldResetLocalJobState(backendConfigRef.current, saved)) {
+        clearVisibleJobState();
+      }
       await syncOfflineQueueContext(saved);
       backendConfigRef.current = saved;
       setBackendConfig(saved);
@@ -643,7 +738,7 @@ export default function App() {
     } finally {
       setSavingConfig(false);
     }
-  }, [productOnboardingComplete, replaceScreen, syncOfflineQueueContext]);
+  }, [clearVisibleJobState, productOnboardingComplete, replaceScreen, syncOfflineQueueContext]);
 
   const handleValidateConnection = useCallback(async (value) => {
     try {
@@ -704,23 +799,74 @@ export default function App() {
   }, []);
 
   const handleSessionSignOut = useCallback(async (value) => {
-    const nextConfig = {
-      ...(value || backendConfig || {}),
-      sessionAuth: null
-    };
+    const nextConfig = clearBackendCredentials(value || backendConfig || {});
 
+    clearVisibleJobState();
     await syncOfflineQueueContext(nextConfig);
     await saveBackendConfig(nextConfig);
     backendConfigRef.current = nextConfig;
     setBackendConfig(nextConfig);
+    replaceScreen(SCREEN.CONFIG);
     return { ok: true };
-  }, [backendConfig, navigateTo, syncOfflineQueueContext]);
+  }, [backendConfig, clearVisibleJobState, replaceScreen, syncOfflineQueueContext]);
+
+  const handleClearWorkspaceData = useCallback(() => {
+    if (!client || clearingWorkspace) {
+      return;
+    }
+
+    Alert.alert(
+      "Clear workspace data?",
+      "This removes the current workspace jobs, media, and offline queue from this device. Your session stays active.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Clear Data",
+          style: "destructive",
+          onPress: async () => {
+            setClearingWorkspace(true);
+            try {
+              const purgeResult = await client.clearOrgData();
+              clearVisibleJobState();
+
+              try {
+                const clearedQueue = await offlineQueue.clearAllOperations();
+                setOfflineQueueSnapshot(clearedQueue);
+              } catch (queueError) {
+                logUiError("config_clear_workspace_queue", queueError);
+              }
+
+              const removedJobs = Number.isFinite(Number(purgeResult?.deletedCount))
+                ? Number(purgeResult.deletedCount)
+                : 0;
+              const removedMedia = Number.isFinite(Number(purgeResult?.mediaRemovedCount))
+                ? Number(purgeResult.mediaRemovedCount)
+                : 0;
+              Alert.alert(
+                "Workspace data cleared",
+                `Removed ${removedJobs} job(s) and ${removedMedia} media file(s).`
+              );
+            } catch (error) {
+              logUiError("config_clear_workspace", error);
+              Alert.alert(
+                "Clear Workspace Data",
+                toUserFacingErrorMessage(error, { context: "config_clear_workspace" })
+              );
+            } finally {
+              setClearingWorkspace(false);
+            }
+          }
+        }
+      ]
+    );
+  }, [client, clearingWorkspace, clearVisibleJobState, offlineQueue]);
 
   const createDraftJob = useCallback(async (jobDraft, context = "create_job", { replace = false } = {}) => {
     if (!client) {
       return false;
     }
 
+    const requestContext = localDeviceContextRef.current;
     const openDetailScreen = () => {
       if (replace) {
         replaceScreen(SCREEN.DETAIL);
@@ -735,6 +881,9 @@ export default function App() {
 
     try {
       const payload = await client.saveJob(jobDraft);
+      if (isStaleLocalDeviceContext(requestContext)) {
+        return false;
+      }
       if (!payload?.job) {
         throw new Error("Backend did not return created draft job.");
       }
@@ -748,12 +897,19 @@ export default function App() {
       openDetailScreen();
       return true;
     } catch (error) {
+      if (isStaleLocalDeviceContext(requestContext)) {
+        return false;
+      }
       logUiError(context, error);
       const queued = await queueOperationFromFailure({
         kind: "save",
         job: jobDraft,
         error
       });
+
+      if (isStaleLocalDeviceContext(requestContext)) {
+        return false;
+      }
 
       if (queued.classification?.type === "transient") {
         const queueMessage = "Draft queued for retry. You can keep editing and it will sync when connectivity stabilizes.";
@@ -789,7 +945,7 @@ export default function App() {
     } finally {
       setCreatingJob(false);
     }
-  }, [client, navigateTo, queueOperationFromFailure, replaceScreen, upsertJobInState]);
+  }, [client, isStaleLocalDeviceContext, navigateTo, queueOperationFromFailure, replaceScreen, upsertJobInState]);
 
   const defaultLaborRate = backendConfig?.defaultLaborRate;
 
@@ -849,9 +1005,11 @@ export default function App() {
         initialConfig={backendConfig}
         onSignIn={handleSessionSignIn}
         onSignOut={handleSessionSignOut}
+        onClearWorkspace={handleClearWorkspaceData}
         onValidateConnection={handleValidateConnection}
         onSave={handleSaveConfig}
-        saving={savingConfig}
+        saving={savingConfig || clearingWorkspace}
+        clearingWorkspace={clearingWorkspace}
       />
     );
   }

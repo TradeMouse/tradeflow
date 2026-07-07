@@ -49,12 +49,15 @@ export function BackendConfigSessionSection({
   saving,
   hasSession,
   signingIn,
+  clearingWorkspace,
   signInStatus,
   canRunSignIn,
   canRunSignOut,
+  canRunClearWorkspace,
   onAuthTokenChange,
   onSignInPress,
-  onSignOutPress
+  onSignOutPress,
+  onClearWorkspacePress
 }) {
   return (
     <>
@@ -93,6 +96,22 @@ export function BackendConfigSessionSection({
           </Pressable>
         ) : null}
       </View>
+
+      {hasSession ? (
+        <Pressable
+          disabled={!canRunClearWorkspace}
+          onPress={onClearWorkspacePress}
+          style={({ pressed }) => [
+            styles.dangerButton,
+            !canRunClearWorkspace && styles.buttonDisabled,
+            pressed && styles.buttonPressed
+          ]}
+        >
+          <Text style={styles.dangerButtonText}>
+            {clearingWorkspace ? "Clearing..." : "Clear Workspace Data"}
+          </Text>
+        </Pressable>
+      ) : null}
 
       <Pressable
         disabled={!canRunSignIn}
@@ -567,6 +586,20 @@ const styles = StyleSheet.create({
   },
   sessionActionText: {
     color: COLORS.ink,
+    fontSize: 12,
+    fontWeight: "700"
+  },
+  dangerButton: {
+    marginTop: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "#d59b5f",
+    backgroundColor: "rgba(200, 117, 42, 0.08)",
+    paddingVertical: 10,
+    alignItems: "center"
+  },
+  dangerButtonText: {
+    color: COLORS.warnText,
     fontSize: 12,
     fontWeight: "700"
   },

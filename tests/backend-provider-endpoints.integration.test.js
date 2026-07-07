@@ -490,6 +490,105 @@ test("media upload endpoint persists media and returns backend reference URL", a
   }
 });
 
+test("org data purge endpoint clears current org jobs and media", async () => {
+  const backend = await startBackend({
+    seedJobs: [makeJob("job-org-purge")]
+  });
+
+  try {
+    const uploadResponse = await fetch(`${backend.baseUrl}/api/media`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({
+        imageBase64: Buffer.from("purge me", "utf8").toString("base64"),
+        mimeType: "image/jpeg",
+        fileName: "purge.jpg",
+        width: 320,
+        height: 240
+      })
+    });
+    assert.equal(uploadResponse.status, 200);
+    const uploadBody = await uploadResponse.json();
+    assert.ok(uploadBody.media?.url);
+
+    const purgeResponse = await fetch(`${backend.baseUrl}/api/orgs/data`, {
+      method: "DELETE",
+      headers: authHeaders()
+    });
+    assert.equal(purgeResponse.status, 200);
+    const purgeBody = await purgeResponse.json();
+    assert.equal(purgeBody.ok, true);
+    assert.equal(purgeBody.deletedCount >= 1, true);
+    assert.equal(purgeBody.mediaRemovedCount >= 1, true);
+
+    const listResponse = await fetch(`${backend.baseUrl}/api/jobs`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(listResponse.status, 200);
+    const listBody = await listResponse.json();
+    assert.equal((listBody.jobs || []).length, 0);
+
+    const mediaResponse = await fetch(uploadBody.media.url, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(mediaResponse.status, 404);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("org data retention endpoint clears current org jobs and media", async () => {
+  const backend = await startBackend({
+    seedJobs: [makeJob("job-org-retention")]
+  });
+
+  try {
+    const uploadResponse = await fetch(`${backend.baseUrl}/api/media`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({
+        imageBase64: Buffer.from("retention me", "utf8").toString("base64"),
+        mimeType: "image/jpeg",
+        fileName: "retention.jpg",
+        width: 320,
+        height: 240
+      })
+    });
+    assert.equal(uploadResponse.status, 200);
+    const uploadBody = await uploadResponse.json();
+    assert.ok(uploadBody.media?.url);
+
+    const purgeResponse = await fetch(`${backend.baseUrl}/api/orgs/data/retention`, {
+      method: "POST",
+      headers: authHeaders()
+    });
+    assert.equal(purgeResponse.status, 200);
+    const purgeBody = await purgeResponse.json();
+    assert.equal(purgeBody.ok, true);
+    assert.equal(purgeBody.mode, "retention");
+    assert.equal(purgeBody.deletedCount >= 1, true);
+    assert.equal(purgeBody.mediaRemovedCount >= 1, true);
+
+    const listResponse = await fetch(`${backend.baseUrl}/api/jobs`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(listResponse.status, 200);
+    const listBody = await listResponse.json();
+    assert.equal((listBody.jobs || []).length, 0);
+
+    const mediaResponse = await fetch(uploadBody.media.url, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(mediaResponse.status, 404);
+  } finally {
+    await backend.stop();
+  }
+});
+
 test("send endpoint requires bearer auth", async () => {
   const backend = await startBackend({
     seedJobs: [makeJob("job-send-auth", { status: "approved" })]

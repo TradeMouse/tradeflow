@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 
 export function createMediaApiRouteSupport({
@@ -81,6 +81,54 @@ export function createMediaApiRouteSupport({
         orgId: orgResolution.orgId,
         mediaFileName
       });
+    }
+  }
+
+  async function purgeOrgMediaDirectory(orgId) {
+    const normalizedOrgId = sanitizeOrgId(orgId);
+    if (!normalizedOrgId) {
+      return {
+        ok: false,
+        status: 422,
+        error: "Org id is required for media purge",
+        removedCount: 0
+      };
+    }
+
+    const orgMediaDirectory = resolve(mediaDirectory, normalizedOrgId);
+    if (!isWithinDirectory(orgMediaDirectory, mediaDirectory)) {
+      return {
+        ok: false,
+        status: 500,
+        error: "Media path resolution failed",
+        removedCount: 0
+      };
+    }
+
+    try {
+      const entries = await readdir(orgMediaDirectory, { withFileTypes: true });
+      const removedCount = entries.filter((entry) => entry.isFile()).length;
+      await rm(orgMediaDirectory, { recursive: true, force: true });
+      return {
+        ok: true,
+        removedCount,
+        purged: removedCount > 0
+      };
+    } catch (error) {
+      if (error && typeof error === "object" && error.code === "ENOENT") {
+        return {
+          ok: true,
+          removedCount: 0,
+          purged: false
+        };
+      }
+
+      return {
+        ok: false,
+        status: 503,
+        error: "Media purge failed",
+        removedCount: 0
+      };
     }
   }
 
@@ -356,6 +404,7 @@ export function createMediaApiRouteSupport({
 
   return {
     parseMediaApiRoute,
-    handleMediaRequest
+    handleMediaRequest,
+    purgeOrgMediaDirectory
   };
 }

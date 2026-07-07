@@ -6,6 +6,7 @@ import {
   StyleSheet,
 } from "react-native";
 import { DEFAULT_BACKEND_CONFIG } from "../storage/backend-config-store";
+import { clearBackendCredentials } from "../storage/local-device-state";
 import {
   BackendConfigDeploymentSection,
   BackendConfigHeroCard,
@@ -91,10 +92,12 @@ function toConfigKey({
 export function BackendConfigScreen({
   initialConfig,
   saving,
+  clearingWorkspace,
   onSave,
   onValidateConnection,
   onSignIn,
-  onSignOut
+  onSignOut,
+  onClearWorkspace
 }) {
   const [deploymentProfile, setDeploymentProfile] = useState(
     normalizeDeploymentProfile(initialConfig?.deploymentProfile)
@@ -200,6 +203,11 @@ export function BackendConfigScreen({
     && typeof onSignIn === "function"
     && bootstrapAccessCode.length > 0;
   const canRunSignOut = !saving && !signingIn && hasSession && typeof onSignOut === "function";
+  const canRunClearWorkspace = !saving
+    && !signingIn
+    && hasSession
+    && !clearingWorkspace
+    && typeof onClearWorkspace === "function";
   const requiresSessionForStandardFlow = deploymentProfile === DEPLOYMENT_PROFILE_MANAGED;
   const hasSignInPrereq = !requiresSessionForStandardFlow || hasSession;
   const canSave = !saving
@@ -219,6 +227,12 @@ export function BackendConfigScreen({
     setConnectionStatus(createConnectionStatus());
   }
 
+  function clearSessionStateForContextChange() {
+    setSessionAuth(null);
+    setSignInStatus(createConnectionStatus());
+    setConnectionStatus(createConnectionStatus());
+  }
+
   function buildConfigPayload(nextSessionAuth = sessionAuth, nextAuthToken = authToken) {
     return {
       deploymentProfile,
@@ -233,6 +247,39 @@ export function BackendConfigScreen({
     };
   }
 
+  function handleAuthTokenChange(nextValue) {
+    setAuthToken(nextValue);
+    if (sessionAuth) {
+      clearSessionStateForContextChange();
+    }
+  }
+
+  function handleDeploymentProfileChange(nextProfile) {
+    if (nextProfile !== deploymentProfile) {
+      clearSessionStateForContextChange();
+    }
+    setDeploymentProfile(nextProfile);
+  }
+
+  function handleCustomBaseUrlChange(nextValue) {
+    if (nextValue !== customBaseUrl) {
+      clearSessionStateForContextChange();
+    }
+    setCustomBaseUrl(nextValue);
+  }
+
+  function handleCustomOrgIdChange(nextValue) {
+    if (nextValue !== customOrgId) {
+      clearSessionStateForContextChange();
+    }
+    setCustomOrgId(nextValue);
+  }
+
+  function handleAllowCustomLocalDevChange() {
+    clearSessionStateForContextChange();
+    setAllowCustomLocalDev((value) => !value);
+  }
+
   function applyPreset(preset, { resetAccessCode = false } = {}) {
     setDeploymentProfile(DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM);
     setCustomBaseUrl(preset.baseUrl);
@@ -241,8 +288,8 @@ export function BackendConfigScreen({
     setAdminMode(true);
     if (resetAccessCode) {
       setAuthToken(DEFAULT_BACKEND_CONFIG.authToken);
-      setSessionAuth(null);
     }
+    clearSessionStateForContextChange();
     setSignInStatus(createConnectionStatus());
     setShowAdvanced(true);
     resetConnectionStatus();
@@ -340,9 +387,11 @@ export function BackendConfigScreen({
     setSigningIn(true);
     try {
       if (typeof onSignOut === "function") {
-        await onSignOut(buildConfigPayload());
+        await onSignOut(clearBackendCredentials(buildConfigPayload()));
       }
-      setSessionAuth(null);
+      const cleared = clearBackendCredentials({ authToken, sessionAuth });
+      setAuthToken(cleared.authToken);
+      setSessionAuth(cleared.sessionAuth);
       setSignInStatus(createConnectionStatus("success", "Signed out. Sign in again to continue."));
       setConnectionStatus(createConnectionStatus());
     } finally {
@@ -367,12 +416,15 @@ export function BackendConfigScreen({
           saving={saving}
           hasSession={hasSession}
           signingIn={signingIn}
+          clearingWorkspace={clearingWorkspace}
           signInStatus={signInStatus}
           canRunSignIn={canRunSignIn}
           canRunSignOut={canRunSignOut}
-          onAuthTokenChange={setAuthToken}
+          canRunClearWorkspace={canRunClearWorkspace}
+          onAuthTokenChange={handleAuthTokenChange}
           onSignInPress={handleSignIn}
           onSignOutPress={handleSignOut}
+          onClearWorkspacePress={onClearWorkspace}
         />
 
         <BackendConfigPricingSection
@@ -399,11 +451,11 @@ export function BackendConfigScreen({
           saveHint={saveHint}
           onToggleAdminMode={() => setAdminMode((value) => !value)}
           onToggleShowAdvanced={() => setShowAdvanced((value) => !value)}
-          onSetManagedProfile={() => setDeploymentProfile(DEPLOYMENT_PROFILE_MANAGED)}
-          onSetCustomProfile={() => setDeploymentProfile(DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM)}
-          onCustomBaseUrlChange={setCustomBaseUrl}
-          onCustomOrgIdChange={setCustomOrgId}
-          onToggleLocalDev={() => setAllowCustomLocalDev((value) => !value)}
+          onSetManagedProfile={() => handleDeploymentProfileChange(DEPLOYMENT_PROFILE_MANAGED)}
+          onSetCustomProfile={() => handleDeploymentProfileChange(DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM)}
+          onCustomBaseUrlChange={handleCustomBaseUrlChange}
+          onCustomOrgIdChange={handleCustomOrgIdChange}
+          onToggleLocalDev={handleAllowCustomLocalDevChange}
           onUseEmulatorPreset={() => applyPreset(EMULATOR_PRESET)}
           onUseLocalhostPreset={() => applyPreset(LOCALHOST_PRESET)}
           onRunConnectionCheck={handleConnectionCheck}

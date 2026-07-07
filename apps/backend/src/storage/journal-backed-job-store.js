@@ -140,6 +140,46 @@ export class JournalBackedJobStore {
     };
   }
 
+  async deleteByOrg(orgId) {
+    await this.#ensureLoaded();
+
+    const normalizedOrgId = typeof orgId === "string" ? orgId.trim() : "";
+    if (!normalizedOrgId) {
+      return {
+        ok: false,
+        status: 422,
+        error: "Org id is required",
+        persistence: this.#clone(this.#lastPersistence)
+      };
+    }
+
+    const deletion = this.#splitRecordsByOrg(normalizedOrgId);
+    if (deletion.deletedJobs.length === 0) {
+      return {
+        ok: true,
+        status: 200,
+        deletedCount: 0,
+        deletedJobs: [],
+        persistence: this.#clone(this.#lastPersistence)
+      };
+    }
+
+    if (this.#strictPersistenceMode) {
+      return this.#runStrictDelete(deletion);
+    }
+
+    this.#records = deletion.remainingRecords;
+    const persistence = await this.#rewriteLoadedRecordsForPolicy(this.#records);
+
+    return {
+      ok: true,
+      status: 200,
+      deletedCount: deletion.deletedJobs.length,
+      deletedJobs: deletion.deletedJobs.map((job) => this.#clone(job)),
+      persistence
+    };
+  }
+
   getPersistenceSnapshot() {
     return this.#clone(this.#lastPersistence);
   }
@@ -235,6 +275,35 @@ export class JournalBackedJobStore {
         ok: true,
         status: 200,
         job: this.#clone(normalizedJob),
+        persistence
+      };
+    });
+
+    this.#strictWriteQueue = operation.then(() => undefined, () => undefined);
+    return operation;
+  }
+
+  async #runStrictDelete(deletion) {
+    const operation = this.#strictWriteQueue.then(async () => {
+      const candidateRecords = deletion.remainingRecords instanceof Map
+        ? new Map(deletion.remainingRecords)
+        : new Map();
+      const persistence = await this.#rewriteLoadedRecordsForPolicy(candidateRecords);
+      if (!persistence.persisted) {
+        return {
+          ok: false,
+          status: 503,
+          error: `Durable persistence required in strict mode (${persistence.reason})`,
+          persistence
+        };
+      }
+
+      this.#records = candidateRecords;
+      return {
+        ok: true,
+        status: 200,
+        deletedCount: deletion.deletedJobs.length,
+        deletedJobs: deletion.deletedJobs.map((job) => this.#clone(job)),
         persistence
       };
     });
@@ -462,10 +531,10 @@ export class JournalBackedJobStore {
     return this.#writeAtomicFile(this.#walFilePath, `${validLines.join("\n")}\n`);
   }
 
-  async #rewriteLoadedRecordsForPolicy() {
+  async #rewriteLoadedRecordsForPolicy(sourceRecords = this.#records) {
     const payload = {
       version: 1,
-      jobs: Array.from(this.#records.values(), (record) => this.#helpers.serializeRecordForPersistence(record))
+      jobs: Array.from(sourceRecords.values(), (record) => this.#helpers.serializeRecordForPersistence(record))
     };
 
     this.#writeQueue = this.#writeQueue.then(async () => {
@@ -499,6 +568,25 @@ export class JournalBackedJobStore {
     const status = await this.#writeQueue;
     this.#lastPersistence = status;
     return this.#clone(status);
+  }
+
+  #splitRecordsByOrg(orgId) {
+    const remainingRecords = new Map();
+    const deletedJobs = [];
+
+    for (const [key, record] of this.#records.entries()) {
+      if (record.orgId === orgId) {
+        deletedJobs.push(record.job);
+        continue;
+      }
+
+      remainingRecords.set(key, record);
+    }
+
+    return {
+      remainingRecords,
+      deletedJobs
+    };
   }
 
   async #appendUpsertOperation(record, recordsForCheckpoint) {

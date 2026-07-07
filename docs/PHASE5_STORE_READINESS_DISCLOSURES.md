@@ -1,6 +1,6 @@
 # Phase 5 Store Readiness Disclosures (Android-First)
 
-Updated: 2026-05-20  
+Updated: 2026-07-06
 Scope: Android rollout/release submission package.  
 iOS status: Paused and deferred until after Android rollout/release.
 
@@ -55,14 +55,14 @@ Use this mapping when answering privacy and data-safety prompts:
 
 Use these references when reviewers request technical backing:
 
-- `apps/mobile/README.md` (capture flow + permission behavior)
-- `apps/backend/README.md` (auth/org scope, transcript policy, media endpoints, encryption-at-rest options)
+- `apps/mobile/README.md` (capture flow, device-local config/session state, queue retention controls, permission behavior)
+- `apps/backend/README.md` (auth/org scope, transcript policy, media endpoints, encryption-at-rest options, retention matrix)
 - `docs/PHASE5_STEP2_RELIABILITY_RUNBOOKS.md` (redaction and incident evidence hygiene)
 - `docs/NEXT_STEPS.md` (Android-first release direction and iOS pause)
 
-## 6) Open follow-up items (not blocking Android doc package)
+## 6) Retention and clearing policy
 
-Retention and deletion policy (effective for Android rollout/release):
+Current retention policy reflected in the implementation:
 
 - Media files (job-site photos): retain for up to 365 days from upload, then purge by scheduled cleanup job owned by backend operations.
 - Customer/job record fields (customer name/phone/address, job notes, extracted summary/line items): retain for up to 7 years to support normal contractor recordkeeping and dispute workflows, then archive/purge per org policy.
@@ -71,12 +71,15 @@ Retention and deletion policy (effective for Android rollout/release):
   - default policy remains scrubbed (not persisted);
   - if `TRADEFLOW_BACKEND_TRANSCRIPT_POLICY=store` is enabled for an org, retain raw transcript for up to 30 days and purge on schedule.
 
+Clearing behavior:
+
+- Device-local backend config and session auth live on the mobile device; signing out clears the session-auth portion of that local state.
+- Offline queue state is device-local and is scoped by backend URL, org, and session fingerprint; when that scope changes, queued local operations are discarded and rebuilt for the new context.
+- Customer/job data remains org-scoped in the backend, so clearing or purging is performed at the org level rather than per-user.
+
 Operational controls:
 
+- `DELETE /api/orgs/data` provides the authenticated org-scoped purge hook for jobs and media.
+- `POST /api/orgs/data/retention` exposes the same cleanup path for retention sweeps.
 - Purge workflows must run from authenticated backend operational contexts and produce redacted audit logs.
 - Any retention override for legal hold must be org-scoped, time-bounded, and documented in incident/release notes.
-
-Remaining follow-up items:
-
-- Re-run and capture final Android reviewer evidence bundle at release candidate build time.
-- Re-open equivalent iOS disclosure submission scope only after Android rollout/release.
