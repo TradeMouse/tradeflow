@@ -1,9 +1,12 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
   KeyboardAvoidingView,
+  Pressable,
   Platform,
   ScrollView,
   StyleSheet,
+  Text,
+  View
 } from "react-native";
 import { DEFAULT_BACKEND_CONFIG } from "../storage/backend-config-store";
 import { clearBackendCredentials } from "../storage/local-device-state";
@@ -416,15 +419,12 @@ export function BackendConfigScreen({
           saving={saving}
           hasSession={hasSession}
           signingIn={signingIn}
-          clearingWorkspace={clearingWorkspace}
           signInStatus={signInStatus}
           canRunSignIn={canRunSignIn}
           canRunSignOut={canRunSignOut}
-          canRunClearWorkspace={canRunClearWorkspace}
           onAuthTokenChange={handleAuthTokenChange}
           onSignInPress={handleSignIn}
           onSignOutPress={handleSignOut}
-          onClearWorkspacePress={onClearWorkspace}
         />
 
         <BackendConfigPricingSection
@@ -434,34 +434,81 @@ export function BackendConfigScreen({
           onDefaultLaborRateChange={setDefaultLaborRate}
         />
 
-        <BackendConfigDeploymentSection
-          deploymentProfile={deploymentProfile}
-          adminMode={adminMode}
-          showAdvanced={showAdvanced}
-          saving={saving}
-          allowCustomLocalDev={allowCustomLocalDev}
-          customBaseUrl={customBaseUrl}
-          customOrgId={customOrgId}
-          managedBaseUrl={MANAGED_DEPLOYMENT.baseUrl}
-          managedOrgId={MANAGED_DEPLOYMENT.orgId}
-          validationError={validationError}
-          connectionStatus={connectionStatus}
-          canRunConnectionCheck={canRunConnectionCheck}
-          canSave={canSave}
-          saveHint={saveHint}
-          onToggleAdminMode={() => setAdminMode((value) => !value)}
-          onToggleShowAdvanced={() => setShowAdvanced((value) => !value)}
-          onSetManagedProfile={() => handleDeploymentProfileChange(DEPLOYMENT_PROFILE_MANAGED)}
-          onSetCustomProfile={() => handleDeploymentProfileChange(DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM)}
-          onCustomBaseUrlChange={handleCustomBaseUrlChange}
-          onCustomOrgIdChange={handleCustomOrgIdChange}
-          onToggleLocalDev={handleAllowCustomLocalDevChange}
-          onUseEmulatorPreset={() => applyPreset(EMULATOR_PRESET)}
-          onUseLocalhostPreset={() => applyPreset(LOCALHOST_PRESET)}
-          onRunConnectionCheck={handleConnectionCheck}
-          onOpenAdvanced={() => setShowAdvanced(true)}
-          onSavePress={() => onSave(buildConfigPayload())}
-        />
+        <Pressable
+          disabled={saving || signingIn || clearingWorkspace}
+          onPress={() => setShowAdvanced((value) => !value)}
+          style={({ pressed }) => [
+            styles.advancedDisclosureButton,
+            showAdvanced && styles.advancedDisclosureButtonActive,
+            (saving || signingIn || clearingWorkspace) && styles.buttonDisabled,
+            pressed && styles.buttonPressed
+          ]}
+        >
+          <View style={styles.advancedDisclosureCopyWrap}>
+            <Text style={styles.advancedDisclosureButtonText}>
+              {showAdvanced ? "Hide advanced deployment" : "Advanced deployment and admin"}
+            </Text>
+            <Text style={styles.advancedDisclosureButtonCopy}>
+              Deployment profile, connection checks, and workspace reset.
+            </Text>
+          </View>
+          <Text style={styles.advancedDisclosureState}>
+            {showAdvanced ? "Close" : "Open"}
+          </Text>
+        </Pressable>
+
+        {validationError && !showAdvanced ? (
+          <View style={styles.warningBanner}>
+            <Text style={styles.warningText}>{validationError}</Text>
+          </View>
+        ) : null}
+
+        {showAdvanced ? (
+          <BackendConfigDeploymentSection
+            deploymentProfile={deploymentProfile}
+            adminMode={adminMode}
+            showSaveButton={false}
+            saving={saving}
+            allowCustomLocalDev={allowCustomLocalDev}
+            customBaseUrl={customBaseUrl}
+            customOrgId={customOrgId}
+            managedBaseUrl={MANAGED_DEPLOYMENT.baseUrl}
+            managedOrgId={MANAGED_DEPLOYMENT.orgId}
+            validationError={validationError}
+            connectionStatus={connectionStatus}
+            canRunConnectionCheck={canRunConnectionCheck}
+            canSave={canSave}
+            saveHint={saveHint}
+            hasSession={hasSession}
+            clearingWorkspace={clearingWorkspace}
+            canRunClearWorkspace={canRunClearWorkspace}
+            onToggleAdminMode={() => setAdminMode((value) => !value)}
+            onSetManagedProfile={() => handleDeploymentProfileChange(DEPLOYMENT_PROFILE_MANAGED)}
+            onSetCustomProfile={() => handleDeploymentProfileChange(DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM)}
+            onCustomBaseUrlChange={handleCustomBaseUrlChange}
+            onCustomOrgIdChange={handleCustomOrgIdChange}
+            onToggleLocalDev={handleAllowCustomLocalDevChange}
+            onUseEmulatorPreset={() => applyPreset(EMULATOR_PRESET)}
+            onUseLocalhostPreset={() => applyPreset(LOCALHOST_PRESET)}
+            onRunConnectionCheck={handleConnectionCheck}
+            onClearWorkspacePress={onClearWorkspace}
+            onSavePress={() => onSave(buildConfigPayload())}
+          />
+        ) : null}
+
+        {saveHint ? <Text style={styles.note}>{saveHint}</Text> : null}
+
+        <Pressable
+          disabled={!canSave}
+          onPress={() => onSave(buildConfigPayload())}
+          style={({ pressed }) => [
+            styles.primaryButton,
+            !canSave && styles.buttonDisabled,
+            pressed && styles.buttonPressed
+          ]}
+        >
+          <Text style={styles.primaryButtonText}>{saving ? "Saving..." : "Save and Continue"}</Text>
+        </Pressable>
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -531,6 +578,47 @@ const styles = StyleSheet.create({
   formPanelContent: {
     padding: 14,
     paddingBottom: 20
+  },
+  advancedDisclosureCopy: {
+    color: COLORS.muted,
+    lineHeight: 18,
+    marginTop: 14,
+    marginBottom: 8
+  },
+  advancedDisclosureButton: {
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: COLORS.line,
+    backgroundColor: "#ffffff",
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between"
+  },
+  advancedDisclosureButtonActive: {
+    backgroundColor: COLORS.accentWash,
+    borderColor: "#9dc9c2"
+  },
+  advancedDisclosureButtonText: {
+    color: COLORS.ink,
+    fontWeight: "700"
+  },
+  advancedDisclosureButtonCopy: {
+    color: COLORS.muted,
+    fontSize: 12,
+    lineHeight: 16,
+    marginTop: 2
+  },
+  advancedDisclosureCopyWrap: {
+    flex: 1,
+    paddingRight: 12
+  },
+  advancedDisclosureState: {
+    color: COLORS.accentDark,
+    fontSize: 12,
+    fontWeight: "800",
+    textTransform: "uppercase"
   },
   label: {
     color: COLORS.ink,

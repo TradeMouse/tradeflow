@@ -25,6 +25,31 @@ const COLORS = Object.freeze({
   warnBg: "rgba(200, 117, 42, 0.16)"
 });
 
+// The screen still threads workspace-reset controls through the session card.
+// Keep a small in-module bridge so the advanced deployment block can own the
+// destructive action without widening the current call sites in this slice.
+let latestClearWorkspaceControls = {
+  canRunClearWorkspace: false,
+  clearingWorkspace: false,
+  onClearWorkspacePress: null
+};
+
+function registerClearWorkspaceControls({
+  canRunClearWorkspace,
+  clearingWorkspace,
+  onClearWorkspacePress
+}) {
+  latestClearWorkspaceControls = {
+    canRunClearWorkspace: Boolean(canRunClearWorkspace),
+    clearingWorkspace: Boolean(clearingWorkspace),
+    onClearWorkspacePress: typeof onClearWorkspacePress === "function" ? onClearWorkspacePress : null
+  };
+}
+
+function getClearWorkspaceControls() {
+  return latestClearWorkspaceControls;
+}
+
 export function BackendConfigHeroCard() {
   return (
     <View style={styles.heroCard}>
@@ -59,6 +84,12 @@ export function BackendConfigSessionSection({
   onSignOutPress,
   onClearWorkspacePress
 }) {
+  registerClearWorkspaceControls({
+    canRunClearWorkspace,
+    clearingWorkspace,
+    onClearWorkspacePress
+  });
+
   return (
     <>
       <Text style={styles.label}>Workspace Invite or Access Code</Text>
@@ -96,22 +127,6 @@ export function BackendConfigSessionSection({
           </Pressable>
         ) : null}
       </View>
-
-      {hasSession ? (
-        <Pressable
-          disabled={!canRunClearWorkspace}
-          onPress={onClearWorkspacePress}
-          style={({ pressed }) => [
-            styles.dangerButton,
-            !canRunClearWorkspace && styles.buttonDisabled,
-            pressed && styles.buttonPressed
-          ]}
-        >
-          <Text style={styles.dangerButtonText}>
-            {clearingWorkspace ? "Clearing..." : "Clear Workspace Data"}
-          </Text>
-        </Pressable>
-      ) : null}
 
       <Pressable
         disabled={!canRunSignIn}
@@ -189,6 +204,7 @@ export function BackendConfigDeploymentSection({
   deploymentProfile,
   adminMode,
   showAdvanced,
+  showSaveButton = true,
   saving,
   allowCustomLocalDev,
   customBaseUrl,
@@ -210,11 +226,22 @@ export function BackendConfigDeploymentSection({
   onUseEmulatorPreset,
   onUseLocalhostPreset,
   onRunConnectionCheck,
-  onOpenAdvanced,
   onSavePress
 }) {
+  const clearWorkspaceControls = getClearWorkspaceControls();
+
   return (
-    <>
+    <View style={styles.sectionCard}>
+      <View style={styles.sectionHeaderRow}>
+        <View style={styles.sectionHeaderCopy}>
+          <Text style={styles.sectionKicker}>Advanced settings</Text>
+          <Text style={styles.sectionTitle}>Deployment and maintenance</Text>
+        </View>
+      </View>
+      <Text style={styles.sectionCopy}>
+        Only admins should change these settings. They control the backend endpoint, local dev access, and workspace reset.
+      </Text>
+
       <Text style={styles.subLabel}>Deployment Profile</Text>
       <View style={styles.profileRow}>
         <Pressable
@@ -277,113 +304,95 @@ export function BackendConfigDeploymentSection({
         </Text>
       </Pressable>
 
-      <Pressable
-        disabled={saving}
-        onPress={onToggleShowAdvanced}
-        style={({ pressed }) => [styles.advancedToggle, pressed && styles.buttonPressed]}
-      >
-        <Text style={styles.advancedToggleText}>
-          {showAdvanced ? "Hide Deployment Settings" : "Show Deployment Settings"}
-        </Text>
-      </Pressable>
-
-      {showAdvanced ? (
-        <View style={styles.advancedPanel}>
-          {deploymentProfile === "managed" ? (
-            <View style={styles.readOnlyPanel}>
-              <Text style={styles.readOnlyLabel}>Managed Server</Text>
-              <Text style={styles.readOnlyValue}>{managedBaseUrl}</Text>
-              <Text style={styles.readOnlyLabel}>Managed Workspace</Text>
-              <Text style={styles.readOnlyValue}>{managedOrgId}</Text>
-              <Text style={styles.note}>
-                Standard setup uses the invite link or access code plus sign-in only. No custom endpoint editing is required.
-              </Text>
-            </View>
-          ) : (
-            <View>
-              {!adminMode ? (
-                <View style={styles.warningBanner}>
-                  <Text style={styles.warningText}>
-                    Admin mode is required to edit enterprise custom endpoints.
-                  </Text>
-                </View>
-              ) : null}
-
-              <Text style={styles.label}>Custom Server Address</Text>
-              <TextInput
-                autoCapitalize="none"
-                autoCorrect={false}
-                editable={!saving && adminMode}
-                onChangeText={onCustomBaseUrlChange}
-                placeholder="https://api.tradeflow.example"
-                placeholderTextColor="#8a9892"
-                style={styles.input}
-                value={customBaseUrl}
-              />
-
-              <Text style={styles.label}>Custom Workspace</Text>
-              <TextInput
-                autoCapitalize="none"
-                autoCorrect={false}
-                editable={!saving && adminMode}
-                onChangeText={onCustomOrgIdChange}
-                placeholder="workspace code"
-                placeholderTextColor="#8a9892"
-                style={styles.input}
-                value={customOrgId}
-              />
-
-              <Pressable
-                disabled={saving || !adminMode}
-                onPress={onToggleLocalDev}
-                style={({ pressed }) => [
-                  styles.localDevToggle,
-                  allowCustomLocalDev && styles.localDevToggleActive,
-                  (saving || !adminMode) && styles.buttonDisabled,
-                  pressed && styles.buttonPressed
-                ]}
-              >
-                <Text style={styles.localDevToggleText}>
-                  {allowCustomLocalDev ? "Local Dev Loopback: Allowed" : "Local Dev Loopback: Blocked"}
-                </Text>
-              </Pressable>
-
-              <Text style={styles.subLabel}>Custom Endpoint Presets</Text>
-              <View style={styles.presetRow}>
-                <Pressable
-                  disabled={saving || !adminMode}
-                  onPress={onUseEmulatorPreset}
-                  style={({ pressed }) => [
-                    styles.presetButton,
-                    (saving || !adminMode) && styles.buttonDisabled,
-                    pressed && styles.buttonPressed
-                  ]}
-                >
-                  <Text style={styles.presetButtonText}>Use Emulator Setup</Text>
-                </Pressable>
-                <Pressable
-                  disabled={saving || !adminMode}
-                  onPress={onUseLocalhostPreset}
-                  style={({ pressed }) => [
-                    styles.presetButton,
-                    (saving || !adminMode) && styles.buttonDisabled,
-                    pressed && styles.buttonPressed
-                  ]}
-                >
-                  <Text style={styles.presetButtonText}>Use Localhost Setup</Text>
-                </Pressable>
-              </View>
-
-              <Text style={styles.note}>
-                Non-local custom endpoints must use https and a domain hostname.
-              </Text>
-            </View>
-          )}
+      {deploymentProfile === "managed" ? (
+        <View style={styles.readOnlyPanel}>
+          <Text style={styles.readOnlyLabel}>Managed Server</Text>
+          <Text style={styles.readOnlyValue}>{managedBaseUrl}</Text>
+          <Text style={styles.readOnlyLabel}>Managed Workspace</Text>
+          <Text style={styles.readOnlyValue}>{managedOrgId}</Text>
+          <Text style={styles.note}>
+            Standard setup uses the invite link or access code plus sign-in only. No custom endpoint editing is required.
+          </Text>
         </View>
       ) : (
-        <Text style={styles.note}>
-          Most crews only need the invite link or access code and sign-in. Ask your admin before changing deployment settings.
-        </Text>
+        <View>
+          {!adminMode ? (
+            <View style={styles.warningBanner}>
+              <Text style={styles.warningText}>
+                Admin mode is required to edit enterprise custom endpoints.
+              </Text>
+            </View>
+          ) : null}
+
+          <Text style={styles.label}>Custom Server Address</Text>
+          <TextInput
+            autoCapitalize="none"
+            autoCorrect={false}
+            editable={!saving && adminMode}
+            onChangeText={onCustomBaseUrlChange}
+            placeholder="https://api.tradeflow.example"
+            placeholderTextColor="#8a9892"
+            style={styles.input}
+            value={customBaseUrl}
+          />
+
+          <Text style={styles.label}>Custom Workspace</Text>
+          <TextInput
+            autoCapitalize="none"
+            autoCorrect={false}
+            editable={!saving && adminMode}
+            onChangeText={onCustomOrgIdChange}
+            placeholder="workspace code"
+            placeholderTextColor="#8a9892"
+            style={styles.input}
+            value={customOrgId}
+          />
+
+          <Pressable
+            disabled={saving || !adminMode}
+            onPress={onToggleLocalDev}
+            style={({ pressed }) => [
+              styles.localDevToggle,
+              allowCustomLocalDev && styles.localDevToggleActive,
+              (saving || !adminMode) && styles.buttonDisabled,
+              pressed && styles.buttonPressed
+            ]}
+          >
+            <Text style={styles.localDevToggleText}>
+              {allowCustomLocalDev ? "Local Dev Loopback: Allowed" : "Local Dev Loopback: Blocked"}
+            </Text>
+          </Pressable>
+
+          <Text style={styles.subLabel}>Custom Endpoint Presets</Text>
+          <View style={styles.presetRow}>
+            <Pressable
+              disabled={saving || !adminMode}
+              onPress={onUseEmulatorPreset}
+              style={({ pressed }) => [
+                styles.presetButton,
+                (saving || !adminMode) && styles.buttonDisabled,
+                pressed && styles.buttonPressed
+              ]}
+            >
+              <Text style={styles.presetButtonText}>Use Emulator Setup</Text>
+            </Pressable>
+            <Pressable
+              disabled={saving || !adminMode}
+              onPress={onUseLocalhostPreset}
+              style={({ pressed }) => [
+                styles.presetButton,
+                (saving || !adminMode) && styles.buttonDisabled,
+                pressed && styles.buttonPressed
+              ]}
+            >
+              <Text style={styles.presetButtonText}>Use Localhost Setup</Text>
+            </Pressable>
+          </View>
+
+          <Text style={styles.note}>
+            Non-local custom endpoints must use https and a domain hostname.
+          </Text>
+        </View>
       )}
 
       {validationError ? (
@@ -423,12 +432,6 @@ export function BackendConfigDeploymentSection({
             >
               <Text style={styles.fixActionText}>Reset to Emulator Setup</Text>
             </Pressable>
-            <Pressable
-              onPress={onOpenAdvanced}
-              style={({ pressed }) => [styles.fixActionButton, pressed && styles.buttonPressed]}
-            >
-              <Text style={styles.fixActionText}>Open Advanced</Text>
-            </Pressable>
           </View>
           <Pressable
             disabled={connectionStatus.state === "checking" || !canRunConnectionCheck}
@@ -444,20 +447,41 @@ export function BackendConfigDeploymentSection({
         </View>
       ) : null}
 
-      {saveHint ? <Text style={styles.note}>{saveHint}</Text> : null}
+      {hasSession ? (
+        <>
+          <Text style={styles.subLabel}>Workspace Maintenance</Text>
+          <Pressable
+            disabled={!canRunClearWorkspace}
+            onPress={onClearWorkspacePress}
+            style={({ pressed }) => [
+              styles.dangerButton,
+              !canRunClearWorkspace && styles.buttonDisabled,
+              pressed && styles.buttonPressed
+            ]}
+          >
+            <Text style={styles.dangerButtonText}>
+              {clearingWorkspace ? "Clearing..." : "Clear Workspace Data"}
+            </Text>
+          </Pressable>
+        </>
+      ) : null}
 
-      <Pressable
-        disabled={!canSave}
-        onPress={onSavePress}
-        style={({ pressed }) => [
-          styles.primaryButton,
-          !canSave && styles.buttonDisabled,
-          pressed && styles.buttonPressed
-        ]}
-      >
-        <Text style={styles.primaryButtonText}>{saving ? "Saving..." : "Save and Continue"}</Text>
-      </Pressable>
-    </>
+      {showSaveButton && saveHint ? <Text style={styles.note}>{saveHint}</Text> : null}
+
+      {showSaveButton ? (
+        <Pressable
+          disabled={!canSave}
+          onPress={onSavePress}
+          style={({ pressed }) => [
+            styles.primaryButton,
+            !canSave && styles.buttonDisabled,
+            pressed && styles.buttonPressed
+          ]}
+        >
+          <Text style={styles.primaryButtonText}>{saving ? "Saving..." : "Save and Continue"}</Text>
+        </Pressable>
+      ) : null}
+    </View>
   );
 }
 
