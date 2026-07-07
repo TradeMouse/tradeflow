@@ -222,17 +222,11 @@ export function JobDetailScreen({
   const queueRetryHint = sanitizeString(queueStatus?.retryHint, "");
   const successfulDelivery = hasSuccessfulDelivery(job);
   const jumpBarLayout = useMemo(() => {
-    const tileColumns = windowWidth >= 760 ? 4 : windowWidth >= 320 ? 3 : 2;
-    const horizontalPadding = 16 + 14;
-    const gap = tileColumns > 1 ? 8 : 0;
-    const availableWidth = Math.max(windowWidth - horizontalPadding * 2, 0);
-    const tileWidth = tileColumns > 0
-      ? Math.floor((availableWidth - gap * (tileColumns - 1)) / tileColumns)
-      : availableWidth;
+    const availableWidth = Math.max(windowWidth - 64, 0);
+    const tileWidth = Math.min(116, Math.max(88, Math.floor(availableWidth / 4)));
 
     return {
-      tileColumns,
-      tileWidth: Math.max(tileWidth, 0)
+      tileWidth
     };
   }, [windowWidth]);
   const activeWorkflowState = useMemo(() => {
@@ -641,7 +635,6 @@ export function JobDetailScreen({
         <SectionJumpBar
           activeIndex={activeSectionIndex}
           sections={JOB_DETAIL_SECTIONS}
-          tileColumns={jumpBarLayout.tileColumns}
           tileWidth={jumpBarLayout.tileWidth}
           onJump={handleSectionJump}
         />
@@ -984,33 +977,47 @@ function Section({ title, children }) {
   );
 }
 
-function SectionJumpBar({ activeIndex, sections, onJump, tileColumns, tileWidth }) {
+function SectionJumpBar({ activeIndex, sections, onJump, tileWidth }) {
+  const sectionCount = Array.isArray(sections) ? sections.length : 0;
+
   return (
     <View style={styles.jumpBarCard}>
       <View style={styles.jumpBarHeader}>
-        <Text style={styles.jumpBarTitle}>Jump to a section</Text>
-        <Text style={styles.jumpBarHint}>Swipe sideways or tap a section.</Text>
+        <View style={styles.jumpBarHeaderText}>
+          <Text style={styles.jumpBarTitle}>Jump to a section</Text>
+          <Text style={styles.jumpBarHint}>Swipe sideways or tap.</Text>
+        </View>
+        <View style={styles.jumpBarBadge}>
+          <Text style={styles.jumpBarBadgeText}>{activeIndex + 1}/{sectionCount}</Text>
+        </View>
       </View>
-      <View style={styles.jumpBarGrid}>
+      <ScrollView
+        horizontal
+        keyboardShouldPersistTaps="handled"
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.jumpBarRail}
+      >
         {sections.map((section, index) => {
           const selected = index === activeIndex;
-          const isEndOfRow = tileColumns > 0 && (index + 1) % tileColumns === 0;
           return (
             <Pressable
               key={section.key}
               accessibilityRole="button"
+              accessibilityState={{ selected }}
               accessibilityLabel={`${index + 1}. ${section.label}. ${section.description}`}
               onPress={() => onJump(index)}
               style={({ pressed }) => [
                 styles.jumpChip,
-                { width: tileWidth, marginRight: isEndOfRow ? 0 : 8 },
+                { width: tileWidth },
                 selected && styles.jumpChipSelected,
                 pressed && styles.buttonPressed
               ]}
             >
-              <Text style={[styles.jumpChipIndex, selected && styles.jumpChipIndexSelected]}>
-                {index + 1}
-              </Text>
+              <View style={[styles.jumpChipIndexBadge, selected && styles.jumpChipIndexBadgeSelected]}>
+                <Text style={[styles.jumpChipIndex, selected && styles.jumpChipIndexSelected]}>
+                  {index + 1}
+                </Text>
+              </View>
               <Text
                 style={[styles.jumpChipLabel, selected && styles.jumpChipLabelSelected]}
                 numberOfLines={1}
@@ -1020,7 +1027,7 @@ function SectionJumpBar({ activeIndex, sections, onJump, tileColumns, tileWidth 
             </Pressable>
           );
         })}
-      </View>
+      </ScrollView>
     </View>
   );
 }
@@ -1135,16 +1142,23 @@ const styles = StyleSheet.create({
     paddingBottom: 96
   },
   jumpBarCard: {
-    backgroundColor: COLORS.panel,
+    backgroundColor: "#f8fbf9",
     borderColor: COLORS.line,
     borderWidth: 1,
-    borderRadius: 14,
+    borderRadius: 12,
     marginTop: 12,
-    paddingTop: 14,
-    paddingBottom: 14
+    paddingTop: 12,
+    paddingBottom: 12
   },
   jumpBarHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     paddingHorizontal: 14
+  },
+  jumpBarHeaderText: {
+    flex: 1,
+    paddingRight: 10
   },
   jumpBarTitle: {
     color: COLORS.ink,
@@ -1155,23 +1169,37 @@ const styles = StyleSheet.create({
     color: COLORS.muted,
     marginTop: 4
   },
-  jumpBarGrid: {
+  jumpBarBadge: {
+    minWidth: 58,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: COLORS.line,
+    backgroundColor: COLORS.panel,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    alignItems: "center"
+  },
+  jumpBarBadgeText: {
+    color: COLORS.accentDark,
+    fontSize: 12,
+    fontWeight: "800"
+  },
+  jumpBarRail: {
     flexDirection: "row",
-    flexWrap: "wrap",
     alignItems: "stretch",
     paddingHorizontal: 14,
-    paddingTop: 12,
+    paddingTop: 10,
     paddingBottom: 2
   },
   jumpChip: {
-    minHeight: 60,
-    borderRadius: 12,
+    minHeight: 56,
+    borderRadius: 11,
     borderWidth: 1,
     borderColor: COLORS.line,
-    backgroundColor: "#f8fbf9",
+    backgroundColor: COLORS.panel,
     paddingHorizontal: 10,
     paddingVertical: 10,
-    marginBottom: 8,
+    marginRight: 8,
     alignItems: "center",
     justifyContent: "center"
   },
@@ -1181,18 +1209,29 @@ const styles = StyleSheet.create({
   },
   jumpChipIndex: {
     color: COLORS.accentDark,
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: "800",
     textTransform: "uppercase"
+  },
+  jumpChipIndexBadge: {
+    minWidth: 24,
+    borderRadius: 999,
+    backgroundColor: COLORS.accentWash,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    alignItems: "center",
+    marginBottom: 5
+  },
+  jumpChipIndexBadgeSelected: {
+    backgroundColor: "rgba(138, 216, 210, 0.16)"
   },
   jumpChipIndexSelected: {
     color: "#8ad8d2"
   },
   jumpChipLabel: {
     color: COLORS.ink,
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: "700",
-    marginTop: 4,
     textAlign: "center"
   },
   jumpChipLabelSelected: {
