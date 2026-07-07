@@ -134,22 +134,6 @@ export default function App() {
     return true;
   }, []);
 
-  const clearVisibleJobState = useCallback(() => {
-    setJobs([]);
-    setJobsLoading(false);
-    setJobsError("");
-    setSelectedJob(null);
-    setDetailLoading(false);
-    setDetailError("");
-    setApproveLoading(false);
-    setCaptureProcessing(false);
-    setCaptureStatusText("");
-    setCaptureResultText("");
-    setCaptureReviewState(null);
-    setCreatingJob(false);
-    setSavingJobDetails(false);
-  }, []);
-
   const isStaleLocalDeviceContext = useCallback((contextFingerprint) => (
     contextFingerprint !== localDeviceContextRef.current
   ), []);
