@@ -122,10 +122,11 @@ export function BackendConfigScreen({
   const [adminMode, setAdminMode] = useState(false);
   const [authToken, setAuthToken] = useState(initialConfig?.authToken || DEFAULT_BACKEND_CONFIG.authToken);
   const [sessionAuth, setSessionAuth] = useState(() => normalizeSessionAuth(initialConfig?.sessionAuth));
-  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [settingsMode, setSettingsMode] = useState("main");
   const [signingIn, setSigningIn] = useState(false);
   const [signInStatus, setSignInStatus] = useState(() => createConnectionStatus());
   const [connectionStatus, setConnectionStatus] = useState(() => createConnectionStatus());
+  const isAdvancedMode = settingsMode === "advanced";
 
   const activeBaseUrl = deploymentProfile === DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM
     ? customBaseUrl
@@ -294,7 +295,7 @@ export function BackendConfigScreen({
     }
     clearSessionStateForContextChange();
     setSignInStatus(createConnectionStatus());
-    setShowAdvanced(true);
+    setSettingsMode("advanced");
     resetConnectionStatus();
   }
 
@@ -402,6 +403,69 @@ export function BackendConfigScreen({
     }
   }
 
+  if (isAdvancedMode) {
+    return (
+      <KeyboardAvoidingView
+        style={styles.screen}
+        behavior={Platform.select({ ios: "padding", android: undefined })}
+      >
+        <ScrollView
+          style={styles.formPanel}
+          contentContainerStyle={styles.formPanelContent}
+          keyboardShouldPersistTaps="handled"
+        >
+          <Pressable
+            disabled={saving}
+            onPress={() => setSettingsMode("main")}
+            style={({ pressed }) => [
+              styles.advancedBackButton,
+              saving && styles.buttonDisabled,
+              pressed && styles.buttonPressed
+            ]}
+          >
+            <Text style={styles.advancedBackButtonText}>Back to core settings</Text>
+          </Pressable>
+
+          <Text style={styles.advancedScreenKicker}>Advanced settings</Text>
+          <Text style={styles.advancedScreenTitle}>Deployment and admin</Text>
+          <Text style={styles.advancedScreenCopy}>
+            Deployment profile, connection checks, and workspace reset.
+          </Text>
+
+          <BackendConfigDeploymentSection
+            deploymentProfile={deploymentProfile}
+            adminMode={adminMode}
+            saving={saving}
+            allowCustomLocalDev={allowCustomLocalDev}
+            customBaseUrl={customBaseUrl}
+            customOrgId={customOrgId}
+            managedBaseUrl={MANAGED_DEPLOYMENT.baseUrl}
+            managedOrgId={MANAGED_DEPLOYMENT.orgId}
+            validationError={validationError}
+            connectionStatus={connectionStatus}
+            canRunConnectionCheck={canRunConnectionCheck}
+            canSave={canSave}
+            saveHint={saveHint}
+            hasSession={hasSession}
+            clearingWorkspace={clearingWorkspace}
+            canRunClearWorkspace={canRunClearWorkspace}
+            onToggleAdminMode={() => setAdminMode((value) => !value)}
+            onSetManagedProfile={() => handleDeploymentProfileChange(DEPLOYMENT_PROFILE_MANAGED)}
+            onSetCustomProfile={() => handleDeploymentProfileChange(DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM)}
+            onCustomBaseUrlChange={handleCustomBaseUrlChange}
+            onCustomOrgIdChange={handleCustomOrgIdChange}
+            onToggleLocalDev={handleAllowCustomLocalDevChange}
+            onUseEmulatorPreset={() => applyPreset(EMULATOR_PRESET)}
+            onUseLocalhostPreset={() => applyPreset(LOCALHOST_PRESET)}
+            onRunConnectionCheck={handleConnectionCheck}
+            onClearWorkspacePress={onClearWorkspace}
+            onSavePress={() => onSave(buildConfigPayload())}
+          />
+        </ScrollView>
+      </KeyboardAvoidingView>
+    );
+  }
+
   return (
     <KeyboardAvoidingView
       style={styles.screen}
@@ -434,66 +498,34 @@ export function BackendConfigScreen({
           onDefaultLaborRateChange={setDefaultLaborRate}
         />
 
+        <Text style={styles.advancedDisclosureCopy}>
+          Advanced deployment opens on a separate screen so the core settings stay compact.
+        </Text>
+
         <Pressable
           disabled={saving || signingIn || clearingWorkspace}
-          onPress={() => setShowAdvanced((value) => !value)}
+          onPress={() => setSettingsMode("advanced")}
           style={({ pressed }) => [
             styles.advancedDisclosureButton,
-            showAdvanced && styles.advancedDisclosureButtonActive,
             (saving || signingIn || clearingWorkspace) && styles.buttonDisabled,
             pressed && styles.buttonPressed
           ]}
         >
           <View style={styles.advancedDisclosureCopyWrap}>
             <Text style={styles.advancedDisclosureButtonText}>
-              {showAdvanced ? "Hide advanced deployment" : "Advanced deployment and admin"}
+              Advanced deployment and admin
             </Text>
             <Text style={styles.advancedDisclosureButtonCopy}>
               Deployment profile, connection checks, and workspace reset.
             </Text>
           </View>
-          <Text style={styles.advancedDisclosureState}>
-            {showAdvanced ? "Close" : "Open"}
-          </Text>
+          <Text style={styles.advancedDisclosureState}>Open</Text>
         </Pressable>
 
-        {validationError && !showAdvanced ? (
+        {validationError ? (
           <View style={styles.warningBanner}>
             <Text style={styles.warningText}>{validationError}</Text>
           </View>
-        ) : null}
-
-        {showAdvanced ? (
-          <BackendConfigDeploymentSection
-            deploymentProfile={deploymentProfile}
-            adminMode={adminMode}
-            showSaveButton={false}
-            saving={saving}
-            allowCustomLocalDev={allowCustomLocalDev}
-            customBaseUrl={customBaseUrl}
-            customOrgId={customOrgId}
-            managedBaseUrl={MANAGED_DEPLOYMENT.baseUrl}
-            managedOrgId={MANAGED_DEPLOYMENT.orgId}
-            validationError={validationError}
-            connectionStatus={connectionStatus}
-            canRunConnectionCheck={canRunConnectionCheck}
-            canSave={canSave}
-            saveHint={saveHint}
-            hasSession={hasSession}
-            clearingWorkspace={clearingWorkspace}
-            canRunClearWorkspace={canRunClearWorkspace}
-            onToggleAdminMode={() => setAdminMode((value) => !value)}
-            onSetManagedProfile={() => handleDeploymentProfileChange(DEPLOYMENT_PROFILE_MANAGED)}
-            onSetCustomProfile={() => handleDeploymentProfileChange(DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM)}
-            onCustomBaseUrlChange={handleCustomBaseUrlChange}
-            onCustomOrgIdChange={handleCustomOrgIdChange}
-            onToggleLocalDev={handleAllowCustomLocalDevChange}
-            onUseEmulatorPreset={() => applyPreset(EMULATOR_PRESET)}
-            onUseLocalhostPreset={() => applyPreset(LOCALHOST_PRESET)}
-            onRunConnectionCheck={handleConnectionCheck}
-            onClearWorkspacePress={onClearWorkspace}
-            onSavePress={() => onSave(buildConfigPayload())}
-          />
         ) : null}
 
         {saveHint ? <Text style={styles.note}>{saveHint}</Text> : null}
@@ -596,10 +628,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between"
   },
-  advancedDisclosureButtonActive: {
-    backgroundColor: COLORS.accentWash,
-    borderColor: "#9dc9c2"
-  },
   advancedDisclosureButtonText: {
     color: COLORS.ink,
     fontWeight: "700"
@@ -619,6 +647,40 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: "800",
     textTransform: "uppercase"
+  },
+  advancedScreenKicker: {
+    color: COLORS.accentDark,
+    fontSize: 11,
+    fontWeight: "800",
+    letterSpacing: 0.6,
+    marginTop: 4,
+    textTransform: "uppercase"
+  },
+  advancedScreenTitle: {
+    color: COLORS.ink,
+    fontSize: 18,
+    fontWeight: "800",
+    marginTop: 4
+  },
+  advancedScreenCopy: {
+    color: COLORS.muted,
+    lineHeight: 18,
+    marginTop: 4,
+    marginBottom: 12
+  },
+  advancedBackButton: {
+    alignSelf: "flex-start",
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: COLORS.line,
+    backgroundColor: COLORS.accentWash,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    marginBottom: 6
+  },
+  advancedBackButtonText: {
+    color: COLORS.accentDark,
+    fontWeight: "700"
   },
   label: {
     color: COLORS.ink,
