@@ -25,31 +25,6 @@ const COLORS = Object.freeze({
   warnBg: "rgba(200, 117, 42, 0.16)"
 });
 
-// The screen still threads workspace-reset controls through the session card.
-// Keep a small in-module bridge so the advanced deployment block can own the
-// destructive action without widening the current call sites in this slice.
-let latestClearWorkspaceControls = {
-  canRunClearWorkspace: false,
-  clearingWorkspace: false,
-  onClearWorkspacePress: null
-};
-
-function registerClearWorkspaceControls({
-  canRunClearWorkspace,
-  clearingWorkspace,
-  onClearWorkspacePress
-}) {
-  latestClearWorkspaceControls = {
-    canRunClearWorkspace: Boolean(canRunClearWorkspace),
-    clearingWorkspace: Boolean(clearingWorkspace),
-    onClearWorkspacePress: typeof onClearWorkspacePress === "function" ? onClearWorkspacePress : null
-  };
-}
-
-function getClearWorkspaceControls() {
-  return latestClearWorkspaceControls;
-}
-
 export function BackendConfigHeroCard() {
   return (
     <View style={styles.heroCard}>
@@ -74,22 +49,13 @@ export function BackendConfigSessionSection({
   saving,
   hasSession,
   signingIn,
-  clearingWorkspace,
   signInStatus,
   canRunSignIn,
   canRunSignOut,
-  canRunClearWorkspace,
   onAuthTokenChange,
   onSignInPress,
-  onSignOutPress,
-  onClearWorkspacePress
+  onSignOutPress
 }) {
-  registerClearWorkspaceControls({
-    canRunClearWorkspace,
-    clearingWorkspace,
-    onClearWorkspacePress
-  });
-
   return (
     <>
       <Text style={styles.label}>Workspace Invite or Access Code</Text>
@@ -203,7 +169,6 @@ export function BackendConfigPricingSection({
 export function BackendConfigDeploymentSection({
   deploymentProfile,
   adminMode,
-  showAdvanced,
   showSaveButton = true,
   saving,
   allowCustomLocalDev,
@@ -217,7 +182,6 @@ export function BackendConfigDeploymentSection({
   canSave,
   saveHint,
   onToggleAdminMode,
-  onToggleShowAdvanced,
   onSetManagedProfile,
   onSetCustomProfile,
   onCustomBaseUrlChange,
@@ -228,8 +192,6 @@ export function BackendConfigDeploymentSection({
   onRunConnectionCheck,
   onSavePress
 }) {
-  const clearWorkspaceControls = getClearWorkspaceControls();
-
   return (
     <View style={styles.sectionCard}>
       <View style={styles.sectionHeaderRow}>
