@@ -406,14 +406,10 @@ export function BackendConfigScreen({
   if (isAdvancedMode) {
     return (
       <KeyboardAvoidingView
-        style={styles.screen}
+        style={[styles.screen, styles.advancedScreen]}
         behavior={Platform.select({ ios: "padding", android: undefined })}
       >
-        <ScrollView
-          style={styles.formPanel}
-          contentContainerStyle={styles.formPanelContent}
-          keyboardShouldPersistTaps="handled"
-        >
+        <View style={styles.advancedTopBar}>
           <Pressable
             disabled={saving}
             onPress={() => setSettingsMode("main")}
@@ -431,6 +427,14 @@ export function BackendConfigScreen({
           <Text style={styles.advancedScreenCopy}>
             Deployment profile, connection checks, and workspace reset.
           </Text>
+        </View>
+
+        <ScrollView
+          style={styles.formPanel}
+          contentContainerStyle={styles.formPanelContent}
+          keyboardShouldPersistTaps="always"
+          keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+        >
 
           <BackendConfigDeploymentSection
             deploymentProfile={deploymentProfile}
@@ -549,6 +553,9 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.wash,
     padding: 12,
     justifyContent: "center"
+  },
+  advancedScreen: {
+    justifyContent: "flex-start"
   },
   heroCard: {
     backgroundColor: COLORS.sidebar,
@@ -681,6 +688,9 @@ const styles = StyleSheet.create({
   advancedBackButtonText: {
     color: COLORS.accentDark,
     fontWeight: "700"
+  },
+  advancedTopBar: {
+    marginBottom: 10
   },
   label: {
     color: COLORS.ink,
