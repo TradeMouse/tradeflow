@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <meta name="referrer" content="no-referrer">
+    <meta name="description" content="TradeFlow public SMS consent page for job-related text updates.">
+    <title>TradeFlow Text Message Consent</title>
+    <link rel="canonical" href="https://trademouse.github.io/tradeflow/sms-consent">
+    <meta property="og:url" content="https://trademouse.github.io/tradeflow/sms-consent">
+    <link rel="stylesheet" href="src/sms-consent.css">
+  </head>
+  <body>
+    <main class="shell">
+      <article class="panel" aria-labelledby="pageTitle">
+        <header class="hero">
+          <p class="eyebrow">Public SMS consent</p>
+          <h1 id="pageTitle">Join TradeFlow text updates</h1>
+          <p class="lede">
+            Use this page to consent to text messages from TradeFlow LLC about the estimate or
+            job you submitted.
+          </p>
+          <p class="consent-note">
+            Consent is not required as a condition of purchase.
+          </p>
+        </header>
+
+        <section class="section" aria-labelledby="updatesLabel">
+          <h2 id="updatesLabel">What you will receive</h2>
+          <ul class="bullet-list">
+            <li>Estimate follow-ups and approval reminders</li>
+            <li>Scheduling, arrival, and job status updates</li>
+            <li>Customer-requested service messages tied to your job or estimate</li>
+          </ul>
+        </section>
+
+        <section class="section" aria-labelledby="termsLabel">
+          <h2 id="termsLabel">Message terms</h2>
+          <ul class="bullet-list">
+            <li>Message frequency varies by job or estimate.</li>
+            <li>Message and data rates may apply.</li>
+            <li>Reply STOP to opt out or HELP for help.</li>
+          </ul>
+        </section>
+
+        <section class="section" aria-labelledby="formLabel">
+          <h2 id="formLabel">Text message sign-up</h2>
+          <form id="consentForm" class="form" action="./sms-consent" method="post" novalidate>
+            <div class="field-grid">
+              <label class="field" for="fullName">
+                <span>Full name</span>
+                <input id="fullName" name="name" type="text" autocomplete="name" maxlength="120" required>
+              </label>
+
+              <label class="field" for="mobileNumber">
+                <span>Mobile number</span>
+                <input
+                  id="mobileNumber"
+                  name="mobile"
+                  type="tel"
+                  autocomplete="tel"
+                  inputmode="tel"
+                  placeholder="+1 555 555 5555"
+                  maxlength="32"
+                  required
+                >
+              </label>
+
+              <label class="field field-full" for="jobReference">
+                <span>Estimate or job reference</span>
+                <input
+                  id="jobReference"
+                  name="reference"
+                  type="text"
+                  autocomplete="off"
+                  maxlength="80"
+                  placeholder="Optional"
+                >
+              </label>
+            </div>
+
+            <label class="consent-row" for="consentCheckbox">
+              <input id="consentCheckbox" name="consent" type="checkbox" value="true" required>
+              <span>
+                I agree to receive recurring text messages from TradeFlow LLC at the number I
+                provided about the estimate or job I submitted. I understand consent is not a
+                condition of purchase, and I can reply STOP to opt out at any time.
+              </span>
+            </label>
+
+            <button id="submitButton" class="primary-button" type="submit" disabled>
+              Send me text updates
+            </button>
+
+            <p class="helper-copy">
+              Review the <a href="./privacy">Privacy Policy</a> and
+              <a href="./campaign-terms">Campaign Terms and Conditions</a> before submitting.
+            </p>
+          </form>
+        </section>
+
+        <div id="statusBanner" class="banner hidden" role="status" aria-live="polite"></div>
+
+        <section id="successState" class="success-state hidden" aria-live="polite">
+          <p class="section-label">Consent recorded</p>
+          <p id="successText"></p>
+        </section>
+
+        <nav class="legal-links" aria-label="TradeFlow policy links">
+          <a href="./privacy">Privacy Policy</a>
+          <a href="./campaign-terms">Campaign Terms and Conditions</a>
+          <a href="./data-retention">Data Retention Policy</a>
+          <a href="./index.html">Back to TradeFlow demo</a>
+        </nav>
+      </article>
+    </main>
+
+    <script type="module" src="src/sms-consent.js"></script>
+  </body>
+</html>

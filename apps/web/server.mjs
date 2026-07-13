@@ -50,6 +50,9 @@ function resolveDocumentFile(pathname) {
     case "/privacy":
     case "/privacy.html":
       return "privacy.html";
+    case "/sms-consent":
+    case "/sms-consent.html":
+      return "sms-consent.html";
     case "/signoff":
     case "/signoff.html":
     case "/customer-signoff":
@@ -98,6 +101,52 @@ function sanitizeFilename(rawName) {
 const server = createServer(async (request, response) => {
   try {
     const url = new URL(request.url || "/", `http://localhost:${port}`);
+
+    if (url.pathname === "/sms-consent" && request.method === "POST") {
+      const contentType = String(request.headers["content-type"] || "").toLowerCase();
+      const bodyBuffer = await readBody(request);
+      const bodyText = bodyBuffer.toString("utf8");
+      const submittedAt = new Date().toISOString();
+      let payload = {};
+
+      if (contentType.includes("application/json")) {
+        try {
+          payload = bodyText ? JSON.parse(bodyText) : {};
+        } catch {
+          response.writeHead(400, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+          response.end(JSON.stringify({ ok: false, error: "Invalid JSON body." }));
+          return;
+        }
+      } else if (contentType.includes("application/x-www-form-urlencoded")) {
+        payload = Object.fromEntries(new URLSearchParams(bodyText));
+      }
+
+      const name = String(payload.name || "").trim();
+      const mobile = String(payload.mobile || payload.phone || payload.mobileNumber || "").trim();
+      const reference = String(payload.reference || payload.jobReference || payload.job || "").trim();
+      const consent = String(payload.consent || "").toLowerCase();
+
+      if (!mobile || consent !== "true") {
+        response.writeHead(400, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+        response.end(JSON.stringify({
+          ok: false,
+          error: "Mobile number and consent are required."
+        }));
+        return;
+      }
+
+      response.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+      response.end(JSON.stringify({
+        ok: true,
+        consentRecorded: true,
+        page: "sms-consent",
+        submittedAt,
+        name,
+        mobile,
+        reference
+      }));
+      return;
+    }
 
     if (request.method === "POST" && url.pathname === "/save-video") {
       if (!isLoopbackRequest(request)) {

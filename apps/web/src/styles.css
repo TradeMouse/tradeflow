@@ -270,6 +270,18 @@ label {
   font-weight: 700;
 }
 
+label small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+label small a {
+  color: var(--accent-dark);
+}
+
 input,
 select,
 textarea {
