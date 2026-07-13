@@ -10,6 +10,7 @@ import { ProductOnboardingScreen } from "./src/screens/product-onboarding-screen
 import { loadBackendConfig, resolveAuthToken, saveBackendConfig } from "./src/storage/backend-config-store";
 import { completeProductOnboarding, loadProductOnboardingState } from "./src/storage/product-onboarding-store";
 import { clearBackendCredentials, shouldResetLocalJobState } from "./src/storage/local-device-state.js";
+import { ScreenErrorBoundary } from "./src/ui/screen-error-boundary";
 import { classifyOfflineSyncError, createOfflineOperationQueue } from "./src/sync/offline-operation-queue";
 import { initializeCrashReporting } from "./src/telemetry/crash-reporting";
 import { logUiError, toUserFacingErrorMessage } from "./src/ui/user-facing-error";
@@ -974,17 +975,16 @@ export default function App() {
     [offlineQueueSnapshot, selectedJob?.id]
   );
 
+  let screenContent;
   if (bootstrapping || !backendConfig) {
-    return (
+    screenContent = (
       <LoadingStateScreen
         body="Loading your jobs, sync queue, and saved settings."
         title="Starting Tradeflow"
       />
     );
-  }
-
-  if (screen === SCREEN.CONFIG) {
-    return (
+  } else if (screen === SCREEN.CONFIG) {
+    screenContent = (
       <BackendConfigScreen
         initialConfig={backendConfig}
         onSignIn={handleSessionSignIn}
@@ -996,29 +996,21 @@ export default function App() {
         clearingWorkspace={clearingWorkspace}
       />
     );
-  }
-
-  if (screen === SCREEN.ONBOARDING) {
-    return (
+  } else if (screen === SCREEN.ONBOARDING) {
+    screenContent = (
       <ProductOnboardingScreen
         saving={productOnboardingSaving || creatingJob}
         onSkip={handleSkipProductOnboarding}
         onStartFirstJob={handleStartFirstJobFromOnboarding}
       />
     );
-  }
-
-  if (screen === SCREEN.DETAIL && selectedJob) {
-    if (detailLoading) {
-      return (
-        <LoadingStateScreen
-          body="Tradeflow is applying the recorded changes and refreshing this job."
-          title="Applying your recorded changes"
-        />
-      );
-    }
-
-    return (
+  } else if (screen === SCREEN.DETAIL && selectedJob) {
+    screenContent = detailLoading ? (
+      <LoadingStateScreen
+        body="Tradeflow is applying the recorded changes and refreshing this job."
+        title="Applying your recorded changes"
+      />
+    ) : (
       <JobDetailScreen
         approving={approveLoading}
         captureResultText={captureResultText}
@@ -1045,31 +1037,43 @@ export default function App() {
         savingJob={savingJobDetails}
       />
     );
+  } else {
+    screenContent = (
+      <View style={styles.screen}>
+        {detailLoading ? (
+          <View style={styles.inlineLoader}>
+            <ActivityIndicator color="#0f766e" size="small" />
+            <Text style={styles.inlineLoaderText}>Updating job details...</Text>
+          </View>
+        ) : null}
+        <JobListScreen
+          creatingJob={creatingJob}
+          errorText={jobsError}
+          jobs={jobs}
+          loading={jobsLoading}
+          onCreateJob={handleStartCreateJob}
+          onClearAllConflicts={handleClearAllConflicts}
+          onOpenConfig={() => navigateTo(SCREEN.CONFIG)}
+          onRefresh={refreshJobs}
+          onRetryOfflineQueue={handleRetryOfflineQueue}
+          onSelectJob={openJobDetail}
+          queueStatus={offlineQueueSnapshot}
+          retryingOfflineQueue={offlineQueueFlushing}
+        />
+      </View>
+    );
   }
 
   return (
-    <View style={styles.screen}>
-      {detailLoading ? (
-        <View style={styles.inlineLoader}>
-          <ActivityIndicator color="#0f766e" size="small" />
-          <Text style={styles.inlineLoaderText}>Updating job details...</Text>
-        </View>
-      ) : null}
-      <JobListScreen
-        creatingJob={creatingJob}
-        errorText={jobsError}
-        jobs={jobs}
-        loading={jobsLoading}
-        onCreateJob={handleStartCreateJob}
-        onClearAllConflicts={handleClearAllConflicts}
-        onOpenConfig={() => navigateTo(SCREEN.CONFIG)}
-        onRefresh={refreshJobs}
-        onRetryOfflineQueue={handleRetryOfflineQueue}
-        onSelectJob={openJobDetail}
-        queueStatus={offlineQueueSnapshot}
-        retryingOfflineQueue={offlineQueueFlushing}
-      />
-    </View>
+    <ScreenErrorBoundary
+      key={screen}
+      context={`screen_${screen}`}
+      title={resolveScreenErrorTitle(screen)}
+      message="Tradeflow hit a rendering error while opening this screen. Go back to jobs and try again."
+      onDismiss={screen === SCREEN.JOBS ? undefined : () => replaceScreen(SCREEN.JOBS)}
+    >
+      {screenContent}
+    </ScreenErrorBoundary>
   );
 }
 
@@ -1320,6 +1324,19 @@ function buildQueueRetryHint({ conflictCount, pendingCount }) {
     return "Pending updates will retry automatically when the backend is reachable.";
   }
   return "";
+}
+
+function resolveScreenErrorTitle(screen) {
+  switch (screen) {
+    case SCREEN.CONFIG:
+      return "Settings failed to load";
+    case SCREEN.ONBOARDING:
+      return "Onboarding failed to load";
+    case SCREEN.DETAIL:
+      return "Job details failed to load";
+    default:
+      return "Jobs failed to load";
+  }
 }
 
 function LoadingStateScreen({ title, body }) {
