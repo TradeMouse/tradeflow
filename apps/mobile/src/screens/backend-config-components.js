@@ -171,6 +171,7 @@ export function BackendConfigDeploymentSection({
   adminMode,
   showSaveButton = true,
   saving,
+  hasSession,
   allowCustomLocalDev,
   customBaseUrl,
   customOrgId,
@@ -190,6 +191,8 @@ export function BackendConfigDeploymentSection({
   onUseEmulatorPreset,
   onUseLocalhostPreset,
   onRunConnectionCheck,
+  canRunClearWorkspace,
+  onClearWorkspacePress,
   onSavePress
 }) {
   return (
