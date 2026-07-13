@@ -106,6 +106,35 @@ export class JournalBackedJobStore {
     };
   }
 
+  async findBySmsConsentTokenHash(tokenHash) {
+    await this.#ensureLoaded();
+
+    const normalizedTokenHash = normalizeLookupTokenHash(tokenHash);
+    if (!normalizedTokenHash) {
+      return {
+        orgId: null,
+        job: null,
+        persistence: this.#clone(this.#lastPersistence)
+      };
+    }
+
+    for (const record of this.#records.values()) {
+      if (normalizeLookupTokenHash(record.job?.smsConsent?.tokenHash) === normalizedTokenHash) {
+        return {
+          orgId: record.orgId,
+          job: this.#clone(record.job),
+          persistence: this.#clone(this.#lastPersistence)
+        };
+      }
+    }
+
+    return {
+      orgId: null,
+      job: null,
+      persistence: this.#clone(this.#lastPersistence)
+    };
+  }
+
   async upsert(orgId, rawJob) {
     await this.#ensureLoaded();
 

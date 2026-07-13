@@ -111,6 +111,28 @@ test("normalizes customer sign-off aliases and timestamps", () => {
   assert.equal(view.customerSignOff.expiresAt, "2026-07-10T15:45:00.000Z");
 });
 
+test("normalizes sms consent aliases and pending consent delivery status", () => {
+  const view = buildDeliveryMetadataView({
+    status: "pending_consent",
+    channel: "sms",
+    recipient: "+15550001111",
+    smsConsent: {
+      status: "requested",
+      requested_at: "2026-07-03T08:30:00-07:00",
+      updated_at: "2026-07-03T08:35:00-07:00",
+      requestedPhone: "+15550001111",
+      note: "Reply yes to consent"
+    }
+  });
+
+  assert.equal(view.status, "pending_consent");
+  assert.equal(view.smsConsent.status, "requested");
+  assert.equal(view.smsConsent.statusLabel, "Requested");
+  assert.equal(view.smsConsent.requestedAt, "2026-07-03T15:30:00.000Z");
+  assert.equal(view.smsConsent.updatedAt, "2026-07-03T15:35:00.000Z");
+  assert.equal(view.smsConsent.requestedPhone, "+15550001111");
+});
+
 test("filters unusable targets and falls back to customer sign-off from delivery", () => {
   const view = buildDeliveryMetadataView({
     channel: "sms",

@@ -102,7 +102,18 @@ const server = createServer(async (request, response) => {
   try {
     const url = new URL(request.url || "/", `http://localhost:${port}`);
 
-    if (url.pathname === "/sms-consent" && request.method === "POST") {
+    if (url.pathname === "/api/sms-consents" && request.method === "GET") {
+      response.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+      response.end(JSON.stringify({
+        ok: true,
+        smsConsent: {
+          status: "requested"
+        }
+      }));
+      return;
+    }
+
+    if (url.pathname === "/api/sms-consents" && request.method === "POST") {
       const contentType = String(request.headers["content-type"] || "").toLowerCase();
       const bodyBuffer = await readBody(request);
       const bodyText = bodyBuffer.toString("utf8");
@@ -139,6 +150,18 @@ const server = createServer(async (request, response) => {
       response.end(JSON.stringify({
         ok: true,
         consentRecorded: true,
+        delivery: {
+          status: "sent"
+        },
+        smsConsent: {
+          status: "approved",
+          requestedAt: submittedAt,
+          approvedAt: submittedAt,
+          updatedAt: submittedAt,
+          approvedByName: name,
+          approvalNote: "",
+          requestedPhone: mobile
+        },
         page: "sms-consent",
         submittedAt,
         name,

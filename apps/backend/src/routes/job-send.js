@@ -10,10 +10,12 @@ export function createJobSendRouteSupport({
   sanitizePositiveInteger,
   resolveRequestOrigin,
   publicCustomerSignOff,
+  publicSmsConsent,
   deliveryPipeline,
   observability,
   sanitizeProviderMetricReason,
   normalizeDelivery,
+  smsConsentPageBaseUrl,
   persistenceStrictMode = false,
   tokenMap,
   sessionStore
@@ -132,34 +134,85 @@ export function createJobSendRouteSupport({
     }
 
     const deliveryChannel = deliveryTargets.length === 1 ? deliveryTargets[0].channel : "multi";
-    const customerSignOffIssue = publicCustomerSignOff.createCustomerSignOffIssue({
-      requestOrigin: resolveRequestOrigin(request),
-      channel: deliveryChannel
+    const requestOrigin = resolveRequestOrigin(request);
+    const smsConsentPageUrl = buildSmsConsentPageUrl({
+      requestOrigin,
+      smsConsentPageBaseUrl
     });
+    const approvedSmsRecipients = await buildApprovedSmsRecipientSet(orgResolution.orgId);
+    const targetPlans = deliveryTargets.map((target) => {
+      const channel = sanitizeString(target?.channel, 64) || "";
+      const recipient = sanitizeString(target?.recipient, 512) || "";
+      const normalizedPhone = channel.toLowerCase() === "sms" ? normalizePhoneNumber(recipient) : "";
+      const requiresSmsConsent = channel.toLowerCase() === "sms" && normalizedPhone && !approvedSmsRecipients.has(normalizedPhone);
+
+      return {
+        target,
+        channel,
+        recipient,
+        normalizedPhone,
+        requiresSmsConsent
+      };
+    });
+    const hasConsentRequest = targetPlans.some((plan) => plan.requiresSmsConsent);
+    const hasActualEstimateTargets = targetPlans.some((plan) => !plan.requiresSmsConsent);
+    const existingSmsConsent = typeof publicSmsConsent?.normalizeSmsConsent === "function"
+      ? publicSmsConsent.normalizeSmsConsent(lookupResult.job.smsConsent)
+      : lookupResult.job.smsConsent || null;
+    const smsConsentIssue = hasConsentRequest
+      ? publicSmsConsent.createSmsConsentIssue({
+          requestOrigin,
+          channel: "sms"
+        })
+      : null;
+    const nextSmsConsent = hasConsentRequest
+      ? publicSmsConsent.createSmsConsentRecord({
+          tokenHash: smsConsentIssue.tokenHash,
+          issuedAt: smsConsentIssue.issuedAt,
+          expiresAt: smsConsentIssue.expiresAt,
+          deliveryChannel: "sms",
+          requestedPhone: targetPlans.find((plan) => plan.requiresSmsConsent)?.recipient || ""
+        })
+      : existingSmsConsent;
+    const customerSignOffIssue = hasActualEstimateTargets
+      ? publicCustomerSignOff.createCustomerSignOffIssue({
+          requestOrigin,
+          channel: deliveryChannel
+        })
+      : null;
     const now = new Date().toISOString();
     const targetResults = [];
-    for (const target of deliveryTargets) {
-      const targetIdempotencyKey = buildTargetSendIdempotencyKey(idempotencyKey, target);
+    for (const plan of targetPlans) {
+      const targetIdempotencyKey = buildTargetSendIdempotencyKey(idempotencyKey, plan.target);
       const providerResult = await safeSendDelivery(deliveryPipeline, {
-        channel: target.channel,
-        recipient: target.recipient,
-        message,
+        channel: plan.channel,
+        recipient: plan.recipient,
+        message: plan.requiresSmsConsent ? "" : message,
         job: lookupResult.job,
         idempotencyKey: targetIdempotencyKey,
-        customerSignOffUrl: customerSignOffIssue.signOffUrl
+        customerSignOffUrl: customerSignOffIssue?.signOffUrl || "",
+        smsConsentUrl: plan.requiresSmsConsent ? (smsConsentIssue?.consentUrl || smsConsentPageUrl) : "",
+        deliveryMode: plan.requiresSmsConsent ? "sms_consent_request" : ""
       });
       targetResults.push(buildDeliveryTargetResult({
-        target,
+        target: plan.target,
         idempotencyKey: targetIdempotencyKey,
         providerResult,
-        attemptedAt: now
+        attemptedAt: now,
+        statusOverride: plan.requiresSmsConsent ? "pending_consent" : ""
       }));
     }
     const attemptStatus = summarizeDeliveryRequestStatus(targetResults);
-    const providerStatusCode = attemptStatus === "sent" ? 200 : 502;
+    const providerStatusCode = attemptStatus === "failed" ? 502 : 200;
     const providerStatus = summarizeDeliveryProviderStatus(targetResults, attemptStatus);
     const providerMessageId = summarizeDeliveryProviderMessageId(targetResults);
     const providerError = summarizeDeliveryError(targetResults, attemptStatus);
+    const deliveredMessage = hasConsentRequest && !hasActualEstimateTargets
+      ? publicSmsConsent.buildSmsConsentRequestMessage({
+          job: lookupResult.job,
+          smsConsentUrl: smsConsentIssue?.consentUrl || smsConsentPageUrl
+        })
+      : message;
     const nextAttempt = {
       idempotencyKey,
       attemptId: createDeliveryAttemptId(jobId, idempotencyKey),
@@ -167,7 +220,7 @@ export function createJobSendRouteSupport({
       attemptedAt: now,
       channel: deliveryChannel,
       recipient: summarizeDeliveryRecipients(deliveryTargets),
-      message,
+      message: deliveredMessage,
       status: attemptStatus,
       provider: summarizeDeliveryProvider(targetResults, attemptStatus),
       providerStatusCode,
@@ -181,7 +234,7 @@ export function createJobSendRouteSupport({
     const nextDelivery = {
       channel: deliveryChannel,
       recipient: summarizeDeliveryRecipients(deliveryTargets),
-      message,
+      message: deliveredMessage,
       status: attemptStatus,
       idempotencyKey,
       attemptCount: existingAttempts.length + 1,
@@ -197,20 +250,29 @@ export function createJobSendRouteSupport({
       targets: targetResults,
       attempts: [...existingAttempts, nextAttempt]
     };
-    const nextCustomerSignOff = publicCustomerSignOff.createCustomerSignOffRecord({
-      tokenHash: customerSignOffIssue.tokenHash,
-      issuedAt: customerSignOffIssue.issuedAt,
-      expiresAt: customerSignOffIssue.expiresAt,
-      deliveryChannel
-    });
+    const nextCustomerSignOff = customerSignOffIssue
+      ? publicCustomerSignOff.createCustomerSignOffRecord({
+          tokenHash: customerSignOffIssue.tokenHash,
+          issuedAt: customerSignOffIssue.issuedAt,
+          expiresAt: customerSignOffIssue.expiresAt,
+          deliveryChannel
+        })
+      : publicCustomerSignOff.normalizeCustomerSignOff(lookupResult.job.customerSignOff);
 
     const saveResult = await getStore().upsert(orgResolution.orgId, {
       ...lookupResult.job,
-      customerSignOff: nextCustomerSignOff,
+      ...(nextCustomerSignOff ? { customerSignOff: nextCustomerSignOff } : {}),
+      ...(nextSmsConsent ? { smsConsent: nextSmsConsent } : {}),
       delivery: nextDelivery
     });
 
     if (!saveResult.ok) {
+      const responseCustomerSignOff = nextCustomerSignOff
+        ? {
+            ...nextCustomerSignOff,
+            signOffUrl: customerSignOffIssue?.signOffUrl || ""
+          }
+        : null;
       observability.recordSendCall({ success: false, replayed: false });
       observability.log("warn", "send_delivery_persist_failed", {
         requestId: requestContext?.requestId || "",
@@ -227,10 +289,8 @@ export function createJobSendRouteSupport({
           key: idempotencyKey,
           replayed: false
         },
-        customerSignOff: {
-          ...nextCustomerSignOff,
-          signOffUrl: customerSignOffIssue.signOffUrl
-        },
+        customerSignOff: responseCustomerSignOff,
+        smsConsent: nextSmsConsent ? publicSmsConsent.buildPublicSmsConsentView(nextSmsConsent) : null,
         persistence: saveResult.persistence
       });
       return;
@@ -240,10 +300,12 @@ export function createJobSendRouteSupport({
 
     const responseJob = {
       ...saveResult.job,
-      customerSignOff: {
-        ...(saveResult.job.customerSignOff || {}),
-        signOffUrl: customerSignOffIssue.signOffUrl
-      }
+      customerSignOff: customerSignOffIssue && saveResult.job.customerSignOff
+        ? {
+            ...(saveResult.job.customerSignOff || {}),
+            signOffUrl: customerSignOffIssue.signOffUrl
+          }
+        : saveResult.job.customerSignOff
     };
     const responseDelivery = typeof normalizeDelivery === "function"
       ? normalizeDelivery(saveResult.job.delivery || nextDelivery)
@@ -259,6 +321,7 @@ export function createJobSendRouteSupport({
           replayed: false
         },
         customerSignOff: responseJob.customerSignOff,
+        smsConsent: nextSmsConsent ? publicSmsConsent.buildPublicSmsConsentView(nextSmsConsent) : null,
         persistence: saveResult.persistence
       });
       return;
@@ -272,6 +335,7 @@ export function createJobSendRouteSupport({
         replayed: false
       },
       customerSignOff: responseJob.customerSignOff,
+      smsConsent: nextSmsConsent ? publicSmsConsent.buildPublicSmsConsentView(nextSmsConsent) : null,
       persistence: saveResult.persistence
     });
   }
@@ -360,13 +424,19 @@ export function createJobSendRouteSupport({
       .join("|");
   }
 
-  function buildDeliveryTargetResult({ target, idempotencyKey, providerResult, attemptedAt }) {
+  function buildDeliveryTargetResult({ target, idempotencyKey, providerResult, attemptedAt, statusOverride }) {
     const ok = Boolean(providerResult?.ok);
-    const status = ok ? "sent" : "failed";
+    const status = ok
+      ? sanitizeString(statusOverride, 64) || "sent"
+      : "failed";
     const providerStatusCode = sanitizePositiveInteger(providerResult?.statusCode) || (ok ? 200 : 502);
     const providerStatus = sanitizeString(providerResult?.providerStatus, 64) || (ok ? "sent" : "failed");
     const providerMessageId = sanitizeString(providerResult?.providerMessageId, 256) || "";
-    const error = ok ? "" : sanitizeString(providerResult?.error, 512) || "Delivery send failed";
+    const error = ok && status === "pending_consent"
+      ? ""
+      : ok
+        ? ""
+        : sanitizeString(providerResult?.error, 512) || "Delivery send failed";
 
     return {
       channel: sanitizeString(target?.channel, 64) || "unknown",
@@ -389,11 +459,29 @@ export function createJobSendRouteSupport({
     }
 
     const sentCount = targetResults.filter((item) => item?.status === "sent").length;
+    const pendingConsentCount = targetResults.filter((item) => item?.status === "pending_consent").length;
+    const failedCount = targetResults.length - sentCount - pendingConsentCount;
     if (sentCount === targetResults.length) {
       return "sent";
     }
 
-    if (sentCount === 0) {
+    if (failedCount === targetResults.length) {
+      return "failed";
+    }
+
+    if (pendingConsentCount === targetResults.length) {
+      return "pending_consent";
+    }
+
+    if (pendingConsentCount > 0 && failedCount > 0) {
+      return "partial";
+    }
+
+    if (sentCount === 0 && pendingConsentCount > 0) {
+      return "pending_consent";
+    }
+
+    if (sentCount === 0 && failedCount > 0) {
       return "failed";
     }
 
@@ -423,7 +511,7 @@ export function createJobSendRouteSupport({
       return status === "sent" ? "sent" : "failed";
     }
 
-    if (status === "sent") {
+    if (status === "sent" || status === "pending_consent") {
       return "sent";
     }
 
@@ -446,7 +534,7 @@ export function createJobSendRouteSupport({
   }
 
   function summarizeDeliveryError(targetResults, status) {
-    if (!Array.isArray(targetResults) || targetResults.length === 0 || status === "sent") {
+    if (!Array.isArray(targetResults) || targetResults.length === 0 || status === "sent" || status === "pending_consent") {
       return "";
     }
 
@@ -480,6 +568,45 @@ export function createJobSendRouteSupport({
     }
 
     return `${baseIdempotencyKey}:${channel}:${recipient}`;
+  }
+
+  async function buildApprovedSmsRecipientSet(orgId) {
+    const result = await getStore().listByOrg(orgId);
+    const usedRecipients = new Set();
+    const jobs = Array.isArray(result?.jobs) ? result.jobs : [];
+
+    for (const job of jobs) {
+      const smsConsent = typeof publicSmsConsent?.normalizeSmsConsent === "function"
+        ? publicSmsConsent.normalizeSmsConsent(job?.smsConsent)
+        : job?.smsConsent;
+      if (!smsConsent || sanitizeString(smsConsent?.status, 64) !== "approved") {
+        continue;
+      }
+
+      const recipient = normalizePhoneNumber(
+        sanitizeString(smsConsent?.requestedPhone, 128) || sanitizeString(job?.customer?.phone, 128)
+      );
+      if (recipient) {
+        usedRecipients.add(recipient);
+      }
+    }
+
+    return usedRecipients;
+  }
+
+  function buildSmsConsentPageUrl({ requestOrigin, smsConsentPageBaseUrl }) {
+    const fallbackBase = `${sanitizeString(requestOrigin, 2_000) || "http://localhost"}/sms-consent`;
+    const configuredBase = sanitizeString(smsConsentPageBaseUrl, 2_000) || fallbackBase;
+
+    try {
+      return new URL(configuredBase).toString();
+    } catch {
+      try {
+        return new URL(fallbackBase).toString();
+      } catch {
+        return fallbackBase;
+      }
+    }
   }
 
   function createDeliveryAttemptId(jobId, idempotencyKey) {
@@ -527,6 +654,15 @@ export function createJobSendRouteSupport({
     }
 
     return currentDeliveryPipeline.send(request);
+  }
+
+  function normalizePhoneNumber(value) {
+    const digits = sanitizeString(value, 128)?.replace(/\D+/g, "") || "";
+    if (digits.length === 11 && digits.startsWith("1")) {
+      return digits.slice(1);
+    }
+
+    return digits;
   }
 
   return {

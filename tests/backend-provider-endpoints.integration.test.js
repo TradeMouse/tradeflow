@@ -16,6 +16,15 @@ function extractCustomerSignOffToken(signOffUrl) {
   return new URL(signOffUrl).searchParams.get("token");
 }
 
+function extractSmsConsentToken(consentUrl) {
+  return new URL(consentUrl).searchParams.get("token");
+}
+
+function extractFirstHttpUrl(text) {
+  const match = String(text || "").match(/https?:\/\/[^\s]+/);
+  return match ? new URL(match[0]) : null;
+}
+
 function makeSentDelivery(recipient = "+15550006666") {
   return {
     channel: "sms",
@@ -27,6 +36,23 @@ function makeSentDelivery(recipient = "+15550006666") {
     providerMessageId: "sim_old_revision_delivery",
     firstAttemptAt: "2026-05-14T00:00:00.000Z",
     lastAttemptAt: "2026-05-14T00:00:00.000Z"
+  };
+}
+
+function makeApprovedSmsConsent(requestedPhone, tokenHash = "sms-consent-token-hash") {
+  return {
+    tokenHash,
+    issuedAt: "2026-05-14T00:00:00.000Z",
+    expiresAt: "2026-05-21T00:00:00.000Z",
+    status: "approved",
+    requestedAt: "2026-05-14T00:00:00.000Z",
+    approvedAt: "2026-05-14T00:05:00.000Z",
+    approvedByName: "Alex Rivera",
+    approvalNote: "Approved via SMS",
+    note: "Approved via SMS",
+    updatedAt: "2026-05-14T00:05:00.000Z",
+    deliveryChannel: "sms",
+    requestedPhone
   };
 }
 
@@ -747,6 +773,7 @@ test("estimate revisions can reopen sent jobs and resend signed-off jobs", async
     summary: "Original sent scope",
     lineItems: [{ description: "Labor", quantity: 1, unitPrice: 95, total: 95 }],
     delivery: makeSentDelivery("+15550006666"),
+    smsConsent: makeApprovedSmsConsent("+15550006666", "sent-revision-sms-consent-hash"),
     customerSignOff: makeCustomerSignOff({
       tokenHash: "sent-revision-token-hash",
       status: "pending"
@@ -759,6 +786,7 @@ test("estimate revisions can reopen sent jobs and resend signed-off jobs", async
     summary: "Original signed-off scope",
     lineItems: [{ description: "Repair", quantity: 1, unitPrice: 145, total: 145 }],
     delivery: makeSentDelivery("+15550007777"),
+    smsConsent: makeApprovedSmsConsent("+15550007777", "signed-off-revision-sms-consent-hash"),
     customerSignOff: makeCustomerSignOff({
       tokenHash: "signed-off-revision-token-hash",
       status: "approved",
@@ -766,7 +794,21 @@ test("estimate revisions can reopen sent jobs and resend signed-off jobs", async
       signedOffAt: "2026-05-14T00:05:00.000Z",
       approvedByName: "Jordan Lee",
       approvalNote: "Approved original estimate."
-    })
+    }),
+    smsConsent: {
+      tokenHash: "signed-off-sms-consent-token-hash",
+      issuedAt: "2026-05-14T00:00:00.000Z",
+      expiresAt: "2026-05-21T00:00:00.000Z",
+      status: "approved",
+      requestedAt: "2026-05-14T00:00:00.000Z",
+      approvedAt: "2026-05-14T00:05:00.000Z",
+      approvedByName: "Jordan Lee",
+      approvalNote: "Approved original estimate.",
+      note: "Approved original estimate.",
+      updatedAt: "2026-05-14T00:05:00.000Z",
+      deliveryChannel: "sms",
+      requestedPhone: "+15550007777"
+    }
   });
   const backend = await startBackend({
     seedJobs: [sentJob, signedOffJob],
@@ -840,7 +882,7 @@ test("estimate revisions can reopen sent jobs and resend signed-off jobs", async
   }
 });
 
-test("send endpoint persists delivery metadata on the job record", async () => {
+test("send endpoint persists sms consent request metadata on the job record", async () => {
   const job = makeJob("job-send-happy-path", {
     status: "approved",
     customer: { name: "Alex Rivera", phone: "555-0101", address: "10 Oak Street" },
@@ -850,7 +892,7 @@ test("send endpoint persists delivery metadata on the job record", async () => {
       { description: "Labor", quantity: 1.5, unitPrice: 95, total: 142.5 },
       { description: "Parts and materials", quantity: 1, unitPrice: 28.5, total: 28.5 }
     ],
-    recommendedFollowUp: "Check pressure next visit"
+    recommendedFollowUp: "Check pressure next visit",
   });
   const backend = await startBackend({
     seedJobs: [job],
@@ -880,7 +922,7 @@ test("send endpoint persists delivery metadata on the job record", async () => {
     assert.equal(body.idempotency?.replayed, false);
     assert.equal(body.delivery?.channel, "sms");
     assert.equal(body.delivery?.recipient, "+15550003333");
-    assert.equal(body.delivery?.status, "sent");
+    assert.equal(body.delivery?.status, "pending_consent");
     assert.equal(body.delivery?.attemptCount, 1);
     assert.equal(Array.isArray(body.delivery?.attempts), true);
     assert.equal(body.delivery?.attempts?.length, 1);
@@ -890,14 +932,18 @@ test("send endpoint persists delivery metadata on the job record", async () => {
     assert.match(body.delivery?.providerMessageId || "", /^sim_/);
     assert.equal(body.delivery?.attempts?.[0]?.idempotencyKey, "send-happy-key-1");
     assert.equal(body.delivery?.attempts?.[0]?.provider, "simulated");
-    assert.equal(body.job?.customerSignOff?.status, "pending");
-    assert.match(body.job?.customerSignOff?.tokenHash || "", /^[a-f0-9]{64}$/);
-    assert.match(body.job?.customerSignOff?.signOffUrl || "", /^https:\/\/customer\.tradeflow\.test\/signoff\?token=/);
+    assert.match(body.delivery?.message || "", /TradeFlow text consent needed for Alex Rivera\./);
+    assert.match(body.delivery?.message || "", /Review and consent here:/);
+    assert.equal(body.smsConsent?.status, "requested");
+    assert.equal(body.smsConsent?.requestedPhone, "+15550003333");
+    assert.equal(body.job?.customerSignOff, null);
     assert.equal(body.persistence?.persisted, true);
 
-    const signOffToken = extractCustomerSignOffToken(body.job?.customerSignOff?.signOffUrl || "");
-    assert.equal(typeof signOffToken, "string");
-    assert.equal(signOffToken?.length > 0, true);
+    const consentUrl = extractFirstHttpUrl(body.delivery?.message || "");
+    assert.ok(consentUrl);
+    assert.equal(consentUrl?.pathname, "/sms-consent");
+    assert.equal(consentUrl?.searchParams.get("api"), `${backend.baseUrl}/api/sms-consents`);
+    assert.equal(extractSmsConsentToken(consentUrl?.toString() || "")?.length > 0, true);
 
     const findResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(job.id)}`, {
       method: "GET",
@@ -908,17 +954,19 @@ test("send endpoint persists delivery metadata on the job record", async () => {
     assert.equal(findBody.job?.delivery?.attemptCount, 1);
     assert.equal(findBody.job?.delivery?.attempts?.length, 1);
     assert.equal(findBody.job?.delivery?.idempotencyKey, "send-happy-key-1");
-    assert.equal(findBody.job?.delivery?.message, "");
-    assert.equal(findBody.job?.customerSignOff?.status, "pending");
-    assert.equal(findBody.job?.customerSignOff?.tokenHash, body.job?.customerSignOff?.tokenHash);
+    assert.equal(findBody.job?.delivery?.status, "pending_consent");
+    assert.match(findBody.job?.delivery?.message || "", /TradeFlow text consent needed for Alex Rivera\./);
+    assert.equal(findBody.job?.smsConsent?.status, "requested");
+    assert.equal(findBody.job?.smsConsent?.requestedPhone, "+15550003333");
+    assert.equal(findBody.job?.customerSignOff, null);
 
     const storeText = await readFile(backend.workspace.dataFile, "utf8");
-    assert.equal(storeText.includes(signOffToken), false);
     const storedStore = JSON.parse(storeText);
     const storedJob = (storedStore.jobs || []).find((entry) => entry?.job?.id === job.id);
     assert.ok(storedJob);
-    assert.equal(storedJob.job?.customerSignOff?.tokenHash, body.job?.customerSignOff?.tokenHash);
-    assert.equal(storedJob.job?.customerSignOff?.signOffUrl, undefined);
+    assert.equal(storedJob.job?.smsConsent?.status, "requested");
+    assert.equal(storedJob.job?.smsConsent?.requestedPhone, "+15550003333");
+    assert.equal(storedJob.job?.customerSignOff, null);
   } finally {
     await backend.stop();
   }
@@ -939,7 +987,7 @@ test("send endpoint persists multi-target delivery metadata on the job record", 
       { description: "Labor", quantity: 1.5, unitPrice: 95, total: 142.5 },
       { description: "Parts and materials", quantity: 1, unitPrice: 28.5, total: 28.5 }
     ],
-    recommendedFollowUp: "Check pressure next visit"
+    recommendedFollowUp: "Check pressure next visit",
   });
   const backend = await startBackend({
     seedJobs: [job],
@@ -983,6 +1031,10 @@ test("send endpoint persists multi-target delivery metadata on the job record", 
     assert.equal(body.delivery?.attemptCount, 1);
     assert.equal(body.delivery?.attempts?.length, 1);
     assert.equal(body.delivery?.attempts?.[0]?.targets?.length, 2);
+    assert.equal(body.delivery?.status, "partial");
+    assert.equal(body.delivery?.targets?.[0]?.status, "pending_consent");
+    assert.equal(body.delivery?.targets?.[1]?.status, "sent");
+    assert.equal(body.smsConsent?.status, "requested");
     assert.equal(body.job?.customerSignOff?.status, "pending");
     assert.match(body.job?.customerSignOff?.signOffUrl || "", /^https:\/\/customer\.tradeflow\.test\/signoff\?token=/);
     assert.equal(body.persistence?.persisted, true);
@@ -1002,7 +1054,7 @@ test("send endpoint persists multi-target delivery metadata on the job record", 
   }
 });
 
-test("send endpoint falls back to the public signoff page route when no explicit base url is configured", async () => {
+test("approved sms consent falls back to the public signoff page route when no explicit base url is configured", async () => {
   const job = makeJob("job-send-fallback-signoff", {
     status: "approved",
     customer: { name: "Alex Rivera", phone: "555-0101", address: "10 Oak Street" },
@@ -1012,7 +1064,8 @@ test("send endpoint falls back to the public signoff page route when no explicit
       { description: "Labor", quantity: 1.5, unitPrice: 95, total: 142.5 },
       { description: "Parts and materials", quantity: 1, unitPrice: 28.5, total: 28.5 }
     ],
-    recommendedFollowUp: "Check pressure next visit"
+    recommendedFollowUp: "Check pressure next visit",
+    smsConsent: makeApprovedSmsConsent("+15550003333", "send-fallback-sms-consent-hash")
   });
   const backend = await startBackend({ seedJobs: [job] });
 
@@ -1032,6 +1085,8 @@ test("send endpoint falls back to the public signoff page route when no explicit
 
     assert.equal(response.status, 200);
     const body = await response.json();
+    assert.equal(body.delivery?.status, "sent");
+    assert.equal(body.smsConsent?.status, "approved");
     assert.match(body.job?.customerSignOff?.signOffUrl || "", /^http:\/\/127\.0\.0\.1:\d+\/signoff\?token=/);
     assert.equal(
       new URL(body.job?.customerSignOff?.signOffUrl || "").searchParams.get("api"),
@@ -1052,7 +1107,139 @@ test("send endpoint falls back to the public signoff page route when no explicit
   }
 });
 
-test("send endpoint is idempotent for repeated requests with the same key", async () => {
+test("sms consent page is served by backend", async () => {
+  const backend = await startBackend();
+
+  try {
+    const response = await fetch(`${backend.baseUrl}/sms-consent`);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("content-type") || "", /text\/html/);
+
+    const text = await response.text();
+    assert.match(text, /Approve text consent for TradeFlow/);
+    assert.match(text, /Text message sign-up/);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("first sms to a phone number requests consent, then sends the estimate after approval", async () => {
+  const twilio = await startTwilioCaptureServer();
+  const firstJob = makeJob("job-consent-first", {
+    status: "approved",
+    customer: { name: "Alex Rivera", phone: "+15550006666", address: "10 Oak Street" },
+    tradeType: "estimate",
+    summary: "First estimate ready",
+    lineItems: [{ description: "Labor", quantity: 1, unitPrice: 95, total: 95 }]
+  });
+  const secondJob = makeJob("job-consent-second", {
+    status: "approved",
+    customer: { name: "Alex Rivera", phone: "+15550006666", address: "10 Oak Street" },
+    tradeType: "estimate",
+    summary: "Second estimate ready",
+    lineItems: [{ description: "Labor", quantity: 1, unitPrice: 95, total: 95 }]
+  });
+  const backend = await startBackend({
+    seedJobs: [firstJob, secondJob],
+    envOverrides: {
+      TRADEFLOW_CUSTOMER_SIGNOFF_PAGE_BASE_URL: "https://customer.tradeflow.test/signoff",
+      TRADEFLOW_CUSTOMER_SIGNOFF_TOKEN_TTL_MS: "60000",
+      TRADEFLOW_SMS_TWILIO_ACCOUNT_SID: "AC1234567890",
+      TRADEFLOW_SMS_TWILIO_AUTH_TOKEN: "twilio-secret",
+      TRADEFLOW_SMS_TWILIO_FROM_NUMBER: "+15551234567",
+      TRADEFLOW_SMS_TWILIO_URL: twilio.url,
+      TRADEFLOW_SMS_CONSENT_PAGE_BASE_URL: "https://tradeflow.test/sms-consent",
+      TRADEFLOW_BACKEND_STORAGE_MODE: "journal"
+    }
+  });
+
+  try {
+    const firstResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(firstJob.id)}/send`, {
+      method: "POST",
+      headers: {
+        ...authHeaders(),
+        "Idempotency-Key": "sms-consent-first-key"
+      },
+      body: JSON.stringify({
+        channel: "sms",
+        recipient: "+15550006666",
+        message: ""
+      })
+    });
+
+    assert.equal(firstResponse.status, 200);
+    const firstResponseBody = await firstResponse.json();
+    assert.equal(firstResponseBody.delivery?.status, "pending_consent");
+    assert.equal(firstResponseBody.smsConsent?.status, "requested");
+    assert.equal(firstResponseBody.smsConsent?.requestedPhone, "+15550006666");
+    assert.equal(firstResponseBody.job?.delivery?.status, "pending_consent");
+    assert.equal(firstResponseBody.job?.smsConsent?.status, "requested");
+    assert.equal(firstResponseBody.job?.customerSignOff, null);
+    assert.equal(twilio.requests.length, 1);
+    const firstBody = new URLSearchParams(twilio.requests[0].body).get("Body") || "";
+    assert.match(firstBody, /TradeFlow text consent needed for Alex Rivera\./);
+    assert.match(firstBody, /Review and consent here: https:\/\/tradeflow\.test\/sms-consent\?/);
+    const consentUrlMatch = firstBody.match(/https:\/\/tradeflow\.test\/sms-consent\?[^\s]+/);
+    assert.ok(consentUrlMatch);
+    const consentUrl = new URL(consentUrlMatch[0]);
+    assert.equal(consentUrl.pathname, "/sms-consent");
+    assert.equal(consentUrl.searchParams.get("api"), `${backend.baseUrl}/api/sms-consents`);
+    const consentToken = extractSmsConsentToken(consentUrl.toString());
+
+    const approvalResponse = await fetch(`${backend.baseUrl}/api/sms-consents?token=${encodeURIComponent(consentToken || "")}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        approvedByName: "Alex Rivera",
+        mobile: "+15550006666",
+        approvalNote: "Approved via SMS"
+      })
+    });
+
+    const approvalResponseText = await approvalResponse.text();
+    assert.equal(approvalResponse.status, 200, approvalResponseText);
+    const approvalBody = JSON.parse(approvalResponseText);
+    assert.equal(approvalBody.smsConsent?.status, "approved");
+    assert.equal(approvalBody.delivery?.status, "sent");
+    assert.equal(approvalBody.customerSignOff?.status, "pending");
+    assert.match(approvalBody.customerSignOff?.signOffUrl || "", /^https:\/\/customer\.tradeflow\.test\/signoff\?token=/);
+    assert.equal(twilio.requests.length, 2);
+    const approvalSmsBody = new URLSearchParams(twilio.requests[1].body).get("Body") || "";
+    assert.match(approvalSmsBody, /Tradeflow estimate for Alex Rivera/);
+    assert.match(approvalSmsBody, /Review and sign off: https:\/\/customer\.tradeflow\.test\/signoff\?token=/);
+    assert.equal(approvalSmsBody.includes("TradeFlow text consent needed for Alex Rivera."), false);
+
+    const secondResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(secondJob.id)}/send`, {
+      method: "POST",
+      headers: {
+        ...authHeaders(),
+        "Idempotency-Key": "sms-consent-second-key"
+      },
+      body: JSON.stringify({
+        channel: "sms",
+        recipient: "+15550006666",
+        message: ""
+      })
+    });
+
+    assert.equal(secondResponse.status, 200);
+    const secondResponseBody = await secondResponse.json();
+    assert.equal(secondResponseBody.delivery?.status, "sent");
+    assert.equal(secondResponseBody.smsConsent, null);
+    assert.equal(twilio.requests.length, 3);
+    const secondBody = new URLSearchParams(twilio.requests[2].body).get("Body") || "";
+    assert.match(secondBody, /Tradeflow estimate for Alex Rivera/);
+    assert.match(secondBody, /Review and sign off: https:\/\/customer\.tradeflow\.test\/signoff\?token=/);
+    assert.equal(secondBody.includes("TradeFlow text consent needed for Alex Rivera."), false);
+  } finally {
+    await backend.stop();
+    await twilio.close();
+  }
+});
+
+test("send endpoint replays first-time sms consent requests for repeated requests with the same key", async () => {
   const job = makeJob("job-send-idempotent", { status: "approved" });
   const backend = await startBackend({ seedJobs: [job] });
 
@@ -1074,6 +1261,9 @@ test("send endpoint is idempotent for repeated requests with the same key", asyn
     assert.equal(firstBody.idempotency?.replayed, false);
     assert.equal(firstBody.delivery?.attemptCount, 1);
     assert.equal(firstBody.delivery?.attempts?.length, 1);
+    assert.equal(firstBody.delivery?.status, "pending_consent");
+    assert.match(firstBody.delivery?.message || "", /TradeFlow text consent needed for Seed Customer\./);
+    assert.equal(firstBody.job?.smsConsent?.status, "requested");
     const firstAttemptId = firstBody.delivery?.attempts?.[0]?.attemptId;
     assert.equal(typeof firstAttemptId, "string");
 
@@ -1101,7 +1291,9 @@ test("send endpoint is idempotent for repeated requests with the same key", asyn
     assert.equal(replayBody.delivery?.providerStatusCode, 200);
     assert.equal(replayBody.delivery?.channel, "sms");
     assert.equal(replayBody.delivery?.recipient, "+15550004444");
-    assert.equal(replayBody.delivery?.message, "First send body should win.");
+    assert.equal(replayBody.delivery?.status, "pending_consent");
+    assert.match(replayBody.delivery?.message || "", /TradeFlow text consent needed for Seed Customer\./);
+    assert.equal(replayBody.job?.smsConsent?.status, "requested");
 
     const findResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(job.id)}`, {
       method: "GET",
@@ -1111,7 +1303,9 @@ test("send endpoint is idempotent for repeated requests with the same key", asyn
     const findBody = await findResponse.json();
     assert.equal(findBody.job?.delivery?.attemptCount, 1);
     assert.equal(findBody.job?.delivery?.attempts?.length, 1);
-    assert.equal(findBody.job?.delivery?.message, "First send body should win.");
+    assert.equal(findBody.job?.delivery?.status, "pending_consent");
+    assert.match(findBody.job?.delivery?.message || "", /TradeFlow text consent needed for Seed Customer\./);
+    assert.equal(findBody.job?.smsConsent?.status, "requested");
   } finally {
     await backend.stop();
   }
@@ -1127,7 +1321,8 @@ test("public customer sign-off lookup and approval persist approval metadata", a
       { description: "Cartridge", quantity: 1, unitPrice: 45, total: 45 },
       { description: "Labor", quantity: 1, unitPrice: 110, total: 110 }
     ],
-    recommendedFollowUp: "Schedule a quick pressure check"
+    recommendedFollowUp: "Schedule a quick pressure check",
+    smsConsent: makeApprovedSmsConsent("+15550005555", "public-signoff-sms-consent-hash")
   });
   const backend = await startBackend({
     seedJobs: [job],
@@ -1145,8 +1340,8 @@ test("public customer sign-off lookup and approval persist approval metadata", a
         "Idempotency-Key": "public-signoff-send-key"
       },
       body: JSON.stringify({
-        channel: "sms",
-        recipient: "+15550005555",
+        channel: "email",
+        recipient: "customer@example.com",
         message: ""
       })
     });
@@ -1223,7 +1418,8 @@ test("public customer sign-off query route supports customer-page lookup and app
       { description: "Cartridge", quantity: 1, unitPrice: 45, total: 45 },
       { description: "Labor", quantity: 1, unitPrice: 110, total: 110 }
     ],
-    recommendedFollowUp: "Schedule a quick pressure check"
+    recommendedFollowUp: "Schedule a quick pressure check",
+    smsConsent: makeApprovedSmsConsent("+15550005555", "public-signoff-query-sms-consent-hash")
   });
   const backend = await startBackend({
     seedJobs: [job],
@@ -1241,8 +1437,8 @@ test("public customer sign-off query route supports customer-page lookup and app
         "Idempotency-Key": "public-signoff-query-send-key"
       },
       body: JSON.stringify({
-        channel: "sms",
-        recipient: "+15550005555",
+        channel: "email",
+        recipient: "customer@example.com",
         message: ""
       })
     });
@@ -1326,7 +1522,8 @@ test("public customer sign-off query route accepts legacy note payload from cust
     summary: "Replace the faucet cartridge",
     lineItems: [
       { description: "Cartridge", quantity: 1, unitPrice: 45, total: 45 }
-    ]
+    ],
+    smsConsent: makeApprovedSmsConsent("+15550005555", "public-signoff-note-sms-consent-hash")
   });
   const backend = await startBackend({
     seedJobs: [job],
@@ -1343,8 +1540,8 @@ test("public customer sign-off query route accepts legacy note payload from cust
         "Idempotency-Key": "public-signoff-note-key"
       },
       body: JSON.stringify({
-        channel: "sms",
-        recipient: "+15550005555",
+        channel: "email",
+        recipient: "customer@example.com",
         message: ""
       })
     });

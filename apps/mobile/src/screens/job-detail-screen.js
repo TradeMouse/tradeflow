@@ -203,8 +203,8 @@ export function JobDetailScreen({
   const canSend = canSendEstimate(estimateActionJob);
   const captureDisabled = approving || processingCapture || recordingBusy || captureBusy || savingJob;
   const deliveryMetadata = useMemo(
-    () => buildDeliveryMetadataView(job.delivery, job.customerSignOff),
-    [job.customerSignOff, job.delivery]
+    () => buildDeliveryMetadataView(job.delivery, job.customerSignOff, job.smsConsent),
+    [job.customerSignOff, job.delivery, job.smsConsent]
   );
   const customerHistoryEntries = useMemo(
     () => buildCustomerHistoryEntries(jobs, editableJob),
@@ -605,7 +605,7 @@ export function JobDetailScreen({
           customerTitle={editForm.customerName || (isPlaceholderCustomerName(job.customer?.name) ? "New customer" : "Customer")}
           tradeTypeLabel={editableJob.tradeType || "General service"}
           scheduleLabel={scheduleSummary.label}
-          statusLabel={toReadableStatus(job.status, job.delivery)}
+          statusLabel={toReadableStatus(job.status, job.delivery, job.smsConsent)}
           laborRateLabel={`Labor rate $${Number(editableJob.laborRate || 0).toFixed(2)}/hr`}
           onBack={onBack}
           onRefresh={onRefresh}
@@ -1045,7 +1045,7 @@ function formatHistoryDate(value) {
   });
 }
 
-function toReadableStatus(status, delivery) {
+function toReadableStatus(status, delivery, smsConsent) {
   switch (status) {
     case "draft":
       return "Draft";
@@ -1058,6 +1058,9 @@ function toReadableStatus(status, delivery) {
     case "ready_for_review":
       return "Ready to Send";
     case "approved":
+      if (sanitizeString(smsConsent?.status, "") === "requested" || sanitizeString(delivery?.status, "") === "pending_consent") {
+        return "Consent Requested";
+      }
       return hasSuccessfulDelivery({ delivery }) ? "Sent" : "Send Pending";
     case "customer_signed_off":
       return "Customer Signed Off";

@@ -51,10 +51,26 @@ export function createDeliveryPipeline({ env = process.env, fetchImpl = globalTh
     };
   }
 
-  async function send({ channel, recipient, message, job, idempotencyKey, customerSignOffUrl } = {}) {
+  async function send({
+    channel,
+    recipient,
+    message,
+    job,
+    idempotencyKey,
+    customerSignOffUrl,
+    smsConsentUrl,
+    deliveryMode
+  } = {}) {
     const normalizedChannel = (sanitizeString(channel, 64) || "").toLowerCase();
     const normalizedRecipient = sanitizeString(recipient, 512);
-    const normalizedMessage = resolveDeliveryMessage({ channel: normalizedChannel, message, job, customerSignOffUrl });
+    const normalizedMessage = resolveDeliveryMessage({
+      channel: normalizedChannel,
+      message,
+      job,
+      customerSignOffUrl,
+      smsConsentUrl,
+      deliveryMode
+    });
     const normalizedIdempotencyKey = sanitizeString(idempotencyKey, 256);
 
     if (!normalizedChannel || !normalizedRecipient) {
@@ -140,6 +156,10 @@ export function createDeliveryPipeline({ env = process.env, fetchImpl = globalTh
     getReadinessSnapshot,
     send
   };
+}
+
+export function buildDeliveryMessagePreview(options = {}) {
+  return resolveDeliveryMessage(options);
 }
 
 function resolveTwilioSmsConfiguration(env) {
@@ -430,8 +450,17 @@ function buildSimulatedMessageId({ channel, recipient, message, idempotencyKey }
   return `sim_${hash}`;
 }
 
-function resolveDeliveryMessage({ channel, message, job, customerSignOffUrl }) {
+function resolveDeliveryMessage({ channel, message, job, customerSignOffUrl, smsConsentUrl, deliveryMode }) {
   const explicitMessage = sanitizeString(message, 4_000) || "";
+  if ((sanitizeString(channel, 64) || "").toLowerCase() === "sms" && deliveryMode === "sms_consent_request") {
+    const consentUrl = sanitizeString(smsConsentUrl, 2_000) || "";
+    return buildSmsConsentRequestMessage({
+      job,
+      consentUrl,
+      explicitMessage
+    });
+  }
+
   const resolvedCustomerSignOffUrl = sanitizeString(
     customerSignOffUrl || job?.customerSignOff?.signOffUrl,
     2_000
@@ -439,7 +468,8 @@ function resolveDeliveryMessage({ channel, message, job, customerSignOffUrl }) {
   const customerSummary = buildCustomerFacingDeliveryMessage({
     job,
     channel,
-    customerSignOffUrl: resolvedCustomerSignOffUrl
+    customerSignOffUrl: resolvedCustomerSignOffUrl,
+    smsConsentUrl
   });
 
   if (explicitMessage && customerSummary) {
@@ -465,7 +495,7 @@ function buildEmailSubject(job) {
   return `Tradeflow ${tradeType} for ${customerName}`;
 }
 
-function buildCustomerFacingDeliveryMessage({ job, channel, customerSignOffUrl }) {
+function buildCustomerFacingDeliveryMessage({ job, channel, customerSignOffUrl, smsConsentUrl }) {
   const customerName = sanitizeString(job?.customer?.name, 128) || "Customer";
   const tradeType = sanitizeString(job?.tradeType, 128) || "estimate";
   const customerAddress = sanitizeString(job?.customer?.address, 2_000) || "";
@@ -506,6 +536,7 @@ function buildCustomerFacingDeliveryMessage({ job, channel, customerSignOffUrl }
     lineItemLines.length ? `Line items:\n${lineItemLines.join("\n")}` : "Line items: None provided",
     `Estimate total: ${formatMoney(lineItemsTotal)}`,
     customerSignOffUrl ? `Review and sign off: ${customerSignOffUrl}` : "",
+    channel === "sms" && smsConsentUrl ? `Text message consent: ${smsConsentUrl}` : "",
     channel === "email" ? "Reply if you would like to review the estimate." : ""
   ];
 
@@ -514,6 +545,21 @@ function buildCustomerFacingDeliveryMessage({ job, channel, customerSignOffUrl }
   }
 
   return sections.filter(Boolean).join("\n\n");
+}
+
+function buildSmsConsentRequestMessage({ job, consentUrl, explicitMessage }) {
+  const customerName = sanitizeString(job?.customer?.name, 128) || "Customer";
+  const lines = [
+    `TradeFlow text consent needed for ${customerName}.`,
+    consentUrl ? `Review and consent here: ${consentUrl}` : "Review and consent through the TradeFlow app."
+  ];
+
+  const extraMessage = sanitizeString(explicitMessage, 4_000) || "";
+  if (extraMessage) {
+    lines.push(extraMessage);
+  }
+
+  return lines.join("\n\n");
 }
 
 function formatQuantity(value) {

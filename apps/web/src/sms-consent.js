@@ -15,7 +15,10 @@ const elements = {
 };
 
 const state = {
-  submitting: false
+  submitting: false,
+  token: "",
+  apiUrl: null,
+  smsConsent: null
 };
 
 elements.consentForm.addEventListener("submit", handleSubmit);
@@ -23,10 +26,49 @@ elements.consentCheckbox.addEventListener("change", syncSubmitState);
 elements.fullName.addEventListener("input", syncSubmitState);
 elements.mobileNumber.addEventListener("input", syncSubmitState);
 
+elements.consentForm.classList.add("hidden");
+showBanner("Loading consent page...", "neutral");
 syncSubmitState();
+void bootstrap();
+
+async function bootstrap() {
+  const params = new URLSearchParams(window.location.search);
+  const token = sanitizeString(params.get("token"));
+  const rawApi = sanitizeString(params.get("api"));
+
+  if (!token) {
+    showBanner("", "neutral");
+    hideSuccess();
+    elements.consentForm.classList.add("hidden");
+    showError("Missing token query parameter.");
+    return;
+  }
+
+  try {
+    state.token = token;
+    state.apiUrl = resolveApiUrl(rawApi || "/api/sms-consents");
+
+    const payload = await fetchJson(buildRequestUrl(state.apiUrl, state.token), {
+      method: "GET"
+    });
+    state.smsConsent = normalizeSmsConsentPayload(payload);
+
+    renderLoadedState(state.smsConsent);
+  } catch (error) {
+    hideSuccess();
+    showBanner("", "neutral");
+    elements.consentForm.classList.add("hidden");
+    showError(resolveErrorMessage(error));
+  }
+}
 
 async function handleSubmit(event) {
   event.preventDefault();
+
+  if (!state.apiUrl || !state.token) {
+    showBanner("Missing consent token.", "error");
+    return;
+  }
 
   if (!elements.consentForm.checkValidity()) {
     elements.consentForm.reportValidity();
@@ -34,13 +76,14 @@ async function handleSubmit(event) {
   }
 
   const payload = {
-    name: sanitizeString(elements.fullName.value),
+    approved: true,
+    approvedByName: sanitizeString(elements.fullName.value),
     mobile: sanitizeString(elements.mobileNumber.value),
     reference: sanitizeString(elements.jobReference.value),
-    consent: String(elements.consentCheckbox.checked)
+    consent: true
   };
 
-  if (!payload.name || !payload.mobile || payload.consent !== "true") {
+  if (!payload.approvedByName || !payload.mobile || !elements.consentCheckbox.checked) {
     showBanner("Complete the form and confirm consent before submitting.", "error");
     return;
   }
@@ -50,30 +93,67 @@ async function handleSubmit(event) {
   hideSuccess();
 
   try {
-    const recordedAt = await persistConsent(payload);
-    const digits = maskPhone(payload.mobile);
-    const reference = sanitizeString(payload.reference);
-    const parts = [`Consent recorded for ${payload.name}.`];
+    const response = await fetchJson(buildRequestUrl(state.apiUrl, state.token), {
+      method: "POST",
+      body: payload
+    });
+    const smsConsent = normalizeSmsConsentPayload(response);
+    const delivery = response?.delivery && typeof response.delivery === "object" ? response.delivery : null;
+    const parts = ["Consent recorded."];
 
-    if (digits) {
-      parts.push(`We captured the number ending in ${digits}.`);
+    if (delivery?.status === "sent") {
+      parts.push("Your estimate text has been queued.");
     }
 
-    if (reference) {
-      parts.push(`Reference: ${reference}.`);
+    if (delivery?.status === "failed") {
+      parts.push("We recorded consent, but the estimate text could not be sent yet.");
     }
 
-    if (recordedAt) {
-      parts.push(`Recorded at ${formatRecordedAt(recordedAt)}.`);
+    if (smsConsent?.approvedAt) {
+      parts.push(`Recorded at ${formatRecordedAt(smsConsent.approvedAt)}.`);
     }
 
+    recordConsentLocally({
+      name: payload.approvedByName,
+      mobile: payload.mobile,
+      reference: payload.reference
+    });
+
+    state.smsConsent = smsConsent;
     showBanner("Consent recorded.", "good");
     showSuccess(parts.join(" "));
-    elements.consentForm.reset();
+    showLoadedStateForApproval();
+  } catch (error) {
+    showBanner(resolveErrorMessage(error), "error");
   } finally {
     setSubmitting(false);
-    syncSubmitState();
   }
+}
+
+function renderLoadedState(smsConsent) {
+  elements.consentForm.classList.remove("hidden");
+  syncSubmitState();
+
+  if (!smsConsent) {
+    return;
+  }
+
+  if (smsConsent.status === "approved") {
+    showBanner("Consent already recorded.", "good");
+    showSuccess("This number has already opted in for TradeFlow text updates.");
+    elements.consentForm.classList.add("hidden");
+  } else if (smsConsent.status === "expired") {
+    showBanner("This consent link has expired.", "error");
+    elements.consentForm.classList.add("hidden");
+  } else {
+    showBanner("Review the consent terms before submitting.", "neutral");
+  }
+}
+
+function showLoadedStateForApproval() {
+  elements.consentForm.classList.add("hidden");
+  elements.consentCheckbox.checked = false;
+  elements.consentForm.reset();
 }
 
 function syncSubmitState() {
@@ -99,8 +179,9 @@ function showBanner(message, tone = "good") {
 }
 
 function showSuccess(message) {
-  elements.successText.textContent = sanitizeString(message);
-  elements.successState.classList.toggle("hidden", !sanitizeString(message));
+  const text = sanitizeString(message);
+  elements.successText.textContent = text;
+  elements.successState.classList.toggle("hidden", !text);
 }
 
 function hideSuccess() {
@@ -108,7 +189,7 @@ function hideSuccess() {
   elements.successText.textContent = "";
 }
 
-async function persistConsent(payload) {
+function recordConsentLocally(payload) {
   const recordedAt = new Date().toISOString();
   const storageRecord = {
     name: payload.name,
@@ -124,25 +205,6 @@ async function persistConsent(payload) {
   } catch {
     // Ignore localStorage failures; the on-page confirmation still renders.
   }
-
-  try {
-    const response = await fetch(elements.consentForm.action || "./sms-consent", {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        ...payload,
-        consent: true
-      })
-    });
-
-    const data = await safeJson(response);
-    return sanitizeString(data?.submittedAt) || recordedAt;
-  } catch {
-    return recordedAt;
-  }
 }
 
 function getStoredConsentRecords() {
@@ -155,25 +217,117 @@ function getStoredConsentRecords() {
   }
 }
 
-function maskPhone(value) {
-  const digits = sanitizeString(value).replace(/\D+/g, "");
-  if (digits.length < 4) {
-    return "";
+function normalizeSmsConsentPayload(payload) {
+  const source = firstObject(payload?.smsConsent, payload?.job?.smsConsent, payload);
+  if (!source || typeof source !== "object") {
+    return null;
   }
 
-  return digits.slice(-4);
+  const status = sanitizeString(source.status, "");
+  const approvedAt = formatRecordedAt(source.approvedAt || source.approved_at);
+  const requestedAt = formatRecordedAt(source.requestedAt || source.requested_at);
+  const updatedAt = formatRecordedAt(source.updatedAt || source.updated_at);
+
+  if (!status && !approvedAt && !requestedAt && !updatedAt) {
+    return null;
+  }
+
+  return {
+    status: status || "requested",
+    approvedAt,
+    requestedAt,
+    updatedAt,
+    approvedByName: sanitizeString(source.approvedByName, ""),
+    approvalNote: sanitizeString(source.approvalNote || source.note, ""),
+    requestedPhone: sanitizeString(source.requestedPhone, "")
+  };
+}
+
+function buildRequestUrl(apiUrl, token) {
+  const requestUrl = new URL(apiUrl.toString());
+  requestUrl.searchParams.set("token", token);
+  return requestUrl;
+}
+
+async function fetchJson(url, { method = "GET", body = undefined } = {}) {
+  const response = await fetch(url.toString(), {
+    method,
+    headers: {
+      Accept: "application/json",
+      ...(body ? { "Content-Type": "application/json" } : {})
+    },
+    body: body ? JSON.stringify(body) : undefined
+  });
+
+  const payload = await safeJson(response);
+  if (!response.ok) {
+    throw new Error(resolveResponseMessage(payload, response.status));
+  }
+
+  return payload;
+}
+
+function resolveApiUrl(rawApi) {
+  const apiUrl = new URL(rawApi, window.location.href);
+  apiUrl.hash = "";
+  return apiUrl;
+}
+
+function resolveErrorMessage(error) {
+  if (!error) {
+    return "Unable to complete the request.";
+  }
+
+  const detail = sanitizeString(error.message);
+  if (detail) {
+    return detail;
+  }
+
+  return "Unable to complete the request.";
+}
+
+function resolveResponseMessage(payload, status) {
+  if (payload && typeof payload === "object") {
+    const detail = firstText(payload.error, payload.message, payload.detail);
+    if (detail) {
+      return detail;
+    }
+  }
+
+  return `Request failed (${status})`;
 }
 
 function formatRecordedAt(value) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) {
-    return value;
+    return sanitizeString(value, "");
   }
 
   return new Intl.DateTimeFormat(undefined, {
     dateStyle: "medium",
     timeStyle: "short"
   }).format(date);
+}
+
+function firstObject(...candidates) {
+  for (const candidate of candidates) {
+    if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
+      return candidate;
+    }
+  }
+
+  return null;
+}
+
+function firstText(...candidates) {
+  for (const candidate of candidates) {
+    const value = sanitizeString(candidate);
+    if (value) {
+      return value;
+    }
+  }
+
+  return "";
 }
 
 async function safeJson(response) {

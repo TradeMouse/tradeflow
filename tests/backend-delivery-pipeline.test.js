@@ -472,3 +472,85 @@ test("strict delivery readiness requires both sms and email configuration", asyn
     "TRADEFLOW_EMAIL_RESEND_FROM_ADDRESS"
   ]);
 });
+
+test("delivery pipeline renders a consent request body for first-time sms sends", async () => {
+  const smsCalls = [];
+  const smsPipeline = createDeliveryPipeline({
+    env: {
+      TRADEFLOW_SMS_TWILIO_ACCOUNT_SID: "AC1234567890",
+      TRADEFLOW_SMS_TWILIO_AUTH_TOKEN: "twilio-secret",
+      TRADEFLOW_SMS_TWILIO_FROM_NUMBER: "+15551234567"
+    },
+    fetchImpl: async (url, init) => {
+      smsCalls.push({ url, init });
+      return makeJsonResponse(true, 201, {
+        sid: "SM-consent-1",
+        status: "queued"
+      });
+    }
+  });
+  const smsJob = {
+    id: "job-sms-consent",
+    customer: { name: "Alex Rivera" },
+    tradeType: "estimate",
+    summary: "Estimate ready for review.",
+    lineItems: [],
+    customerSignOff: {
+      signOffUrl: "https://customer.tradeflow.test/signoff?token=sms-consent-token"
+    }
+  };
+
+  const smsResult = await smsPipeline.send({
+    channel: "sms",
+    recipient: "+15550009999",
+    message: "",
+    deliveryMode: "sms_consent_request",
+    smsConsentUrl: "https://tradeflow.test/sms-consent",
+    idempotencyKey: "sms-consent-key-1",
+    job: smsJob
+  });
+
+  assert.equal(smsCalls.length, 1);
+  const smsFormBody = new URLSearchParams(String(smsCalls[0].init.body));
+  assert.equal(
+    smsFormBody.get("Body"),
+    [
+      "TradeFlow text consent needed for Alex Rivera.",
+      "Review and consent here: https://tradeflow.test/sms-consent"
+    ].join("\n\n")
+  );
+  assert.equal(smsResult.ok, true);
+  assert.equal(smsResult.provider, "twilio");
+  assert.equal(smsResult.providerMessageId, "SM-consent-1");
+
+  const emailCalls = [];
+  const emailPipeline = createDeliveryPipeline({
+    env: {
+      TRADEFLOW_EMAIL_RESEND_API_KEY: "re_abc123",
+      TRADEFLOW_EMAIL_RESEND_FROM_ADDRESS: "Tradeflow <no-reply@tradeflow.com>"
+    },
+    fetchImpl: async (url, init) => {
+      emailCalls.push({ url, init });
+      return makeJsonResponse(true, 202, {
+        id: "email-consent-1",
+        status: "queued"
+      });
+    }
+  });
+
+  const emailResult = await emailPipeline.send({
+    channel: "email",
+    recipient: "customer@example.com",
+    message: "",
+    smsConsentUrl: "https://tradeflow.test/sms-consent",
+    idempotencyKey: "email-consent-key-1",
+    job: smsJob
+  });
+
+  assert.equal(emailCalls.length, 1);
+  const emailBody = JSON.parse(emailCalls[0].init.body);
+  assert.equal(emailBody.text.includes("TradeFlow text consent needed for Alex Rivera."), false);
+  assert.equal(emailResult.ok, true);
+  assert.equal(emailResult.provider, "resend");
+  assert.equal(emailResult.providerMessageId, "email-consent-1");
+});

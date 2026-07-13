@@ -253,6 +253,12 @@ export function JobDetailDeliverySection({ deliveryMetadata, hasDeliveryMetadata
     ["Expired", deliveryMetadata.customerSignOff?.expiredAt],
     ["Updated", deliveryMetadata.customerSignOff?.updatedAt]
   ].filter(([, value]) => value);
+  const smsConsentEntries = [
+    ["Requested", deliveryMetadata.smsConsent?.requestedAt],
+    ["Approved", deliveryMetadata.smsConsent?.approvedAt],
+    ["Expires", deliveryMetadata.smsConsent?.expiresAt],
+    ["Updated", deliveryMetadata.smsConsent?.updatedAt]
+  ].filter(([, value]) => value);
 
   return (
     <DetailSection title="Delivery">
@@ -292,6 +298,30 @@ export function JobDetailDeliverySection({ deliveryMetadata, hasDeliveryMetadata
             <View style={styles.signOffNoteCard}>
               <Text style={styles.signOffNoteLabel}>Customer note</Text>
               <Text style={styles.signOffNoteText}>{deliveryMetadata.customerSignOff.note}</Text>
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+
+      {deliveryMetadata.smsConsent ? (
+        <View style={styles.smsConsentCard}>
+          <Text style={styles.signOffTitle}>
+            Text consent {deliveryMetadata.smsConsent.statusLabel}
+          </Text>
+          {smsConsentEntries.map(([label, value]) => (
+            <Text key={`${label}-${value}`} style={styles.signOffTimestamp}>
+              {label} {value}
+            </Text>
+          ))}
+          {deliveryMetadata.smsConsent.requestedPhone ? (
+            <Text style={styles.signOffTimestamp}>
+              Phone {deliveryMetadata.smsConsent.requestedPhone}
+            </Text>
+          ) : null}
+          {deliveryMetadata.smsConsent.note ? (
+            <View style={styles.signOffNoteCard}>
+              <Text style={styles.signOffNoteLabel}>Consent note</Text>
+              <Text style={styles.signOffNoteText}>{deliveryMetadata.smsConsent.note}</Text>
             </View>
           ) : null}
         </View>
@@ -462,6 +492,8 @@ function toReadableDeliveryStatus(status) {
       return "Not Sent";
     case "partial":
       return "Partially Sent";
+    case "pending_consent":
+      return "Consent Requested";
     default:
       return "In Progress";
   }
@@ -798,6 +830,14 @@ const styles = StyleSheet.create({
   signOffNoteText: {
     color: COLORS.ink,
     lineHeight: 20
+  },
+  smsConsentCard: {
+    marginTop: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "#c9ddc4",
+    backgroundColor: "rgba(227, 239, 223, 0.6)",
+    padding: 12
   },
   captureButton: {
     borderRadius: 8,

@@ -1,12 +1,17 @@
-export function buildDeliveryMetadataView(delivery, customerSignOffInput = null) {
+export function buildDeliveryMetadataView(delivery, customerSignOffInput = null, smsConsentInput = null) {
   const deliverySource = delivery && typeof delivery === "object" ? delivery : null;
   const customerSignOff = buildCustomerSignOffView(
     customerSignOffInput && typeof customerSignOffInput === "object"
       ? customerSignOffInput
       : deliverySource?.customerSignOff
   );
+  const smsConsent = buildSmsConsentView(
+    smsConsentInput && typeof smsConsentInput === "object"
+      ? smsConsentInput
+      : deliverySource?.smsConsent
+  );
 
-  if (!deliverySource && !customerSignOff) {
+  if (!deliverySource && !customerSignOff && !smsConsent) {
     return null;
   }
 
@@ -42,7 +47,8 @@ export function buildDeliveryMetadataView(delivery, customerSignOffInput = null)
     provider,
     idempotencyKey,
     lastAttemptAt: formatIsoTimestamp(lastAttemptAt),
-    customerSignOff
+    customerSignOff,
+    smsConsent
   };
 }
 
@@ -147,6 +153,66 @@ function buildCustomerSignOffView(value) {
     updatedAt,
     expiresAt
   };
+}
+
+function buildSmsConsentView(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return null;
+  }
+
+  const status = normalizeSmsConsentStatus(value.status || value.state);
+  const note = sanitize(
+    value.note
+    || value.customerNote
+    || value.message
+    || value.customerMessage
+    || value.approvalNote
+  );
+  const requestedAt = formatIsoTimestamp(value.requestedAt || value.requested_at || value.issuedAt || value.issued_at);
+  const approvedAt = formatIsoTimestamp(value.approvedAt || value.approved_at);
+  const updatedAt = formatIsoTimestamp(value.updatedAt || value.updated_at);
+  const expiresAt = formatIsoTimestamp(value.expiresAt || value.expires_at);
+  const requestedPhone = sanitize(value.requestedPhone || value.phone || value.mobile);
+
+  if (!status && !note && !requestedAt && !approvedAt && !updatedAt && !expiresAt && !requestedPhone) {
+    return null;
+  }
+
+  return {
+    status: status || "requested",
+    statusLabel: toReadableSmsConsentStatus(status || "requested"),
+    note,
+    requestedAt,
+    approvedAt,
+    updatedAt,
+    expiresAt,
+    requestedPhone
+  };
+}
+
+function normalizeSmsConsentStatus(value) {
+  const normalized = sanitize(value).toLowerCase().replace(/-/g, "_");
+  switch (normalized) {
+    case "requested":
+    case "approved":
+    case "expired":
+      return normalized;
+    default:
+      return normalized;
+  }
+}
+
+function toReadableSmsConsentStatus(status) {
+  switch (status) {
+    case "requested":
+      return "Requested";
+    case "approved":
+      return "Approved";
+    case "expired":
+      return "Expired";
+    default:
+      return "Unknown";
+  }
 }
 
 function normalizeCustomerSignOffStatus(value) {
