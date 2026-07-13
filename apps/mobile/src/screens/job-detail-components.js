@@ -240,34 +240,24 @@ export function JobDetailStatusStack({
 }
 
 export function JobDetailDeliverySection({ deliveryMetadata, hasDeliveryMetadata }) {
-  if (!deliveryMetadata) {
-    return null;
-  }
-
-  const deliveryTargets = Array.isArray(deliveryMetadata.targets) ? deliveryMetadata.targets.filter(Boolean) : [];
+  const metadata = deliveryMetadata || {};
+  const deliveryTargets = Array.isArray(metadata.targets) ? metadata.targets.filter(Boolean) : [];
   const signOffEntries = [
-    ["Requested", deliveryMetadata.customerSignOff?.createdAt],
-    ["Viewed", deliveryMetadata.customerSignOff?.viewedAt],
-    ["Signed off", deliveryMetadata.customerSignOff?.signedOffAt],
-    ["Expires", deliveryMetadata.customerSignOff?.expiresAt],
-    ["Expired", deliveryMetadata.customerSignOff?.expiredAt],
-    ["Updated", deliveryMetadata.customerSignOff?.updatedAt]
+    ["Requested", metadata.customerSignOff?.createdAt],
+    ["Viewed", metadata.customerSignOff?.viewedAt],
+    ["Signed off", metadata.customerSignOff?.signedOffAt],
+    ["Expires", metadata.customerSignOff?.expiresAt],
+    ["Expired", metadata.customerSignOff?.expiredAt],
+    ["Updated", metadata.customerSignOff?.updatedAt]
   ].filter(([, value]) => value);
-  const smsConsentEntries = [
-    ["Requested", deliveryMetadata.smsConsent?.requestedAt],
-    ["Approved", deliveryMetadata.smsConsent?.approvedAt],
-    ["Expires", deliveryMetadata.smsConsent?.expiresAt],
-    ["Updated", deliveryMetadata.smsConsent?.updatedAt]
-  ].filter(([, value]) => value);
-
   return (
     <DetailSection title="Delivery">
       {hasDeliveryMetadata ? (
         <>
-          <Text style={styles.bodyText}>Status {toReadableDeliveryStatus(deliveryMetadata.status)}</Text>
-          <Text style={styles.bodyTextMuted}>Method {toReadableChannel(deliveryMetadata.channel)}</Text>
-          <Text style={styles.bodyTextMuted}>To {deliveryMetadata.recipient}</Text>
-          <Text style={styles.bodyTextMuted}>Attempts {deliveryMetadata.attemptCount}</Text>
+          <Text style={styles.bodyText}>Status {toReadableDeliveryStatus(metadata.status)}</Text>
+          <Text style={styles.bodyTextMuted}>Method {toReadableChannel(metadata.channel)}</Text>
+          <Text style={styles.bodyTextMuted}>To {metadata.recipient}</Text>
+          <Text style={styles.bodyTextMuted}>Attempts {metadata.attemptCount}</Text>
           {deliveryTargets.length > 1 ? (
             <View style={styles.deliveryTargetList}>
               <Text style={styles.bodyTextMuted}>Delivered to all contacts</Text>
@@ -278,54 +268,99 @@ export function JobDetailDeliverySection({ deliveryMetadata, hasDeliveryMetadata
               ))}
             </View>
           ) : null}
-          {deliveryMetadata.lastAttemptAt ? (
-            <Text style={styles.bodyTextMuted}>Last attempt {deliveryMetadata.lastAttemptAt}</Text>
+          {metadata.lastAttemptAt ? (
+            <Text style={styles.bodyTextMuted}>Last attempt {metadata.lastAttemptAt}</Text>
           ) : null}
         </>
       ) : null}
 
-      {deliveryMetadata.customerSignOff ? (
+      {!hasDeliveryMetadata ? (
+        <View style={styles.deliveryEmptyCard}>
+          <Text style={styles.deliveryEmptyTitle}>No delivery record yet</Text>
+          <Text style={styles.deliveryEmptyText}>
+            Send the consent link or estimate to create the delivery history here.
+          </Text>
+        </View>
+      ) : null}
+
+      {metadata.customerSignOff ? (
         <View style={styles.signOffCard}>
           <Text style={styles.signOffTitle}>
-            Customer sign-off {deliveryMetadata.customerSignOff.statusLabel}
+            Customer sign-off {metadata.customerSignOff.statusLabel}
           </Text>
           {signOffEntries.map(([label, value]) => (
             <Text key={`${label}-${value}`} style={styles.signOffTimestamp}>
               {label} {value}
             </Text>
           ))}
-          {deliveryMetadata.customerSignOff.note ? (
+          {metadata.customerSignOff.note ? (
             <View style={styles.signOffNoteCard}>
               <Text style={styles.signOffNoteLabel}>Customer note</Text>
-              <Text style={styles.signOffNoteText}>{deliveryMetadata.customerSignOff.note}</Text>
+              <Text style={styles.signOffNoteText}>{metadata.customerSignOff.note}</Text>
             </View>
           ) : null}
         </View>
       ) : null}
+    </DetailSection>
+  );
+}
 
-      {deliveryMetadata.smsConsent ? (
+export function JobDetailConsentSection({ deliveryMetadata }) {
+  const metadata = deliveryMetadata || {};
+  const smsConsentEntries = [
+    ["Requested", metadata.smsConsent?.requestedAt],
+    ["Approved", metadata.smsConsent?.approvedAt],
+    ["Expires", metadata.smsConsent?.expiresAt],
+    ["Updated", metadata.smsConsent?.updatedAt]
+  ].filter(([, value]) => value);
+  const needsConsent = sanitizeString(metadata.smsConsent?.status, "") !== "approved";
+
+  return (
+    <DetailSection title="Consent">
+      <View style={[styles.consentBanner, needsConsent ? styles.consentBannerWarn : styles.consentBannerGood]}>
+        <Text style={styles.consentBannerTitle}>
+          {needsConsent ? "Consent needed" : "Consent approved"}
+        </Text>
+        <Text style={styles.consentBannerText}>
+          {needsConsent
+            ? "Send the public opt-in link first. The estimate follows after approval."
+            : "This number is approved for job-related texts."}
+        </Text>
+      </View>
+
+      {metadata.smsConsent ? (
         <View style={styles.smsConsentCard}>
-          <Text style={styles.signOffTitle}>
-            Text consent {deliveryMetadata.smsConsent.statusLabel}
-          </Text>
+          <Text style={styles.signOffTitle}>Text consent {metadata.smsConsent.statusLabel}</Text>
           {smsConsentEntries.map(([label, value]) => (
             <Text key={`${label}-${value}`} style={styles.signOffTimestamp}>
               {label} {value}
             </Text>
           ))}
-          {deliveryMetadata.smsConsent.requestedPhone ? (
-            <Text style={styles.signOffTimestamp}>
-              Phone {deliveryMetadata.smsConsent.requestedPhone}
-            </Text>
+          {metadata.smsConsent.requestedPhone ? (
+            <Text style={styles.signOffTimestamp}>Phone {metadata.smsConsent.requestedPhone}</Text>
           ) : null}
-          {deliveryMetadata.smsConsent.note ? (
+          {metadata.smsConsent.note ? (
             <View style={styles.signOffNoteCard}>
               <Text style={styles.signOffNoteLabel}>Consent note</Text>
-              <Text style={styles.signOffNoteText}>{deliveryMetadata.smsConsent.note}</Text>
+              <Text style={styles.signOffNoteText}>{metadata.smsConsent.note}</Text>
             </View>
           ) : null}
         </View>
-      ) : null}
+      ) : (
+        <View style={styles.consentEmptyCard}>
+          <Text style={styles.consentEmptyTitle}>No consent record yet</Text>
+          <Text style={styles.consentEmptyText}>
+            The first SMS for this number should link to the public consent page.
+          </Text>
+        </View>
+      )}
+
+      <View style={styles.consentFlowCard}>
+        <Text style={styles.consentFlowTitle}>Consent flow</Text>
+        <Text style={styles.consentFlowText}>1. Send the consent link for first-time numbers.</Text>
+        <Text style={styles.consentFlowText}>2. Queue the estimate after the customer approves.</Text>
+        <Text style={styles.consentFlowText}>3. Track delivery and sign-off on the next screen.</Text>
+      </View>
     </DetailSection>
   );
 }
@@ -416,6 +451,7 @@ export function JobDetailActionPanel({
   hasSuccessfulDelivery,
   revisionCandidate,
   hasRevisionChanges,
+  needsSmsConsent,
   onSavePress,
   onApprovePress
 }) {
@@ -430,39 +466,51 @@ export function JobDetailActionPanel({
       ? "Retry Send"
       : revisionCandidate
         ? "Send Revised Estimate"
+        : needsSmsConsent
+          ? "Send Consent Link"
         : canSend
           ? "Send Estimate"
           : "Complete Details Before Sending";
 
   return (
     <>
-      <Pressable
-        disabled={savingJob || approving || processingCapture}
-        onPress={onSavePress}
-        style={({ pressed }) => [
-          styles.secondaryButton,
-          (savingJob || approving || processingCapture) && styles.buttonDisabled,
-          pressed && styles.buttonPressed
-        ]}
-      >
-        <Text style={styles.secondaryButtonText}>{saveLabel}</Text>
-      </Pressable>
+      <View style={styles.actionFooterRow}>
+        <Pressable
+          disabled={savingJob || approving || processingCapture}
+          onPress={onSavePress}
+          style={({ pressed }) => [
+            styles.secondaryButton,
+            styles.actionFooterButton,
+            (savingJob || approving || processingCapture) && styles.buttonDisabled,
+            pressed && styles.buttonPressed
+          ]}
+        >
+          <Text style={styles.secondaryButtonText}>{saveLabel}</Text>
+        </Pressable>
 
-      <Pressable
-        disabled={approving || !canSend}
-        onPress={onApprovePress}
-        style={({ pressed }) => [
-          styles.primaryButton,
-          (!canSend || approving) && styles.buttonDisabled,
-          pressed && styles.buttonPressed
-        ]}
-      >
-        <Text style={styles.primaryButtonText}>{sendLabel}</Text>
-      </Pressable>
+        <Pressable
+          disabled={approving || !canSend}
+          onPress={onApprovePress}
+          style={({ pressed }) => [
+            styles.primaryButton,
+            styles.actionFooterButton,
+            (!canSend || approving) && styles.buttonDisabled,
+            pressed && styles.buttonPressed
+          ]}
+        >
+          <Text style={styles.primaryButtonText}>{sendLabel}</Text>
+        </Pressable>
+      </View>
 
       {retryableSend ? (
         <Text style={styles.pendingNote}>
           Send did not complete. Fix customer contact details if needed, then retry.
+        </Text>
+      ) : null}
+
+      {needsSmsConsent ? (
+        <Text style={styles.pendingNote}>
+          Send the consent link first. The estimate queues after approval.
         </Text>
       ) : null}
 
@@ -517,20 +565,20 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.panel,
     borderColor: COLORS.line,
     borderWidth: 1,
-    borderRadius: 10,
+    borderRadius: 8,
     marginTop: 12,
-    padding: 14
+    padding: 12
   },
   sectionTitle: {
     color: COLORS.ink,
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: "700",
-    marginBottom: 10
+    marginBottom: 8
   },
   heroPanel: {
     backgroundColor: COLORS.sidebar,
     borderRadius: 14,
-    padding: 16
+    padding: 14
   },
   heroTopRow: {
     flexDirection: "row",
@@ -546,8 +594,9 @@ const styles = StyleSheet.create({
   },
   title: {
     color: COLORS.sidebarText,
-    fontSize: 24,
-    fontWeight: "700"
+    fontSize: 22,
+    fontWeight: "700",
+    lineHeight: 26
   },
   heroMeta: {
     color: "#b8c5bf",
@@ -572,18 +621,21 @@ const styles = StyleSheet.create({
   },
   actionRow: {
     flexDirection: "row",
-    marginTop: 12
+    flexWrap: "wrap",
+    marginTop: 10
   },
   heroActionButton: {
     backgroundColor: COLORS.accentWash,
     borderRadius: 8,
     paddingHorizontal: 10,
-    paddingVertical: 7,
-    marginRight: 8
+    paddingVertical: 6,
+    marginRight: 8,
+    marginBottom: 8
   },
   heroActionText: {
     color: COLORS.accentDark,
-    fontWeight: "700"
+    fontWeight: "700",
+    fontSize: 12
   },
   rateMeta: {
     color: "#b8c5bf",
@@ -728,17 +780,16 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(15, 118, 110, 0.11)",
     paddingHorizontal: 10,
     paddingVertical: 8,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between"
+    flexDirection: "column"
   },
   queueBannerContent: {
     flex: 1,
-    marginRight: 12
+    marginRight: 0
   },
   queueBannerActions: {
     minWidth: 120,
-    alignItems: "stretch"
+    alignItems: "stretch",
+    marginTop: 8
   },
   queueBannerTitle: {
     color: COLORS.accentDark,
@@ -797,9 +848,28 @@ const styles = StyleSheet.create({
     marginBottom: 10,
     fontWeight: "600"
   },
+  deliveryEmptyCard: {
+    marginTop: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderStyle: "dashed",
+    borderColor: COLORS.line,
+    backgroundColor: "#fbfdfc",
+    padding: 12
+  },
+  deliveryEmptyTitle: {
+    color: COLORS.ink,
+    fontSize: 14,
+    fontWeight: "700"
+  },
+  deliveryEmptyText: {
+    color: COLORS.muted,
+    lineHeight: 19,
+    marginTop: 4
+  },
   signOffCard: {
     marginTop: 10,
-    borderRadius: 10,
+    borderRadius: 8,
     borderWidth: 1,
     borderColor: "#b7d7d2",
     backgroundColor: "rgba(15, 118, 110, 0.08)",
@@ -807,7 +877,8 @@ const styles = StyleSheet.create({
   },
   signOffTitle: {
     color: COLORS.accentDark,
-    fontWeight: "700"
+    fontWeight: "700",
+    fontSize: 14
   },
   signOffTimestamp: {
     color: COLORS.muted,
@@ -833,17 +904,79 @@ const styles = StyleSheet.create({
   },
   smsConsentCard: {
     marginTop: 10,
-    borderRadius: 10,
+    borderRadius: 8,
     borderWidth: 1,
     borderColor: "#c9ddc4",
     backgroundColor: "rgba(227, 239, 223, 0.6)",
     padding: 12
   },
+  consentBanner: {
+    marginTop: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 8
+  },
+  consentBannerWarn: {
+    borderColor: "#d59b5f",
+    backgroundColor: COLORS.warnBg
+  },
+  consentBannerGood: {
+    borderColor: "#8bb8b1",
+    backgroundColor: COLORS.goodBg
+  },
+  consentBannerTitle: {
+    color: COLORS.accentDark,
+    fontWeight: "800",
+    fontSize: 14
+  },
+  consentBannerText: {
+    color: COLORS.accentDark,
+    lineHeight: 18,
+    marginTop: 4
+  },
+  consentEmptyCard: {
+    marginTop: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderStyle: "dashed",
+    borderColor: COLORS.line,
+    backgroundColor: "#fbfdfc",
+    padding: 12
+  },
+  consentEmptyTitle: {
+    color: COLORS.ink,
+    fontSize: 14,
+    fontWeight: "700"
+  },
+  consentEmptyText: {
+    color: COLORS.muted,
+    lineHeight: 19,
+    marginTop: 4
+  },
+  consentFlowCard: {
+    marginTop: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "#d6e4de",
+    backgroundColor: "#f8fbf9",
+    padding: 12
+  },
+  consentFlowTitle: {
+    color: COLORS.ink,
+    fontSize: 14,
+    fontWeight: "700"
+  },
+  consentFlowText: {
+    color: COLORS.muted,
+    lineHeight: 18,
+    marginTop: 4
+  },
   captureButton: {
     borderRadius: 8,
     marginTop: 14,
-    minHeight: 58,
-    paddingVertical: 14,
+    minHeight: 52,
+    paddingVertical: 12,
     alignSelf: "stretch",
     alignItems: "center"
   },
@@ -856,7 +989,7 @@ const styles = StyleSheet.create({
   captureButtonText: {
     color: "#ffffff",
     fontWeight: "700",
-    fontSize: 16,
+    fontSize: 15,
     letterSpacing: 0.2
   },
   deliveryTargetList: {
@@ -878,7 +1011,7 @@ const styles = StyleSheet.create({
     marginRight: 8,
     backgroundColor: COLORS.accentWash,
     borderRadius: 8,
-    paddingVertical: 10,
+    paddingVertical: 9,
     alignItems: "center"
   },
   photoButtonText: {
@@ -901,25 +1034,36 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.accent,
     borderRadius: 10,
     marginTop: 14,
-    paddingVertical: 13,
+    paddingVertical: 12,
     alignItems: "center"
   },
   secondaryButton: {
     backgroundColor: COLORS.accentWash,
     borderRadius: 10,
     marginTop: 14,
-    paddingVertical: 12,
+    paddingVertical: 11,
     alignItems: "center"
+  },
+  actionFooterRow: {
+    flexDirection: "row",
+    alignItems: "stretch",
+    marginTop: 14
+  },
+  actionFooterButton: {
+    flex: 1,
+    marginTop: 0
   },
   secondaryButtonText: {
     color: COLORS.accentDark,
     fontWeight: "800",
-    fontSize: 15
+    fontSize: 14,
+    textAlign: "center"
   },
   primaryButtonText: {
     color: "#ffffff",
     fontWeight: "800",
-    fontSize: 15
+    fontSize: 14,
+    textAlign: "center"
   },
   pendingNote: {
     color: COLORS.warnText,

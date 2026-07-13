@@ -499,7 +499,7 @@ export function BackendConfigScreen({
         />
 
         <Text style={styles.advancedDisclosureCopy}>
-          Advanced deployment opens on a separate screen so the core settings stay compact.
+          Advanced deployment stays on a separate screen so the core settings stay compact.
         </Text>
 
         <Pressable
@@ -512,9 +512,7 @@ export function BackendConfigScreen({
           ]}
         >
           <View style={styles.advancedDisclosureCopyWrap}>
-            <Text style={styles.advancedDisclosureButtonText}>
-              Advanced deployment and admin
-            </Text>
+            <Text style={styles.advancedDisclosureButtonText}>Show advanced setup</Text>
             <Text style={styles.advancedDisclosureButtonCopy}>
               Deployment profile, connection checks, and workspace reset.
             </Text>
@@ -549,19 +547,19 @@ const styles = StyleSheet.create({
   screen: {
     flex: 1,
     backgroundColor: COLORS.wash,
-    padding: 16,
+    padding: 12,
     justifyContent: "center"
   },
   heroCard: {
     backgroundColor: COLORS.sidebar,
-    borderRadius: 14,
-    padding: 16,
-    marginBottom: 12
+    borderRadius: 8,
+    padding: 14,
+    marginBottom: 10
   },
   brandRow: {
     flexDirection: "row",
     alignItems: "center",
-    marginBottom: 10
+    marginBottom: 8
   },
   brandMark: {
     width: 40,
@@ -593,28 +591,30 @@ const styles = StyleSheet.create({
   },
   title: {
     color: COLORS.sidebarText,
-    fontSize: 24,
+    fontSize: 22,
     fontWeight: "700",
-    marginTop: 2
+    marginTop: 2,
+    lineHeight: 26
   },
   subtitle: {
     color: "#b8c5bf",
-    marginTop: 2
+    marginTop: 2,
+    lineHeight: 18
   },
   formPanel: {
     backgroundColor: COLORS.panel,
     borderColor: COLORS.line,
     borderWidth: 1,
-    borderRadius: 10
+    borderRadius: 8
   },
   formPanelContent: {
-    padding: 14,
-    paddingBottom: 20
+    padding: 12,
+    paddingBottom: 18
   },
   advancedDisclosureCopy: {
     color: COLORS.muted,
     lineHeight: 18,
-    marginTop: 14,
+    marginTop: 12,
     marginBottom: 8
   },
   advancedDisclosureButton: {
@@ -623,7 +623,7 @@ const styles = StyleSheet.create({
     borderColor: COLORS.line,
     backgroundColor: "#ffffff",
     paddingHorizontal: 12,
-    paddingVertical: 11,
+    paddingVertical: 10,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between"
@@ -658,7 +658,7 @@ const styles = StyleSheet.create({
   },
   advancedScreenTitle: {
     color: COLORS.ink,
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: "800",
     marginTop: 4
   },

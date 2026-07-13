@@ -58,23 +58,12 @@ export function JobListHero({
         </View>
       </View>
 
-      <View style={styles.dispatchRow}>
-        <View style={styles.dispatchChip}>
-          <Text style={styles.dispatchChipValue}>{scheduleOverview.scheduledTodayCount}</Text>
-          <Text style={styles.dispatchChipLabel}>scheduled today</Text>
-        </View>
-        <View style={styles.dispatchChip}>
-          <Text style={styles.dispatchChipValue}>{scheduleOverview.upcomingCount}</Text>
-          <Text style={styles.dispatchChipLabel}>upcoming</Text>
-        </View>
-        <View style={styles.dispatchChip}>
-          <Text style={styles.dispatchChipValue}>{scheduleOverview.needsAssignmentCount}</Text>
-          <Text style={styles.dispatchChipLabel}>needs assignment</Text>
-        </View>
-      </View>
+      <Text style={styles.dispatchSummary}>
+        Scheduled {scheduleOverview.scheduledTodayCount} | Upcoming {scheduleOverview.upcomingCount} | Unassigned {scheduleOverview.needsAssignmentCount}
+      </Text>
 
       <View style={styles.headingRow}>
-        <View>
+        <View style={styles.headingCopy}>
           <Text style={styles.eyebrow}>Daily Queue</Text>
           <Text style={styles.title}>Current Jobs</Text>
           <Text style={styles.subtitle}>Open a job or start a new one.</Text>
@@ -259,18 +248,18 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: COLORS.wash,
     paddingHorizontal: 16,
-    paddingTop: 52
+    paddingTop: 20
   },
   heroCard: {
     backgroundColor: COLORS.sidebar,
-    borderRadius: 14,
-    padding: 16,
-    marginBottom: 12
+    borderRadius: 8,
+    padding: 14,
+    marginBottom: 10
   },
   brandRow: {
     flexDirection: "row",
     alignItems: "center",
-    marginBottom: 14
+    marginBottom: 10
   },
   brandMark: {
     width: 40,
@@ -297,7 +286,7 @@ const styles = StyleSheet.create({
   },
   metricRow: {
     flexDirection: "row",
-    marginBottom: 14
+    marginBottom: 10
   },
   metricCard: {
     flex: 1,
@@ -305,50 +294,34 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "rgba(255, 255, 255, 0.16)",
     backgroundColor: "rgba(255, 255, 255, 0.06)",
-    paddingVertical: 10,
+    paddingVertical: 8,
     paddingHorizontal: 10,
     marginRight: 8
   },
   metricValue: {
     color: COLORS.sidebarText,
-    fontSize: 22,
+    fontSize: 21,
     fontWeight: "700"
   },
   metricLabel: {
     color: "#b8c5bf",
     marginTop: 1
   },
-  dispatchRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    marginBottom: 14
-  },
-  dispatchChip: {
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.16)",
-    backgroundColor: "rgba(255, 255, 255, 0.05)",
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    marginRight: 8,
-    marginBottom: 8,
-    minWidth: 104
-  },
-  dispatchChipValue: {
-    color: COLORS.sidebarText,
-    fontSize: 16,
-    fontWeight: "800"
-  },
-  dispatchChipLabel: {
-    color: "#b8c5bf",
-    fontSize: 11,
-    marginTop: 1,
-    textTransform: "uppercase"
+  dispatchSummary: {
+    color: "#dbece8",
+    fontSize: 12,
+    lineHeight: 18,
+    marginBottom: 12
   },
   headingRow: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "flex-start"
+  },
+  headingCopy: {
+    flex: 1,
+    minWidth: 0,
+    paddingRight: 8
   },
   eyebrow: {
     color: "#8ad8d2",
@@ -359,23 +332,28 @@ const styles = StyleSheet.create({
   },
   title: {
     color: COLORS.sidebarText,
-    fontSize: 24,
-    fontWeight: "700"
+    fontSize: 22,
+    fontWeight: "700",
+    lineHeight: 26
   },
   subtitle: {
     color: "#b8c5bf",
     marginTop: 1
   },
   headerActions: {
-    marginLeft: 12,
-    alignItems: "flex-end"
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "flex-end",
+    alignItems: "center"
   },
   primaryButton: {
     backgroundColor: COLORS.accent,
     borderRadius: 8,
     paddingHorizontal: 12,
-    paddingVertical: 9,
-    marginBottom: 8
+    minHeight: 38,
+    justifyContent: "center",
+    marginRight: 8,
+    marginBottom: 6
   },
   primaryButtonText: {
     color: "#ffffff",
@@ -385,7 +363,9 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.accentWash,
     borderRadius: 8,
     paddingHorizontal: 12,
-    paddingVertical: 8
+    minHeight: 38,
+    justifyContent: "center",
+    marginBottom: 6
   },
   secondaryButtonText: {
     color: COLORS.accentDark,
@@ -411,17 +391,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 8,
     marginBottom: 10,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between"
+    flexDirection: "column"
   },
   queueBannerContent: {
-    flex: 1,
-    marginRight: 12
+    flex: 1
   },
   queueBannerActions: {
     minWidth: 120,
-    alignItems: "stretch"
+    alignItems: "flex-start",
+    marginTop: 8
   },
   queueBannerTitle: {
     color: COLORS.accentDark,
@@ -459,10 +437,10 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.panel,
     borderColor: COLORS.line,
     borderWidth: 1,
-    borderRadius: 10,
-    marginBottom: 10,
+    borderRadius: 8,
+    marginBottom: 8,
     paddingHorizontal: 12,
-    paddingVertical: 12
+    paddingVertical: 10
   },
   cardPressed: {
     opacity: 0.86
@@ -475,7 +453,7 @@ const styles = StyleSheet.create({
   },
   cardTitle: {
     color: COLORS.ink,
-    fontSize: 17,
+    fontSize: 14,
     fontWeight: "700",
     flex: 1,
     marginRight: 8
@@ -492,8 +470,8 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginTop: 4,
-    marginBottom: 8,
+    marginTop: 2,
+    marginBottom: 6,
     paddingHorizontal: 4
   },
   sectionHeaderText: {
@@ -560,7 +538,7 @@ const styles = StyleSheet.create({
   },
   emptyState: {
     flex: 1,
-    borderRadius: 10,
+    borderRadius: 8,
     borderWidth: 1,
     borderStyle: "dashed",
     borderColor: COLORS.line,

@@ -34,12 +34,12 @@ export function BackendConfigHeroCard() {
         </View>
         <View>
           <Text style={styles.brandTitle}>tradeflow</Text>
-          <Text style={styles.brandCopy}>Join workspace</Text>
+          <Text style={styles.brandCopy}>Crew setup</Text>
         </View>
       </View>
       <Text style={styles.eyebrow}>Get Started</Text>
-      <Text style={styles.title}>Join your workspace</Text>
-      <Text style={styles.subtitle}>Paste the invite link or access code your admin gave you.</Text>
+      <Text style={styles.title}>App Setup</Text>
+      <Text style={styles.subtitle}>Enter your company access code to connect.</Text>
     </View>
   );
 }
@@ -58,7 +58,7 @@ export function BackendConfigSessionSection({
 }) {
   return (
     <>
-      <Text style={styles.label}>Workspace Invite or Access Code</Text>
+      <Text style={styles.label}>Access Code</Text>
       <TextInput
         autoCapitalize="none"
         autoCorrect={false}
@@ -71,8 +71,8 @@ export function BackendConfigSessionSection({
       />
       <Text style={styles.note}>
         {hasSession
-          ? "Session is active. The workspace code is no longer needed."
-          : "Enter the invite link or workspace code, then sign in to start a secure session."}
+          ? "Session is active. You can keep working."
+          : "Enter the code, then sign in to continue."}
       </Text>
 
       <View style={styles.sessionRow}>
@@ -459,14 +459,14 @@ function formatLaborRate(value) {
 const styles = StyleSheet.create({
   heroCard: {
     backgroundColor: COLORS.sidebar,
-    borderRadius: 14,
-    padding: 16,
-    marginBottom: 12
+    borderRadius: 8,
+    padding: 14,
+    marginBottom: 10
   },
   brandRow: {
     flexDirection: "row",
     alignItems: "center",
-    marginBottom: 10
+    marginBottom: 8
   },
   brandMark: {
     width: 40,
@@ -498,13 +498,15 @@ const styles = StyleSheet.create({
   },
   title: {
     color: COLORS.sidebarText,
-    fontSize: 24,
+    fontSize: 22,
     fontWeight: "700",
-    marginTop: 2
+    marginTop: 2,
+    lineHeight: 26
   },
   subtitle: {
     color: "#b8c5bf",
-    marginTop: 2
+    marginTop: 2,
+    lineHeight: 18
   },
   label: {
     color: COLORS.ink,
@@ -595,7 +597,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 8,
     marginTop: 10,
-    paddingVertical: 11,
+    paddingVertical: 10,
     alignItems: "center"
   },
   tertiaryButtonText: {
@@ -604,11 +606,11 @@ const styles = StyleSheet.create({
   },
   sectionCard: {
     marginTop: 14,
-    borderRadius: 12,
+    borderRadius: 8,
     borderWidth: 1,
     borderColor: "#d6e4de",
     backgroundColor: "#f8fbf9",
-    padding: 14
+    padding: 12
   },
   sectionHeaderRow: {
     flexDirection: "row",
@@ -627,7 +629,7 @@ const styles = StyleSheet.create({
   },
   sectionTitle: {
     color: COLORS.ink,
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: "800",
     marginTop: 3
   },
@@ -637,8 +639,8 @@ const styles = StyleSheet.create({
     marginTop: 8
   },
   rateBadge: {
-    minWidth: 116,
-    borderRadius: 10,
+    minWidth: 104,
+    borderRadius: 8,
     borderWidth: 1,
     borderColor: "#b9d6cf",
     backgroundColor: COLORS.accentWash,

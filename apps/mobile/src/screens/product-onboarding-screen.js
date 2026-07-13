@@ -128,18 +128,18 @@ const styles = StyleSheet.create({
   content: {
     flexGrow: 1,
     paddingHorizontal: 16,
-    paddingTop: 28,
+    paddingTop: 20,
     paddingBottom: 28
   },
   heroPanel: {
     backgroundColor: COLORS.sidebar,
-    borderRadius: 14,
-    padding: 16
+    borderRadius: 8,
+    padding: 14
   },
   brandRow: {
     flexDirection: "row",
     alignItems: "center",
-    marginBottom: 18
+    marginBottom: 14
   },
   brandMark: {
     width: 40,
@@ -173,9 +173,9 @@ const styles = StyleSheet.create({
   },
   title: {
     color: COLORS.sidebarText,
-    fontSize: 26,
+    fontSize: 24,
     fontWeight: "800",
-    lineHeight: 32
+    lineHeight: 30
   },
   subtitle: {
     color: "#dbece8",
@@ -185,15 +185,15 @@ const styles = StyleSheet.create({
   stepsPanel: {
     backgroundColor: COLORS.panel,
     borderColor: COLORS.line,
-    borderRadius: 10,
+    borderRadius: 8,
     borderWidth: 1,
     marginTop: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 8
+    paddingHorizontal: 12,
+    paddingVertical: 6
   },
   stepRow: {
     flexDirection: "row",
-    paddingVertical: 12,
+    paddingVertical: 10,
     borderBottomColor: COLORS.line,
     borderBottomWidth: 1
   },
@@ -230,7 +230,7 @@ const styles = StyleSheet.create({
   primaryButton: {
     backgroundColor: COLORS.accent,
     borderRadius: 8,
-    paddingVertical: 13,
+    paddingVertical: 12,
     alignItems: "center"
   },
   primaryButtonText: {
@@ -242,7 +242,7 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.accentWash,
     borderRadius: 8,
     marginTop: 10,
-    paddingVertical: 12,
+    paddingVertical: 11,
     alignItems: "center"
   },
   secondaryButtonText: {

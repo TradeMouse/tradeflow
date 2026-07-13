@@ -24,6 +24,7 @@ import {
 import {
   JobDetailActionPanel,
   JobDetailCaptureSection,
+  JobDetailConsentSection,
   JobDetailDeliverySection,
   JobDetailHeroPanel,
   JobDetailStatusStack
@@ -74,22 +75,17 @@ const JOB_DETAIL_SECTIONS = [
   {
     key: "schedule",
     label: "Dispatch",
-    description: "Schedule and assign the work."
-  },
-  {
-    key: "history",
-    label: "History",
-    description: "Recent work for this customer."
+    description: "Schedule, assignment, and recent work."
   },
   {
     key: "estimate",
     label: "Estimate",
-    description: "Summary, line items, and pricing."
+    description: "Summary, line items, and message."
   },
   {
-    key: "message",
-    label: "Message",
-    description: "Customer-facing message text."
+    key: "consent",
+    label: "Consent",
+    description: "First-time SMS opt-in flow."
   },
   {
     key: "send",
@@ -206,6 +202,10 @@ export function JobDetailScreen({
     () => buildDeliveryMetadataView(job.delivery, job.customerSignOff, job.smsConsent),
     [job.customerSignOff, job.delivery, job.smsConsent]
   );
+  const needsSmsConsent = Boolean(
+    sanitizeString(editableJob.customerPhone, "")
+    && sanitizeString(job.smsConsent?.status, "") !== "approved"
+  );
   const customerHistoryEntries = useMemo(
     () => buildCustomerHistoryEntries(jobs, editableJob),
     [editableJob, jobs]
@@ -223,7 +223,7 @@ export function JobDetailScreen({
   const successfulDelivery = hasSuccessfulDelivery(job);
   const jumpBarLayout = useMemo(() => {
     const availableWidth = Math.max(windowWidth - 64, 0);
-    const tileWidth = Math.min(116, Math.max(88, Math.floor(availableWidth / 4)));
+    const tileWidth = Math.min(96, Math.max(80, Math.floor(availableWidth / 4)));
 
     return {
       tileWidth
@@ -652,7 +652,9 @@ export function JobDetailScreen({
             style={styles.pager}
           >
             <View style={[styles.pagerPage, { width: resolvedPageWidth }]}>
-              <Text style={styles.pageLead}>Start here. Record the update first, then swipe to review the fields it changed.</Text>
+              <Text style={styles.pageLead}>
+                Start here. Record the update first, then swipe to review what changed.
+              </Text>
               <JobDetailCaptureSection
                 captureDisabled={captureDisabled}
                 isRecording={isRecording}
@@ -750,7 +752,7 @@ export function JobDetailScreen({
             </View>
 
             <View style={[styles.pagerPage, { width: resolvedPageWidth }]}>
-              <Section title="Schedule & Dispatch">
+              <Section title="Dispatch & History">
                 <Text style={styles.bodyTextMuted}>
                   Pick a service day and owner so the crew knows what to dispatch next.
                 </Text>
@@ -799,15 +801,8 @@ export function JobDetailScreen({
                 <Text style={styles.bodyTextMuted}>
                   Voice tip: say "schedule for 2026-06-30" or "assign to Mike" to update this section.
                 </Text>
-              </Section>
-            </View>
 
-            <View style={[styles.pagerPage, { width: resolvedPageWidth }]}>
-              <Section title="Customer & Job History">
-                <Text style={styles.bodyTextMuted}>
-                  Recent jobs tied to this customer. Tradeflow matches on name, phone, email, or address.
-                </Text>
-
+                <Text style={styles.inputLabel}>Recent Customer History</Text>
                 {customerHistoryEntries.length > 0 ? (
                   <View style={styles.historyList}>
                     {customerHistoryEntries.map(({ job: historyJob, matchLabel }) => (
@@ -844,30 +839,26 @@ export function JobDetailScreen({
             </View>
 
             <View style={[styles.pagerPage, { width: resolvedPageWidth }]}>
-              <Section title="Job Summary">
+              <Section title="Estimate">
+                <Text style={styles.bodyTextMuted}>
+                  Keep the summary compact, keep the line items legible, and preserve the customer-facing message exactly as it will be sent.
+                </Text>
+
+                <Text style={styles.inputLabel}>Customer Message</Text>
                 <TextInput
                   multiline
-                  onChangeText={(value) => updateFormField("summary", value)}
-                  placeholder="Job summary"
+                  onChangeText={(value) => updateFormField("customerMessage", value)}
+                  placeholder="Message shown to the customer"
                   placeholderTextColor="#8a9892"
                   style={styles.textArea}
-                  textAlignVertical="top"
-                  value={editForm.summary}
+                  value={editForm.customerMessage}
                 />
 
-                <Text style={styles.inputLabel}>Follow-up Note</Text>
-                <TextInput
-                  multiline
-                  onChangeText={(value) => updateFormField("recommendedFollowUp", value)}
-                  placeholder="Follow-up recommendation"
-                  placeholderTextColor="#8a9892"
-                  style={[styles.textArea, styles.shortTextArea]}
-                  textAlignVertical="top"
-                  value={editForm.recommendedFollowUp}
-                />
-              </Section>
+                <Text style={styles.bodyTextMuted}>
+                  This note is shown to the customer when you send the estimate.
+                </Text>
 
-              <Section title="Estimate Items">
+                <Text style={styles.inputLabel}>Estimate Items</Text>
                 {editForm.lineItems.length === 0 ? (
                   <Text style={styles.bodyText}>No estimate items yet.</Text>
                 ) : (
@@ -931,19 +922,9 @@ export function JobDetailScreen({
             </View>
 
             <View style={[styles.pagerPage, { width: resolvedPageWidth }]}>
-              <Section title="Customer Message">
-                <Text style={styles.bodyTextMuted}>
-                  This note is shown to the customer when you send the estimate.
-                </Text>
-                <TextInput
-                  multiline
-                  onChangeText={(value) => updateFormField("customerMessage", value)}
-                  placeholder="Message shown to the customer"
-                  placeholderTextColor="#8a9892"
-                  style={styles.textArea}
-                  value={editForm.customerMessage}
-                />
-              </Section>
+              <JobDetailConsentSection
+                deliveryMetadata={deliveryMetadata}
+              />
             </View>
 
             <View style={[styles.pagerPage, { width: resolvedPageWidth }]}>
@@ -957,6 +938,7 @@ export function JobDetailScreen({
                 hasSuccessfulDelivery={successfulDelivery}
                 revisionCandidate={estimateRevisionCandidate}
                 hasRevisionChanges={hasRevisionChanges}
+                needsSmsConsent={needsSmsConsent}
                 onSavePress={handleSaveChanges}
                 onApprovePress={() => onApprove(estimateActionJob, editForm.customerMessage)}
               />
@@ -1138,26 +1120,26 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.wash,
     flex: 1,
     paddingHorizontal: 16,
-    paddingTop: 52,
+    paddingTop: 28,
     paddingBottom: 0
   },
   screenContent: {
-    paddingBottom: 96
+    paddingBottom: 88
   },
   jumpBarCard: {
     backgroundColor: "#f8fbf9",
     borderColor: COLORS.line,
     borderWidth: 1,
-    borderRadius: 12,
+    borderRadius: 8,
     marginTop: 12,
-    paddingTop: 12,
-    paddingBottom: 12
+    paddingTop: 10,
+    paddingBottom: 10
   },
   jumpBarHeader: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 14
+    paddingHorizontal: 12
   },
   jumpBarHeaderText: {
     flex: 1,
@@ -1165,43 +1147,44 @@ const styles = StyleSheet.create({
   },
   jumpBarTitle: {
     color: COLORS.ink,
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: "800"
   },
   jumpBarHint: {
     color: COLORS.muted,
-    marginTop: 4
+    marginTop: 2,
+    fontSize: 12
   },
   jumpBarBadge: {
-    minWidth: 58,
+    minWidth: 52,
     borderRadius: 999,
     borderWidth: 1,
     borderColor: COLORS.line,
     backgroundColor: COLORS.panel,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
     alignItems: "center"
   },
   jumpBarBadgeText: {
     color: COLORS.accentDark,
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: "800"
   },
   jumpBarRail: {
     flexDirection: "row",
     alignItems: "stretch",
-    paddingHorizontal: 14,
-    paddingTop: 10,
+    paddingHorizontal: 12,
+    paddingTop: 8,
     paddingBottom: 2
   },
   jumpChip: {
-    minHeight: 56,
-    borderRadius: 11,
+    minHeight: 48,
+    borderRadius: 8,
     borderWidth: 1,
     borderColor: COLORS.line,
     backgroundColor: COLORS.panel,
-    paddingHorizontal: 10,
-    paddingVertical: 10,
+    paddingHorizontal: 9,
+    paddingVertical: 8,
     marginRight: 8,
     alignItems: "center",
     justifyContent: "center"
@@ -1212,18 +1195,18 @@ const styles = StyleSheet.create({
   },
   jumpChipIndex: {
     color: COLORS.accentDark,
-    fontSize: 10,
+    fontSize: 9,
     fontWeight: "800",
     textTransform: "uppercase"
   },
   jumpChipIndexBadge: {
-    minWidth: 24,
+    minWidth: 22,
     borderRadius: 999,
     backgroundColor: COLORS.accentWash,
-    paddingHorizontal: 7,
+    paddingHorizontal: 6,
     paddingVertical: 2,
     alignItems: "center",
-    marginBottom: 5
+    marginBottom: 4
   },
   jumpChipIndexBadgeSelected: {
     backgroundColor: "rgba(138, 216, 210, 0.16)"
@@ -1233,7 +1216,7 @@ const styles = StyleSheet.create({
   },
   jumpChipLabel: {
     color: COLORS.ink,
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: "700",
     textAlign: "center"
   },
@@ -1241,21 +1224,22 @@ const styles = StyleSheet.create({
     color: COLORS.sidebarText
   },
   pagerShell: {
-    marginTop: 12
+    marginTop: 10
   },
   pager: {
     overflow: "visible"
   },
   pagerPage: {
-    paddingBottom: 6
+    paddingBottom: 4
   },
   pageLead: {
     color: COLORS.accentDark,
     fontWeight: "600",
-    lineHeight: 20,
+    lineHeight: 18,
     marginTop: 2,
-    marginBottom: 12,
-    paddingHorizontal: 4
+    marginBottom: 10,
+    paddingHorizontal: 4,
+    fontSize: 12
   },
   heroPanel: {
     backgroundColor: COLORS.sidebar,
@@ -1517,15 +1501,15 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.panel,
     borderColor: COLORS.line,
     borderWidth: 1,
-    borderRadius: 10,
-    marginTop: 12,
-    padding: 14
+    borderRadius: 8,
+    marginTop: 10,
+    padding: 12
   },
   sectionTitle: {
     color: COLORS.ink,
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: "700",
-    marginBottom: 10
+    marginBottom: 8
   },
   bodyText: {
     color: COLORS.ink,
@@ -1539,12 +1523,12 @@ const styles = StyleSheet.create({
     marginTop: 10
   },
   historyCard: {
-    borderRadius: 10,
+    borderRadius: 8,
     borderWidth: 1,
     borderColor: COLORS.line,
     backgroundColor: "#f8fbfa",
-    padding: 12,
-    marginTop: 10
+    padding: 10,
+    marginTop: 8
   },
   historyCardHeader: {
     flexDirection: "row",
@@ -1577,24 +1561,24 @@ const styles = StyleSheet.create({
   },
   historyCardSummary: {
     color: COLORS.ink,
-    lineHeight: 19,
-    marginTop: 8
+    lineHeight: 18,
+    marginTop: 6
   },
   historyCardSummaryMuted: {
     color: COLORS.muted,
-    lineHeight: 19,
-    marginTop: 8,
+    lineHeight: 18,
+    marginTop: 6,
     fontStyle: "italic"
   },
   historyCardMatch: {
     color: COLORS.accentDark,
     fontSize: 12,
     fontWeight: "700",
-    marginTop: 8
+    marginTop: 6
   },
   historyEmptyCard: {
-    marginTop: 10,
-    borderRadius: 10,
+    marginTop: 8,
+    borderRadius: 8,
     borderWidth: 1,
     borderStyle: "dashed",
     borderColor: COLORS.line,
@@ -1613,7 +1597,7 @@ const styles = StyleSheet.create({
   },
   signOffCard: {
     marginTop: 10,
-    borderRadius: 10,
+    borderRadius: 8,
     borderWidth: 1,
     borderColor: "#b7d7d2",
     backgroundColor: "rgba(15, 118, 110, 0.08)",
@@ -1653,18 +1637,18 @@ const styles = StyleSheet.create({
     marginTop: 10
   },
   input: {
-    minHeight: 44,
+    minHeight: 42,
     borderColor: COLORS.line,
     borderWidth: 1,
     borderRadius: 8,
     color: COLORS.ink,
     backgroundColor: "#fbfdfc",
     paddingHorizontal: 10,
-    paddingVertical: 9,
+    paddingVertical: 8,
     marginBottom: 8
   },
   compactTextArea: {
-    minHeight: 72
+    minHeight: 68
   },
   choiceRow: {
     flexDirection: "row",
@@ -1676,8 +1660,8 @@ const styles = StyleSheet.create({
     borderColor: COLORS.line,
     borderRadius: 999,
     backgroundColor: "#f8fbf9",
-    paddingHorizontal: 11,
-    paddingVertical: 7,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
     marginRight: 8,
     marginBottom: 8
   },
@@ -1693,16 +1677,16 @@ const styles = StyleSheet.create({
     color: COLORS.accentDark
   },
   lineItemRow: {
-    marginBottom: 9
+    marginBottom: 8
   },
   lineItemNumberRow: {
     flexDirection: "row",
     alignItems: "flex-start"
   },
   lineItemActionRow: {
-    marginTop: 8,
+    marginTop: 6,
     flexDirection: "row",
-    alignItems: "center",
+    alignItems: "flex-start",
     flexWrap: "wrap"
   },
   numberInput: {
@@ -1715,7 +1699,7 @@ const styles = StyleSheet.create({
     borderColor: COLORS.line,
     backgroundColor: "#ffffff",
     paddingHorizontal: 10,
-    paddingVertical: 11
+    paddingVertical: 10
   },
   removeButtonText: {
     color: COLORS.warnText,
@@ -1735,15 +1719,15 @@ const styles = StyleSheet.create({
   lookupHintText: {
     color: COLORS.muted,
     flex: 1,
-    minWidth: 180,
-    fontSize: 12,
+    minWidth: 160,
+    fontSize: 11,
     lineHeight: 16
   },
   addButton: {
     marginTop: 8,
     borderRadius: 8,
     backgroundColor: COLORS.accentWash,
-    paddingVertical: 10,
+    paddingVertical: 9,
     alignItems: "center"
   },
   addButtonText: {
@@ -1756,23 +1740,23 @@ const styles = StyleSheet.create({
     marginTop: 4
   },
   textArea: {
-    minHeight: 120,
+    minHeight: 108,
     borderColor: COLORS.line,
     borderWidth: 1,
     borderRadius: 8,
     color: COLORS.ink,
     backgroundColor: "#fbfdfc",
     paddingHorizontal: 10,
-    paddingVertical: 10,
+    paddingVertical: 9,
     textAlignVertical: "top"
   },
   shortTextArea: {
-    minHeight: 88
+    minHeight: 80
   },
   captureButton: {
     borderRadius: 8,
     marginTop: 12,
-    paddingVertical: 11,
+    paddingVertical: 10,
     alignItems: "center"
   },
   captureStartButton: {
@@ -1794,7 +1778,7 @@ const styles = StyleSheet.create({
     marginRight: 8,
     backgroundColor: COLORS.accentWash,
     borderRadius: 8,
-    paddingVertical: 10,
+    paddingVertical: 9,
     alignItems: "center"
   },
   photoButtonText: {
@@ -1817,25 +1801,25 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.accent,
     borderRadius: 10,
     marginTop: 14,
-    paddingVertical: 13,
+    paddingVertical: 12,
     alignItems: "center"
   },
   secondaryButton: {
     backgroundColor: COLORS.accentWash,
     borderRadius: 10,
     marginTop: 14,
-    paddingVertical: 12,
+    paddingVertical: 11,
     alignItems: "center"
   },
   secondaryButtonText: {
     color: COLORS.accentDark,
     fontWeight: "800",
-    fontSize: 15
+    fontSize: 14
   },
   primaryButtonText: {
     color: "#ffffff",
     fontWeight: "800",
-    fontSize: 15
+    fontSize: 14
   },
   pendingNote: {
     color: COLORS.warnText,
