@@ -56,7 +56,10 @@ function makeApprovedSmsConsent(requestedPhone, tokenHash = "sms-consent-token-h
   };
 }
 
-async function startTwilioCaptureServer() {
+async function startTwilioCaptureServer({
+  statusCode = 200,
+  responseBody = { sid: "SM_CAPTURED_BY_TEST", status: "queued" }
+} = {}) {
   const requests = [];
   const server = createServer((request, response) => {
     const chunks = [];
@@ -69,8 +72,8 @@ async function startTwilioCaptureServer() {
         url: request.url,
         body: Buffer.concat(chunks).toString("utf8")
       });
-      response.writeHead(200, { "Content-Type": "application/json" });
-      response.end(JSON.stringify({ sid: "SM_CAPTURED_BY_TEST", status: "queued" }));
+      response.writeHead(statusCode, { "Content-Type": "application/json" });
+      response.end(JSON.stringify(responseBody));
     });
   });
 
@@ -1233,6 +1236,64 @@ test("first sms to a phone number requests consent, then sends the estimate afte
     assert.match(secondBody, /Tradeflow estimate for Alex Rivera/);
     assert.match(secondBody, /Review and sign off: https:\/\/customer\.tradeflow\.test\/signoff\?token=/);
     assert.equal(secondBody.includes("TradeFlow text consent needed for Alex Rivera."), false);
+  } finally {
+    await backend.stop();
+    await twilio.close();
+  }
+});
+
+test("send endpoint returns provider rejection status when Twilio rejects first-time sms consent", async () => {
+  const twilio = await startTwilioCaptureServer({
+    statusCode: 400,
+    responseBody: {
+      code: 63018,
+      message: "Campaign rejected for unverified opt-in"
+    }
+  });
+  const job = makeJob("job-consent-rejected", {
+    status: "approved",
+    customer: { name: "Alex Rivera", phone: "+15550006666", address: "10 Oak Street" },
+    tradeType: "estimate",
+    summary: "First estimate ready",
+    lineItems: [{ description: "Labor", quantity: 1, unitPrice: 95, total: 95 }]
+  });
+  const backend = await startBackend({
+    seedJobs: [job],
+    envOverrides: {
+      TRADEFLOW_CUSTOMER_SIGNOFF_PAGE_BASE_URL: "https://customer.tradeflow.test/signoff",
+      TRADEFLOW_CUSTOMER_SIGNOFF_TOKEN_TTL_MS: "60000",
+      TRADEFLOW_SMS_TWILIO_ACCOUNT_SID: "AC1234567890",
+      TRADEFLOW_SMS_TWILIO_AUTH_TOKEN: "twilio-secret",
+      TRADEFLOW_SMS_TWILIO_FROM_NUMBER: "+15551234567",
+      TRADEFLOW_SMS_TWILIO_URL: twilio.url,
+      TRADEFLOW_SMS_CONSENT_PAGE_BASE_URL: "https://tradeflow.test/sms-consent",
+      TRADEFLOW_BACKEND_STORAGE_MODE: "journal"
+    }
+  });
+
+  try {
+    const response = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(job.id)}/send`, {
+      method: "POST",
+      headers: {
+        ...authHeaders(),
+        "Idempotency-Key": "sms-consent-rejected-key"
+      },
+      body: JSON.stringify({
+        channel: "sms",
+        recipient: "+15550006666",
+        message: ""
+      })
+    });
+
+    assert.equal(response.status, 400);
+    const body = await response.json();
+    assert.match(body.error || "", /Campaign rejected for unverified opt-in/);
+    assert.equal(body.delivery?.status, "failed");
+    assert.equal(body.delivery?.providerStatusCode, 400);
+    assert.equal(body.smsConsent?.status, "requested");
+    assert.equal(body.job?.delivery?.status, "failed");
+    assert.equal(body.job?.smsConsent?.status, "requested");
+    assert.equal(twilio.requests.length, 1);
   } finally {
     await backend.stop();
     await twilio.close();

@@ -203,7 +203,7 @@ export function createJobSendRouteSupport({
       }));
     }
     const attemptStatus = summarizeDeliveryRequestStatus(targetResults);
-    const providerStatusCode = attemptStatus === "failed" ? 502 : 200;
+    const providerStatusCode = summarizeDeliveryResponseStatusCode(targetResults, attemptStatus);
     const providerStatus = summarizeDeliveryProviderStatus(targetResults, attemptStatus);
     const providerMessageId = summarizeDeliveryProviderMessageId(targetResults);
     const providerError = summarizeDeliveryError(targetResults, attemptStatus);
@@ -520,6 +520,30 @@ export function createJobSendRouteSupport({
     }
 
     return "failed";
+  }
+
+  function summarizeDeliveryResponseStatusCode(targetResults, status) {
+    if (status === "sent" || status === "pending_consent") {
+      return 200;
+    }
+
+    if (!Array.isArray(targetResults) || targetResults.length === 0) {
+      return 502;
+    }
+
+    for (const item of targetResults) {
+      const targetStatus = sanitizeString(item?.status, 64);
+      if (targetStatus === "sent" || targetStatus === "pending_consent") {
+        continue;
+      }
+
+      const providerStatusCode = sanitizePositiveInteger(item?.providerStatusCode);
+      if (providerStatusCode) {
+        return providerStatusCode;
+      }
+    }
+
+    return 502;
   }
 
   function summarizeDeliveryProviderMessageId(targetResults) {
