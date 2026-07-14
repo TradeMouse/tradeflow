@@ -19,5 +19,6 @@ tools/downloads/
 tools/expo-go/
 tools/jdk-21/
 .github/secrets.env
-AGENT.md
+AGENTS.md
 .agents
+agents
