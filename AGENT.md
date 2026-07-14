@@ -4,16 +4,16 @@ This is a companion summary of recurring rules and preferences hinted at in this
 
 ## Operating Rules
 
-- Read `AGENTS.md`, `AGENT.md` when present, and every `.agents/*/AGENT.md` before making workspace-state claims.
-- Use only the existing agent types in `.agents/`: `coder`, `researcher`, `security`, `tester`, `reviewer`, and `documenter`.
+- Read `AGENTS.md`, `AGENT.md` when present, and every `agents/*/AGENT.md` before making workspace-state claims.
+- Use only the existing agent types in `agents/`: `coder`, `researcher`, `security`, `tester`, `reviewer`, and `documenter`.
 - Keep the shared `ToDo.md` current when work is delegated or the repo state changes.
 - For Engineer workspace maintenance, reconcile stale ledgers against `C:\Users\Nick\Documents\Engineer\ToDo.md` before editing.
 - Prefer `rg` and `rg --files` for search, and parallelize file reads when possible.
 - Use `apply_patch` for file edits. Avoid destructive git commands and do not revert unrelated user changes.
 - Keep implementation changes small and close to existing repo patterns.
-- When behavior changes, add focused tests and run the relevant verification gate.
+- After code changes, always run the relevant test suite.
 - Use `tester`, `security`, `reviewer`, and `documenter` when the scope calls for them.
-- Commit and push completed slices unless the user explicitly says not to.
+- For major code changes, commit and push the completed slice unless the user explicitly says not to.
 
 ## Release And Versioning
 

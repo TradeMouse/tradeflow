@@ -523,7 +523,7 @@ export function createJobSendRouteSupport({
   }
 
   function summarizeDeliveryResponseStatusCode(targetResults, status) {
-    if (status === "sent" || status === "pending_consent") {
+    if (status === "sent" || status === "pending_consent" || status === "partial") {
       return 200;
     }
 
