@@ -118,9 +118,13 @@ Module._load = function loadMobileStub(request, parent, isMain) {
 
 const restoreMobileSourceTranspiler = installMobileSourceTranspiler();
 const { BackendConfigScreen } = mobileRequire("./src/screens/backend-config-screen.js");
+const {
+  BackendConfigPricingSection,
+  BackendConfigSessionSection
+} = mobileRequire("./src/screens/backend-config-components.js");
 restoreMobileSourceTranspiler();
 Module._load = originalModuleLoad;
-const { Pressable, Text } = reactNativeStub;
+const { Pressable, Text, TextInput } = reactNativeStub;
 
 function getTextContent(node) {
   if (typeof node === "string" || typeof node === "number") {
@@ -156,6 +160,14 @@ function findPressableForText(root, label) {
 
   assert.ok(node, `Expected to find pressable ancestor for "${label}"`);
   return node;
+}
+
+function findTextInputForPlaceholder(root, placeholder) {
+  const matches = root.findAll(
+    (node) => node.type === TextInput && node.props?.placeholder === placeholder
+  );
+  assert.ok(matches.length > 0, `Expected to find text input with placeholder "${placeholder}"`);
+  return matches[0];
 }
 
 test("backend config screen keeps advanced settings reachable after sign-in", async () => {
@@ -197,10 +209,249 @@ test("backend config screen keeps advanced settings reachable after sign-in", as
     findTextNode(renderer.root, "Session status: Active");
 
     await act(async () => {
+      findTextInputForPlaceholder(renderer.root, "Paste invite link or access code").props.onChangeText("invite-code-456");
+    });
+
+    findTextNode(renderer.root, "Session status: Not signed in");
+
+    await act(async () => {
+      await findPressableForText(renderer.root, "Join Workspace").props.onPress();
+    });
+
+    findTextNode(renderer.root, "Session status: Active");
+
+    await act(async () => {
+      findTextInputForPlaceholder(renderer.root, "e.g. 125").props.onChangeText("142.5");
+    });
+
+    await act(async () => {
       findPressableForText(renderer.root, "Show advanced setup").props.onPress();
     });
 
     findTextNode(renderer.root, "Back to core settings");
+
+    await act(async () => {
+      findPressableForText(renderer.root, "Back to core settings").props.onPress();
+    });
+
+    findTextNode(renderer.root, "Show advanced setup");
+  } finally {
+    if (renderer) {
+      await act(async () => {
+        renderer.unmount();
+      });
+    }
+  }
+});
+
+test("backend config screen signs out from the main settings view", async () => {
+  let renderer;
+  try {
+    await act(async () => {
+      renderer = TestRenderer.create(
+        React.createElement(BackendConfigScreen, {
+          initialConfig: {
+            authToken: "invite-code-123",
+            baseUrl: "https://backend.test",
+            orgId: "org-test",
+            deploymentProfile: "managed",
+            sessionAuth: {
+              accessToken: "session-token"
+            }
+          },
+          saving: false,
+          clearingWorkspace: false,
+          onSave: async () => ({ ok: true }),
+          onValidateConnection: async () => ({ ok: true }),
+          onSignIn: async () => ({ ok: true }),
+          onSignOut: async () => ({ ok: true }),
+          onClearWorkspace: async () => ({ ok: true })
+        })
+      );
+    });
+
+    findTextNode(renderer.root, "Session status: Active");
+
+    await act(async () => {
+      await findPressableForText(renderer.root, "Sign Out").props.onPress();
+    });
+
+    findTextNode(renderer.root, "Session status: Not signed in");
+  } finally {
+    if (renderer) {
+      await act(async () => {
+        renderer.unmount();
+      });
+    }
+  }
+});
+
+test("backend config sections render signing and pricing states", async () => {
+  let renderer;
+  try {
+    await act(async () => {
+      renderer = TestRenderer.create(
+        React.createElement(
+          React.Fragment,
+          null,
+          React.createElement(BackendConfigSessionSection, {
+            authToken: "invite-code-123",
+            saving: false,
+            hasSession: false,
+            signingIn: true,
+            signInStatus: {
+              state: "error",
+              message: "Join failed"
+            },
+            canRunSignIn: true,
+            canRunSignOut: false,
+            onAuthTokenChange: () => {},
+            onSignInPress: () => {},
+            onSignOutPress: () => {}
+          }),
+          React.createElement(BackendConfigPricingSection, {
+            defaultLaborRate: "125",
+            defaultLaborRateAmount: 125,
+            saving: false,
+            onDefaultLaborRateChange: () => {}
+          })
+        )
+      );
+    });
+
+    findTextNode(renderer.root, "Joining...");
+    findTextNode(renderer.root, "Join failed");
+    findTextNode(renderer.root, "Saved default");
+    findTextNode(renderer.root, "$125.00/hr");
+  } finally {
+    if (renderer) {
+      await act(async () => {
+        renderer.unmount();
+      });
+    }
+  }
+});
+
+test("backend config screen exercises advanced deployment controls and presets", async () => {
+  const connectionAttempts = [];
+  const onValidateConnection = async (config) => {
+    connectionAttempts.push(config);
+    if (connectionAttempts.length === 1) {
+      return {
+        ok: false,
+        message: "Simulated connection failure"
+      };
+    }
+
+    return {
+      ok: true,
+      message: "Connection looks good. You can continue."
+    };
+  };
+
+  const savedConfigs = [];
+  const onSave = async (config) => {
+    savedConfigs.push(config);
+    return { ok: true };
+  };
+
+  let renderer;
+  try {
+    await act(async () => {
+      renderer = TestRenderer.create(
+        React.createElement(BackendConfigScreen, {
+          initialConfig: {
+            authToken: "invite-code-123",
+            baseUrl: "https://backend.example",
+            orgId: "org-advanced",
+            deploymentProfile: "enterprise_custom",
+            customBaseUrl: "https://backend.example",
+            customOrgId: "org-advanced",
+            sessionAuth: null
+          },
+          saving: false,
+          clearingWorkspace: false,
+          onSave,
+          onValidateConnection,
+          onSignIn: async () => ({
+            ok: true,
+            message: "Session sign-in succeeded. You can continue.",
+            sessionAuth: {
+              accessToken: "session-token"
+            }
+          }),
+          onSignOut: async () => ({ ok: true }),
+          onClearWorkspace: async () => ({ ok: true })
+        })
+      );
+    });
+
+    await act(async () => {
+      await findPressableForText(renderer.root, "Join Workspace").props.onPress();
+    });
+
+    await act(async () => {
+      findPressableForText(renderer.root, "Show advanced setup").props.onPress();
+    });
+
+    await act(async () => {
+      findPressableForText(renderer.root, "Clear Workspace Data").props.onPress();
+    });
+
+    await act(async () => {
+      findPressableForText(renderer.root, "Unlock Admin Mode").props.onPress();
+    });
+
+    await act(async () => {
+      findPressableForText(renderer.root, "Managed").props.onPress();
+    });
+
+    await act(async () => {
+      findPressableForText(renderer.root, "Enterprise Custom").props.onPress();
+    });
+
+    await act(async () => {
+      findTextInputForPlaceholder(renderer.root, "https://api.tradeflow.example").props.onChangeText("https://backend.example");
+      findTextInputForPlaceholder(renderer.root, "workspace code").props.onChangeText("org-advanced");
+    });
+
+    await act(async () => {
+      findPressableForText(renderer.root, "Local Dev Loopback: Blocked").props.onPress();
+    });
+
+    await act(async () => {
+      await findPressableForText(renderer.root, "Run Connection Check").props.onPress();
+    });
+
+    findTextNode(renderer.root, "Simulated connection failure");
+
+    await act(async () => {
+      await findPressableForText(renderer.root, "Retry Connection Check").props.onPress();
+    });
+
+    findTextNode(renderer.root, "Connection looks good. You can continue.");
+
+    await act(async () => {
+      findPressableForText(renderer.root, "Save and Continue").props.onPress();
+    });
+
+    assert.equal(savedConfigs.length, 1);
+    assert.equal(savedConfigs[0].deploymentProfile, "enterprise-custom");
+    assert.equal(savedConfigs[0].baseUrl, "https://backend.example");
+    assert.equal(savedConfigs[0].orgId, "org-advanced");
+    assert.equal(savedConfigs[0].defaultLaborRate, null);
+    assert.equal(savedConfigs[0].allowCustomLocalDev, true);
+
+    await act(async () => {
+      findPressableForText(renderer.root, "Use Emulator Setup").props.onPress();
+    });
+
+    await act(async () => {
+      findPressableForText(renderer.root, "Use Localhost Setup").props.onPress();
+    });
+
+    assert.equal(findTextInputForPlaceholder(renderer.root, "https://api.tradeflow.example").props.value, "http://localhost:4180");
+    assert.equal(findTextInputForPlaceholder(renderer.root, "workspace code").props.value, "org-demo");
 
     await act(async () => {
       findPressableForText(renderer.root, "Back to core settings").props.onPress();
