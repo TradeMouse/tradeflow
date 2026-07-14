@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  BackHandler,
   Keyboard,
   KeyboardAvoidingView,
   Pressable,
@@ -404,15 +405,28 @@ export function BackendConfigScreen({
     }
   }
 
-  function openAdvancedSettings() {
+  const openAdvancedSettings = useCallback(() => {
     Keyboard.dismiss?.();
     setSettingsMode("advanced");
-  }
+  }, []);
 
-  function returnToCoreSettings() {
+  const returnToCoreSettings = useCallback(() => {
     Keyboard.dismiss?.();
     setSettingsMode("main");
-  }
+  }, []);
+
+  useEffect(() => {
+    if (!isAdvancedMode || Platform.OS !== "android") {
+      return undefined;
+    }
+
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      returnToCoreSettings();
+      return true;
+    });
+
+    return () => subscription.remove();
+  }, [isAdvancedMode, returnToCoreSettings]);
 
   if (isAdvancedMode) {
     return (
@@ -422,11 +436,11 @@ export function BackendConfigScreen({
       >
         <View style={styles.advancedTopBar}>
           <Pressable
-            disabled={saving}
+            accessibilityRole="button"
+            hitSlop={8}
             onPress={returnToCoreSettings}
             style={({ pressed }) => [
               styles.advancedBackButton,
-              saving && styles.buttonDisabled,
               pressed && styles.buttonPressed
             ]}
           >
