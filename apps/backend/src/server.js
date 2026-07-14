@@ -2064,7 +2064,7 @@ function summarizeDeliveryStatus(targets) {
 }
 
 function sanitizeScheduleDate(value) {
-  const text = sanitizeString(value, 32).trim();
+  const text = sanitizeString(value, 32);
   if (!text) {
     return "";
   }

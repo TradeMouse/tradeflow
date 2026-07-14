@@ -3199,6 +3199,42 @@ test("backend preserves schedule fields through job read/write roundtrip", async
   }
 });
 
+test("backend tolerates null scheduledFor values during job read/write roundtrip", async () => {
+  const nullScheduledJob = makeJob("job-schedule-null", {
+    scheduledFor: null,
+    assignedTo: "Dana"
+  });
+
+  const backend = await startBackend({
+    seedJobs: [nullScheduledJob]
+  });
+
+  try {
+    const findResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(nullScheduledJob.id)}`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+
+    assert.equal(findResponse.status, 200);
+    const findBody = await findResponse.json();
+    assert.equal(findBody.job?.scheduledFor, "");
+    assert.equal(findBody.job?.assignedTo, nullScheduledJob.assignedTo);
+
+    const upsertResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(nullScheduledJob.id)}`, {
+      method: "PUT",
+      headers: authHeaders(),
+      body: JSON.stringify(findBody.job)
+    });
+    assert.equal(upsertResponse.status, 200);
+
+    const upsertBody = await upsertResponse.json();
+    assert.equal(upsertBody.job?.scheduledFor, "");
+    assert.equal(upsertBody.job?.assignedTo, nullScheduledJob.assignedTo);
+  } finally {
+    await backend.stop();
+  }
+});
+
 test("backend safely redacts undecryptable encrypted payloads while keeping APIs operational", async () => {
   const undecryptableRecord = {
     version: 1,
