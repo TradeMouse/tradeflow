@@ -1015,7 +1015,7 @@ function SectionJumpBar({ activeIndex, sections, onJump, tileWidth }) {
   );
 }
 
-function formatHistoryDate(value) {
+export function formatHistoryDate(value) {
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) {
     return "Date unavailable";
@@ -1028,7 +1028,7 @@ function formatHistoryDate(value) {
   });
 }
 
-function toReadableStatus(status, delivery, smsConsent) {
+export function toReadableStatus(status, delivery, smsConsent) {
   switch (status) {
     case "draft":
       return "Draft";
@@ -1052,7 +1052,7 @@ function toReadableStatus(status, delivery, smsConsent) {
   }
 }
 
-function toReadableDeliveryStatus(status) {
+export function toReadableDeliveryStatus(status) {
   switch (status) {
     case "sent":
       return "Sent";
@@ -1065,7 +1065,7 @@ function toReadableDeliveryStatus(status) {
   }
 }
 
-function toReadableChannel(channel) {
+export function toReadableChannel(channel) {
   switch (channel) {
     case "sms":
       return "Text Message";
@@ -1078,7 +1078,7 @@ function toReadableChannel(channel) {
   }
 }
 
-function addDays(date, days) {
+export function addDays(date, days) {
   const base = date instanceof Date ? date : new Date(date);
   if (!Number.isFinite(base.getTime())) {
     return new Date();
@@ -1087,7 +1087,7 @@ function addDays(date, days) {
   return new Date(base.getFullYear(), base.getMonth(), base.getDate() + days);
 }
 
-function isSafePhotoPreviewUrl(photoUrl, mediaBaseUrl) {
+export function isSafePhotoPreviewUrl(photoUrl, mediaBaseUrl) {
   if (!photoUrl) {
     return false;
   }
@@ -1100,7 +1100,7 @@ function isSafePhotoPreviewUrl(photoUrl, mediaBaseUrl) {
   return localUrlPattern.test(photoUrl);
 }
 
-function isTrustedMediaUrl(photoUrl, mediaBaseUrl) {
+export function isTrustedMediaUrl(photoUrl, mediaBaseUrl) {
   const rawPhotoUrl = sanitizeString(photoUrl, "");
   const rawMediaBaseUrl = sanitizeString(mediaBaseUrl, "");
   if (!rawPhotoUrl || !rawMediaBaseUrl) {

@@ -171,7 +171,17 @@ Module._load = function loadMobileStub(request, parent, isMain) {
 };
 
 const restoreMobileSourceTranspiler = installMobileSourceTranspiler();
-const { JobDetailScreen } = mobileRequire("./src/screens/job-detail-screen.js");
+const jobDetailScreenModule = mobileRequire("./src/screens/job-detail-screen.js");
+const { JobDetailScreen } = jobDetailScreenModule;
+const {
+  addDays,
+  formatHistoryDate,
+  isSafePhotoPreviewUrl,
+  isTrustedMediaUrl,
+  toReadableChannel,
+  toReadableDeliveryStatus,
+  toReadableStatus
+} = jobDetailScreenModule;
 restoreMobileSourceTranspiler();
 Module._load = originalModuleLoad;
 
@@ -355,6 +365,76 @@ test("job detail screen renders safely when the selected job is missing", async 
       });
     }
   }
+});
+
+test("job detail screen helper utilities cover status, date, and media guards", () => {
+  assert.equal(formatHistoryDate("invalid"), "Date unavailable");
+  assert.match(formatHistoryDate("2026-01-05T00:00:00.000Z"), /2026/);
+
+  assert.equal(toReadableStatus("draft"), "Draft");
+  assert.equal(toReadableStatus("recording_added"), "Voice Added");
+  assert.equal(toReadableStatus("transcribing"), "Transcribing");
+  assert.equal(toReadableStatus("extracting"), "Building Draft");
+  assert.equal(toReadableStatus("ready_for_review"), "Ready to Send");
+  assert.equal(
+    toReadableStatus("approved", { status: "pending_consent" }, null),
+    "Consent Requested"
+  );
+  assert.equal(
+    toReadableStatus("approved", { status: "sent" }, { status: "approved" }),
+    "Sent"
+  );
+  assert.equal(
+    toReadableStatus("approved", { status: "failed" }, { status: "approved" }),
+    "Send Pending"
+  );
+  assert.equal(toReadableStatus("customer_signed_off"), "Customer Signed Off");
+  assert.equal(toReadableStatus("unknown"), "In Progress");
+
+  assert.equal(toReadableDeliveryStatus("sent"), "Sent");
+  assert.equal(toReadableDeliveryStatus("failed"), "Not Sent");
+  assert.equal(toReadableDeliveryStatus("partial"), "Partially Sent");
+  assert.equal(toReadableDeliveryStatus("pending"), "In Progress");
+
+  assert.equal(toReadableChannel("sms"), "Text Message");
+  assert.equal(toReadableChannel("email"), "Email");
+  assert.equal(toReadableChannel("multi"), "Multi-channel");
+  assert.equal(toReadableChannel("direct"), "Direct Message");
+
+  const baseDate = new Date(2026, 0, 5);
+  const shiftedDate = addDays(baseDate, 2);
+  assert.equal(shiftedDate.getFullYear(), 2026);
+  assert.equal(shiftedDate.getMonth(), 0);
+  assert.equal(shiftedDate.getDate(), 7);
+  assert.equal(addDays("invalid", 3) instanceof Date, true);
+
+  assert.equal(
+    isTrustedMediaUrl(
+      "https://media.tradeflow.example/api/media/photo-1.jpg",
+      "https://media.tradeflow.example"
+    ),
+    true
+  );
+  assert.equal(
+    isTrustedMediaUrl(
+      "https://media.tradeflow.example/api/uploads/photo-1.jpg",
+      "https://media.tradeflow.example"
+    ),
+    false
+  );
+  assert.equal(isTrustedMediaUrl("not-a-url", "https://media.tradeflow.example"), false);
+  assert.equal(isSafePhotoPreviewUrl("file:///tmp/photo.jpg", ""), true);
+  assert.equal(
+    isSafePhotoPreviewUrl(
+      "https://media.tradeflow.example/api/media/photo-1.jpg",
+      "https://media.tradeflow.example"
+    ),
+    true
+  );
+  assert.equal(
+    isSafePhotoPreviewUrl("https://example.invalid/photo.jpg", "https://media.tradeflow.example"),
+    false
+  );
 });
 
 test("job detail subcomponents render the major delivery, consent, and action states", async () => {

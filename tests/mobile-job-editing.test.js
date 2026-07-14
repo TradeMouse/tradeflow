@@ -406,3 +406,26 @@ test("job editing quantity helpers cover half and word parsing", () => {
   assert.equal(parseVoiceNumberWord("twenty one", 0), 21);
   assert.equal(parseVoiceNumberWord("fifty", 0), 50);
 });
+
+test("applyVoiceEditInstructions covers alternate aliases for contact, summary, and dispatch commands", () => {
+  const updated = applyVoiceEditInstructions(
+    BASE_JOB,
+    "Set labor rate 175. Customer is Sam Smith. Contact number is 555-444-5555. Email is sam@example.com. Service address is 99 Pine Road. Scope notes to Replace the panel. Follow-up notes to Call before arrival. Message to customer is We'll be there. Schedule for 2026-07-04. Assigned to Casey. Add half hour of diagnostic labor for 175."
+  );
+
+  assert.equal(updated.laborRate, 175);
+  assert.equal(updated.customer.name, "Sam Smith");
+  assert.equal(updated.customer.phone, "555-444-5555");
+  assert.equal(updated.customer.email, "sam@example.com");
+  assert.equal(updated.customer.address, "99 Pine Road");
+  assert.equal(updated.summary, "Replace the panel");
+  assert.equal(updated.recommendedFollowUp, "Call before arrival");
+  assert.equal(updated.customerMessage, "We'll be there");
+  assert.equal(updated.scheduledFor, "2026-07-04");
+  assert.equal(updated.assignedTo, "Casey");
+  assert.equal(updated.lineItems.length, 2);
+  assert.equal(updated.lineItems[1].description, "half hour of diagnostic labor");
+  assert.equal(updated.lineItems[1].quantity, 1);
+  assert.equal(updated.lineItems[1].unitPrice, 175);
+  assert.equal(updated.lineItems[1].total, 175);
+});
