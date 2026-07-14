@@ -17,7 +17,7 @@ This is a companion summary of recurring rules and preferences hinted at in this
 
 ## Release And Versioning
 
-- For release-adjacent Tradeflow slices, bump version metadata together.
+- Always bump version metadata together for release-adjacent Tradeflow slices and user-facing changes.
 - Keep root `package.json`, `apps/mobile/package.json`, `apps/mobile/app.json`, and the matching lockfile headers in sync.
 - Treat `versionCode` changes as part of the release closeout.
 

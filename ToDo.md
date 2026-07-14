@@ -44,3 +44,12 @@
 - Inputs: `apps/mobile/src/api/tradeflow-client.js`, `tests/mobile-tradeflow-client.test.js`, live send failure logs showing `POST /api/jobs/:id/send` returning `401`.
 - Acceptance Criteria: Cross-org fallback remains request-scoped, later requests resume session-token auth, and the focused mobile tradeflow client tests pass.
 - Notes: Investigation showed the send request was still failing after the earlier fallback change. The fix makes the static-token retry one-off per request so later requests return to the active session token and can refresh normally. Verified with the full `tests/mobile-tradeflow-client.test.js` suite and pushed to `origin/main`.
+
+### T-005 - Enforce Version Bump Closeout Rule
+
+- Status: Done
+- Owner: coder
+- Objective: Update `AGENT.md` so release-adjacent and user-facing changes always include a version bump, then apply the requested version bump across the repo.
+- Inputs: `AGENT.md`, `package.json`, `package-lock.json`, `apps/mobile/package.json`, `apps/mobile/app.json`
+- Acceptance Criteria: Release policy explicitly requires version bumps, root and mobile version metadata stay in sync, and the mobile Android/iOS release counters are incremented.
+- Notes: Updated the release/versioning rule in `AGENT.md`, bumped root package version to `0.1.38`, mobile package/app version to `0.2.40`, Android `versionCode` to `42`, and iOS `buildNumber` to `37`.
