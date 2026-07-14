@@ -113,7 +113,20 @@ export {
   URGENCY_OPTIONS,
   buildCreateJobDraft,
   buildQuickDraftJob,
-  getTradeTemplate
+  buildDraftSummary,
+  buildRecommendedFollowUp,
+  buildStarterLineItems,
+  getTradeTemplate,
+  hashToken,
+  normalizeLaborRate,
+  resolveDraftId,
+  resolveLaborRate,
+  resolveNowIso,
+  sanitizeTradeType,
+  sanitizeQuantity,
+  sanitizeUrgency,
+  toCurrency,
+  urgencyToLabel
 };
 
 function buildCreateJobDraft(intake, options = {}) {

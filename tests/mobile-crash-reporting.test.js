@@ -11,6 +11,7 @@ const mobilePackageJson = path.join(repoRoot, "apps/mobile/package.json");
 const mobileSourceRoot = path.join(repoRoot, "apps/mobile/src");
 const crashReportingPath = path.join(mobileSourceRoot, "telemetry/crash-reporting.js");
 const mobileRequire = createRequire(mobilePackageJson);
+const { Module } = mobileRequire("module");
 const { transformSync } = mobileRequire("@babel/core");
 const babelPresetExpoModule = mobileRequire("babel-preset-expo");
 const babelPresetExpo = typeof babelPresetExpoModule === "function"
@@ -88,56 +89,37 @@ function createConstantsStub() {
   };
 }
 
-function loadTranspiledMobileModule(filename, stubs, cache = new Map()) {
-  const resolvedFilename = path.resolve(filename);
-  if (cache.has(resolvedFilename)) {
-    return cache.get(resolvedFilename).exports;
-  }
+function installMobileSourceTranspiler() {
+  const originalJsExtension = Module._extensions[".js"];
 
-  let source = fs.readFileSync(resolvedFilename, "utf8");
-  if (resolvedFilename === crashReportingPath) {
-    source = source.replace(
-      /import\((['"][^'"]+['"])\)/g,
-      "Promise.resolve().then(() => require($1))"
-    );
-  }
+  Module._extensions[".js"] = function transpileMobileSource(module, filename) {
+    if (filename.startsWith(mobileSourceRoot)) {
+      let source = fs.readFileSync(filename, "utf8");
+      if (filename === crashReportingPath) {
+        source = source.replace(
+          /import\((['"][^'"]+['"])\)/g,
+          "Promise.resolve().then(() => require($1))"
+        );
+      }
 
-  const result = transformSync(source, {
-    filename: resolvedFilename,
-    babelrc: false,
-    configFile: false,
-    presets: [babelPresetExpo],
-    plugins: [transformModulesCommonjs]
-  });
-
-  const module = { exports: {} };
-  cache.set(resolvedFilename, module);
-
-  const localRequire = (request) => {
-    if (Object.prototype.hasOwnProperty.call(stubs, request)) {
-      return stubs[request];
-    }
-
-    if (request.startsWith(".")) {
-      const childFilename = mobileRequire.resolve(request, {
-        paths: [path.dirname(resolvedFilename)]
+      const result = transformSync(source, {
+        filename,
+        babelrc: false,
+        configFile: false,
+        presets: [babelPresetExpo],
+        plugins: [transformModulesCommonjs]
       });
-      return loadTranspiledMobileModule(childFilename, stubs, cache);
+
+      module._compile(result?.code || source, filename);
+      return;
     }
 
-    return mobileRequire(request);
+    return originalJsExtension(module, filename);
   };
 
-  const compiled = new Function(
-    "require",
-    "module",
-    "exports",
-    "__filename",
-    "__dirname",
-    result?.code || source
-  );
-  compiled(localRequire, module, module.exports, resolvedFilename, path.dirname(resolvedFilename));
-  return module.exports;
+  return () => {
+    Module._extensions[".js"] = originalJsExtension;
+  };
 }
 
 function loadCrashReportingModule({
@@ -176,39 +158,69 @@ function loadCrashReportingModule({
   constantsStub = createConstantsStub();
   constantsStub.default = constantsStub;
 
-  const module = loadTranspiledMobileModule(crashReportingPath, {
-    "@sentry/react-native": sentryStub,
-    "expo-constants": constantsStub
-  });
-
-  return {
-    module,
-    restore() {
-      if (previousDsn === undefined) {
-        delete process.env.EXPO_PUBLIC_SENTRY_DSN;
-      } else {
-        process.env.EXPO_PUBLIC_SENTRY_DSN = previousDsn;
-      }
-
-      if (previousEnv === undefined) {
-        delete process.env.EXPO_PUBLIC_SENTRY_ENVIRONMENT;
-      } else {
-        process.env.EXPO_PUBLIC_SENTRY_ENVIRONMENT = previousEnv;
-      }
-
-      if (previousNodeEnv === undefined) {
-        delete process.env.NODE_ENV;
-      } else {
-        process.env.NODE_ENV = previousNodeEnv;
-      }
-
-      if (!previousDocumentDescriptor) {
-        delete globalThis.document;
-      } else {
-        Object.defineProperty(globalThis, "document", previousDocumentDescriptor);
-      }
+  const originalModuleLoad = Module._load;
+  const restoreMobileSourceTranspiler = installMobileSourceTranspiler();
+  let hooksRestored = false;
+  const restoreModuleHooks = () => {
+    if (hooksRestored) {
+      return;
     }
+
+    restoreMobileSourceTranspiler();
+    Module._load = originalModuleLoad;
+    hooksRestored = true;
   };
+
+  Module._load = function loadCrashReportingStub(request, parent, isMain) {
+    if (request === "@sentry/react-native") {
+      return sentryStub;
+    }
+
+    if (request === "expo-constants") {
+      return constantsStub;
+    }
+
+    return originalModuleLoad.call(this, request, parent, isMain);
+  };
+
+  try {
+    delete mobileRequire.cache[crashReportingPath];
+    const module = mobileRequire("./src/telemetry/crash-reporting.js");
+
+    return {
+      module,
+      restore() {
+        restoreModuleHooks();
+
+        if (previousDsn === undefined) {
+          delete process.env.EXPO_PUBLIC_SENTRY_DSN;
+        } else {
+          process.env.EXPO_PUBLIC_SENTRY_DSN = previousDsn;
+        }
+
+        if (previousEnv === undefined) {
+          delete process.env.EXPO_PUBLIC_SENTRY_ENVIRONMENT;
+        } else {
+          process.env.EXPO_PUBLIC_SENTRY_ENVIRONMENT = previousEnv;
+        }
+
+        if (previousNodeEnv === undefined) {
+          delete process.env.NODE_ENV;
+        } else {
+          process.env.NODE_ENV = previousNodeEnv;
+        }
+
+        if (!previousDocumentDescriptor) {
+          delete globalThis.document;
+        } else {
+          Object.defineProperty(globalThis, "document", previousDocumentDescriptor);
+        }
+      }
+    };
+  } catch (error) {
+    restoreModuleHooks();
+    throw error;
+  }
 }
 
 test("initializeCrashReporting configures sentry and redacts events", async () => {

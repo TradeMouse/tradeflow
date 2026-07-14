@@ -2,9 +2,22 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildCreateJobDraft,
+  buildDraftSummary,
+  buildRecommendedFollowUp,
+  buildStarterLineItems,
   buildQuickDraftJob,
   getTradeTemplate,
   TRADE_TYPE_OPTIONS,
+  hashToken,
+  normalizeLaborRate,
+  resolveDraftId,
+  resolveLaborRate,
+  resolveNowIso,
+  sanitizeTradeType,
+  sanitizeQuantity,
+  sanitizeUrgency,
+  toCurrency,
+  urgencyToLabel,
   URGENCY_OPTIONS
 } from "../apps/mobile/src/jobs/create-job-draft.js";
 
@@ -361,4 +374,98 @@ test("trade draft helpers expose catalog values and normalize labor-rate fallbac
   assert.equal(carpentry.laborRate, 115);
   assert.equal(carpentry.starterLineItems[0].quantity, 2);
   assert.equal(carpentry.starterLineItems[0].total, 230);
+});
+
+test("draft helper functions cover fallback paths and rounding behavior", () => {
+  assert.equal(resolveNowIso(FIXED_NOW_ISO), FIXED_NOW_ISO);
+  assert.match(resolveNowIso("   "), /^\d{4}-\d{2}-\d{2}T/);
+
+  assert.equal(resolveDraftId({ generateId: () => "  custom-id  " }, FIXED_NOW_ISO), "custom-id");
+  assert.match(resolveDraftId({ generateId: () => "   " }, FIXED_NOW_ISO), /^mobile-draft-20260520183000-[0-9a-f]{8}$/);
+
+  assert.equal(buildDraftSummary({ urgency: "emergency", scopeNotes: "" }), "Urgency: Emergency");
+  assert.equal(
+    buildDraftSummary({ urgency: "low", scopeNotes: "Replace leaking valve" }),
+    "Urgency: Low\nScope: Replace leaking valve"
+  );
+
+  assert.equal(buildRecommendedFollowUp("emergency"), "Dispatch immediately and confirm on-site ETA with customer.");
+  assert.equal(buildRecommendedFollowUp("high"), "Follow up within 2 hours to lock schedule and materials.");
+  assert.equal(buildRecommendedFollowUp("low"), "Confirm schedule window in the next 1-2 business days.");
+  assert.equal(buildRecommendedFollowUp("unknown"), "Confirm estimate details and schedule next available service window.");
+
+  assert.deepEqual(buildStarterLineItems(null, 100), []);
+  assert.deepEqual(
+    buildStarterLineItems(
+      [
+        {
+          role: "labor",
+          description: "  ",
+          quantity: "-2",
+          unitPrice: "bad"
+        },
+        {
+          role: "materials",
+          description: "Parts",
+          quantity: "2.5",
+          unitPrice: "7.125"
+        }
+      ],
+      110
+    ),
+    [
+      {
+        description: "Labor",
+        quantity: 1,
+        unitPrice: 110,
+        total: 110
+      },
+      {
+        description: "Parts",
+        quantity: 2.5,
+        unitPrice: 7.13,
+        total: 17.83
+      }
+    ]
+  );
+
+  assert.equal(sanitizeQuantity(-2), 1);
+  assert.equal(sanitizeQuantity("2.25"), 2.25);
+  assert.equal(toCurrency("bad"), 0);
+  assert.equal(toCurrency("7.125"), 7.13);
+
+  assert.equal(resolveLaborRate(undefined, "bad"), 0);
+  assert.equal(resolveLaborRate(null, "140.25"), 140.25);
+  assert.equal(resolveLaborRate("", 140.25), 140.25);
+  assert.equal(resolveLaborRate(0, 95), 0);
+  assert.equal(resolveLaborRate(-1, 95), 95);
+
+  assert.equal(normalizeLaborRate(undefined), null);
+  assert.equal(normalizeLaborRate(null), null);
+  assert.equal(normalizeLaborRate(""), null);
+  assert.equal(normalizeLaborRate("  "), null);
+  assert.equal(normalizeLaborRate("12.345"), 12.35);
+  assert.equal(normalizeLaborRate(-1), null);
+
+  assert.equal(sanitizeTradeType(" HVAC "), "hvac");
+  assert.equal(sanitizeTradeType("roofing"), "general");
+  assert.equal(sanitizeUrgency(" HIGH "), "high");
+  assert.equal(sanitizeUrgency("rush-now"), "normal");
+  assert.equal(urgencyToLabel("emergency"), "Emergency");
+  assert.equal(urgencyToLabel("rush-now"), "Normal");
+  assert.equal(hashToken("abc"), hashToken("abc"));
+
+  const emptyDraft = buildCreateJobDraft(null, {
+    nowIso: "   ",
+    generateId: () => "   ",
+    defaultLaborRate: 0
+  });
+
+  assert.equal(emptyDraft.customer.name, "New Customer");
+  assert.equal(emptyDraft.tradeType, "general");
+  assert.equal(emptyDraft.laborRate, 0);
+  assert.equal(emptyDraft.summary, "Urgency: Normal");
+  assert.equal(emptyDraft.recommendedFollowUp, "Confirm estimate details and schedule next available service window.");
+  assert.equal(Number.isNaN(Date.parse(emptyDraft.createdAt)), false);
+  assert.match(emptyDraft.id, /^mobile-draft-\d{14}-[0-9a-f]{8}$/);
 });

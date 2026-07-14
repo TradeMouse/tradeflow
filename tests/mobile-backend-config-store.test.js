@@ -102,9 +102,25 @@ function loadBackendConfigStore({
 
   try {
     const module = mobileRequire("./src/storage/backend-config-store.js");
+    const {
+      buildLocalDeviceContextFingerprint,
+      clearBackendCredentials,
+      shouldResetLocalJobState
+    } = mobileRequire("./src/storage/local-device-state.js");
+    const {
+      normalizeSessionAuth,
+      resolveSessionToken,
+      sessionAuthEquals
+    } = mobileRequire("./src/utils/session-auth.js");
 
     return {
       module,
+      buildLocalDeviceContextFingerprint,
+      clearBackendCredentials,
+      shouldResetLocalJobState,
+      normalizeSessionAuth,
+      resolveSessionToken,
+      sessionAuthEquals,
       restore() {
         if (previousManagedBaseUrlEnv === undefined) {
           delete process.env.EXPO_PUBLIC_TRADEFLOW_MANAGED_BASE_URL;
@@ -200,5 +216,85 @@ test("loadBackendConfig rewrites loopback URLs on Android and falls back from in
     assert.equal(config.authToken, "");
   } finally {
     restoreFallback();
+  }
+});
+
+test("backend config store exercises local device and session auth helpers", () => {
+  const {
+    buildLocalDeviceContextFingerprint,
+    clearBackendCredentials,
+    normalizeSessionAuth,
+    resolveSessionToken,
+    sessionAuthEquals,
+    shouldResetLocalJobState,
+    restore
+  } = loadBackendConfigStore();
+
+  try {
+    const signedInConfig = {
+      baseUrl: "https://backend.example",
+      orgId: "org-a",
+      deploymentProfile: "managed-default",
+      customBaseUrl: "https://backend.example",
+      customOrgId: "org-a",
+      allowCustomLocalDev: false,
+      authToken: "",
+      sessionAuth: {
+        accessToken: " session-token ",
+        refreshToken: " refresh-token ",
+        subject: " user-a "
+      }
+    };
+
+    const signedOutConfig = clearBackendCredentials(signedInConfig);
+
+    assert.equal(signedOutConfig.authToken, "");
+    assert.equal(signedOutConfig.sessionAuth, null);
+    assert.equal(shouldResetLocalJobState(signedInConfig, signedOutConfig), true);
+    assert.equal(
+      buildLocalDeviceContextFingerprint(signedInConfig),
+      buildLocalDeviceContextFingerprint({
+        ...signedInConfig,
+        authToken: "invite-code-123",
+        sessionAuth: null
+      })
+    );
+    assert.deepEqual(
+      normalizeSessionAuth({
+        accessToken: " token ",
+        refreshToken: " refresh ",
+        expiresAt: " 2026-07-03T12:00:00.000Z "
+      }),
+      {
+        accessToken: "token",
+        refreshToken: "refresh",
+        expiresAt: "2026-07-03T12:00:00.000Z"
+      }
+    );
+    assert.equal(resolveSessionToken(signedInConfig.sessionAuth), "session-token");
+    assert.equal(
+      sessionAuthEquals(
+        signedInConfig.sessionAuth,
+        {
+          accessToken: "session-token",
+          refreshToken: "refresh-token",
+          subject: "user-a"
+        }
+      ),
+      true
+    );
+    assert.equal(
+      sessionAuthEquals(
+        signedInConfig.sessionAuth,
+        {
+          accessToken: "session-token",
+          refreshToken: "refresh-token",
+          subject: "user-b"
+        }
+      ),
+      false
+    );
+  } finally {
+    restore();
   }
 });

@@ -11,6 +11,8 @@ import {
   isEstimateRevisionCandidate,
   isJobSendRetryable,
   isPlaceholderCustomerName,
+  parseVoiceNumberWord,
+  parseVoiceQuantity,
   prepareEstimateRevision,
   summarizeVoiceEditChanges
 } from "../apps/mobile/src/jobs/job-editing.js";
@@ -394,4 +396,13 @@ test("applyVoiceEditInstructions parses priced line items with quantity multipli
     unitPrice: 50,
     total: 150
   });
+});
+
+test("job editing quantity helpers cover half and word parsing", () => {
+  assert.equal(parseVoiceQuantity("half", 1), 0.5);
+  assert.equal(parseVoiceQuantity("one and a half", 1), 1.5);
+  assert.equal(parseVoiceQuantity("3.25", 1), 3.25);
+  assert.equal(parseVoiceQuantity("bad", 2), 2);
+  assert.equal(parseVoiceNumberWord("twenty one", 0), 21);
+  assert.equal(parseVoiceNumberWord("fifty", 0), 50);
 });

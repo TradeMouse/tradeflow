@@ -16,6 +16,8 @@ export {
   isJobSendRetryable,
   isPlaceholderCustomerName,
   prepareEstimateRevision,
+  parseVoiceNumberWord,
+  parseVoiceQuantity,
   summarizeVoiceEditChanges
 };
 
