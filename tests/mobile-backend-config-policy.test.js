@@ -5,6 +5,7 @@ import {
   DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM,
   DEPLOYMENT_PROFILE_MANAGED,
   normalizeBackendProfileConfig,
+  normalizeDeploymentProfile,
   resolveManagedBackendConfig,
   validateDeploymentProfileConfig
 } from "../apps/mobile/src/storage/backend-config-policy.js";
@@ -26,6 +27,35 @@ test("backend config policy keeps managed profile as default", () => {
   assert.equal(normalized.customBaseUrl, "http://localhost:4180");
   assert.equal(normalized.customOrgId, "org-demo");
   assert.equal(normalized.allowCustomLocalDev, false);
+});
+
+test("backend config policy normalizes explicit profile values and managed defaults", () => {
+  assert.equal(normalizeDeploymentProfile("managed"), DEPLOYMENT_PROFILE_MANAGED);
+  assert.equal(normalizeDeploymentProfile("enterprise_custom"), DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM);
+  assert.equal(
+    normalizeDeploymentProfile("unexpected", DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM),
+    DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM
+  );
+
+  const managed = resolveManagedBackendConfig({
+    managedBaseUrl: "https://managed.tradeflow.example/",
+    managedOrgId: " org-managed "
+  });
+
+  assert.equal(managed.baseUrl, "https://managed.tradeflow.example");
+  assert.equal(managed.orgId, "org-managed");
+
+  const normalized = normalizeBackendProfileConfig({
+    deploymentProfile: DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM,
+    customBaseUrl: "https://ops.enterprise.example",
+    customOrgId: "org-enterprise",
+    allowCustomLocalDev: false
+  }, {
+    allowCustomLocalDev: true
+  });
+
+  assert.equal(normalized.allowCustomLocalDev, true);
+  assert.equal(normalized.deploymentProfile, DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM);
 });
 
 test("backend config policy accepts https custom enterprise domain endpoint", () => {
@@ -110,6 +140,17 @@ test("backend config policy enforces optional custom domain suffix allow-list", 
   assert.equal(blocked.ok, false);
   assert.match(blocked.error, /allowed enterprise domain list/i);
 
+  const exactMatch = validateDeploymentProfileConfig({
+    deploymentProfile: DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM,
+    customBaseUrl: "https://enterprise.tradeflow.example",
+    customOrgId: "org-enterprise"
+  }, {
+    policy: {
+      allowedCustomDomainSuffixes: ["enterprise.tradeflow.example"]
+    }
+  });
+  assert.equal(exactMatch.ok, true);
+
   const allowed = validateDeploymentProfileConfig({
     deploymentProfile: DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM,
     customBaseUrl: "https://api.enterprise.tradeflow.example",
@@ -120,6 +161,50 @@ test("backend config policy enforces optional custom domain suffix allow-list", 
     }
   });
   assert.equal(allowed.ok, true);
+});
+
+test("backend config policy rejects invalid enterprise endpoints and accepts ipv6 loopback", () => {
+  const missingBaseUrl = validateDeploymentProfileConfig({
+    deploymentProfile: DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM,
+    customOrgId: "org-enterprise"
+  });
+  assert.equal(missingBaseUrl.ok, false);
+  assert.match(missingBaseUrl.error, /Custom server address is required/i);
+
+  const missingOrgId = validateDeploymentProfileConfig({
+    deploymentProfile: DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM,
+    customBaseUrl: "https://ops.enterprise.example"
+  });
+  assert.equal(missingOrgId.ok, false);
+  assert.match(missingOrgId.error, /Company workspace is required/i);
+
+  const malformedUrl = validateDeploymentProfileConfig({
+    deploymentProfile: DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM,
+    customBaseUrl: "not-a-url",
+    customOrgId: "org-enterprise"
+  });
+  assert.equal(malformedUrl.ok, false);
+  assert.match(malformedUrl.error, /full http\(s\) URL/i);
+
+  const unsupportedProtocol = validateDeploymentProfileConfig({
+    deploymentProfile: DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM,
+    customBaseUrl: "ftp://ops.enterprise.example",
+    customOrgId: "org-enterprise"
+  });
+  assert.equal(unsupportedProtocol.ok, false);
+  assert.match(unsupportedProtocol.error, /must use http or https/i);
+
+  const ipv6Loopback = validateDeploymentProfileConfig({
+    deploymentProfile: DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM,
+    customBaseUrl: "http://[::1]:4180",
+    customOrgId: "org-enterprise",
+    allowCustomLocalDev: true
+  }, {
+    allowCustomLocalDev: true
+  });
+  assert.equal(ipv6Loopback.ok, true);
+  assert.equal(ipv6Loopback.host, "::1");
+  assert.equal(ipv6Loopback.isLocalLoopback, true);
 });
 
 test("backend config policy normalizer fails closed to managed profile when custom profile is invalid", () => {
