@@ -35,3 +35,12 @@
 - Inputs: Updated mobile backend config screen, tests, and any supporting files.
 - Acceptance Criteria: The fix is ready for user-facing handoff or the remaining gap is clearly identified.
 - Notes: Manual diff review completed after the layout hardening and test run. No blocking issues found; the back control is now full-width with a larger touch target and sits above the scroll area.
+
+### T-004 - Stabilize Send Auth After Cross-Org Retry
+
+- Status: Done
+- Owner: coder
+- Objective: Prevent the mobile client from staying pinned to the static fallback token after a cross-org retry so later requests can return to the active session token.
+- Inputs: `apps/mobile/src/api/tradeflow-client.js`, `tests/mobile-tradeflow-client.test.js`, live send failure logs showing `POST /api/jobs/:id/send` returning `401`.
+- Acceptance Criteria: Cross-org fallback remains request-scoped, later requests resume session-token auth, and the focused mobile tradeflow client tests pass.
+- Notes: Investigation showed the send request was still failing after the earlier fallback change. The fix makes the static-token retry one-off per request so later requests return to the active session token and can refresh normally. Verified with the full `tests/mobile-tradeflow-client.test.js` suite and pushed to `origin/main`.

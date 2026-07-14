@@ -103,7 +103,6 @@ export function createTradeflowClient(config) {
     : null;
   let sessionAuth = normalizeSessionAuth(config?.sessionAuth);
   let sessionAuthRequired = Boolean(sessionAuth);
-  let preferStaticAuthToken = false;
   let refreshInFlight = null;
 
   async function request(path, options = {}) {
@@ -184,7 +183,6 @@ export function createTradeflowClient(config) {
         && fallbackAuthToken
         && isCrossOrgAccessDeniedError(payload)
       ) {
-        preferStaticAuthToken = true;
         return request(path, {
           ...options,
           _sessionAuthFallbackRetried: true,
@@ -424,10 +422,6 @@ export function createTradeflowClient(config) {
   };
 
   function resolveAuthToken() {
-    if (preferStaticAuthToken && fallbackAuthToken) {
-      return fallbackAuthToken;
-    }
-
     const sessionToken = sanitizeString(sessionAuth?.accessToken, "");
     if (sessionToken) {
       return sessionToken;
@@ -568,7 +562,6 @@ export function createTradeflowClient(config) {
 
   function applySessionAuth(nextSessionAuth) {
     sessionAuth = normalizeSessionAuth(nextSessionAuth);
-    preferStaticAuthToken = false;
     if (sessionAuth) {
       sessionAuthRequired = true;
     }
@@ -578,7 +571,6 @@ export function createTradeflowClient(config) {
 
   function clearSessionAuthState() {
     sessionAuth = null;
-    preferStaticAuthToken = false;
     notifySessionAuthChanged(null);
     return null;
   }

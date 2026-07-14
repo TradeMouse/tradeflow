@@ -1283,7 +1283,7 @@ test("mobile client prefers session access token over static auth token", async 
   }
 });
 
-test("mobile client falls back to static auth token after cross-org rejection from session auth", async () => {
+test("mobile client uses static fallback only for the cross-org retry", async () => {
   const requests = [];
   const job = makeJob("job-mobile-cross-org-fallback");
   const approvedJob = {
@@ -1318,7 +1318,7 @@ test("mobile client falls back to static auth token after cross-org rejection fr
     }
 
     if (url.endsWith(`/api/jobs/${encodeURIComponent(job.id)}/send`) && init.method === "POST") {
-      assert.equal(init.headers.Authorization, "Bearer token-mobile");
+      assert.equal(init.headers.Authorization, "Bearer session-token-mobile");
       return createJsonResponse(200, {
         job: approvedJob,
         delivery: {
@@ -1347,7 +1347,7 @@ test("mobile client falls back to static auth token after cross-org rejection fr
     assert.equal(requests.length, 3);
     assert.equal(requests[0].init.headers.Authorization, "Bearer session-token-mobile");
     assert.equal(requests[1].init.headers.Authorization, "Bearer token-mobile");
-    assert.equal(requests[2].init.headers.Authorization, "Bearer token-mobile");
+    assert.equal(requests[2].init.headers.Authorization, "Bearer session-token-mobile");
   } finally {
     globalThis.fetch = originalFetch;
   }
