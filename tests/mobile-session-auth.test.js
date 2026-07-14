@@ -54,3 +54,63 @@ test("resolveSessionToken and sessionAuthEquals compare normalized sessions", ()
   assert.equal(sessionAuthEquals(left, { ...right, refreshToken: "different" }), false);
   assert.equal(sessionAuthEquals(left, null), false);
 });
+
+test("session auth equality handles token type and subject mismatches", () => {
+  const base = {
+    accessToken: " token ",
+    refreshToken: " refresh ",
+    expiresAt: " 2026-07-03T12:00:00.000Z ",
+    issuedAt: " 2026-07-03T11:00:00.000Z ",
+    subject: " user-1 ",
+    tokenType: " bearer "
+  };
+
+  assert.equal(
+    sessionAuthEquals(base, {
+      accessToken: "token",
+      refreshToken: "refresh",
+      expiresAt: "2026-07-03T12:00:00.000Z",
+      issuedAt: "2026-07-03T11:00:00.000Z",
+      subject: "user-1",
+      tokenType: "bearer"
+    }),
+    true
+  );
+  assert.equal(
+    sessionAuthEquals(base, {
+      accessToken: "token",
+      refreshToken: "refresh",
+      expiresAt: "2026-07-03T12:00:00.000Z",
+      issuedAt: "2026-07-03T11:00:00.000Z",
+      subject: "user-2",
+      tokenType: "bearer"
+    }),
+    false
+  );
+  assert.equal(
+    sessionAuthEquals(base, {
+      accessToken: "token",
+      refreshToken: "refresh",
+      expiresAt: "2026-07-03T12:00:00.000Z",
+      issuedAt: "2026-07-03T11:00:00.000Z",
+      subject: "user-1",
+      tokenType: "pop"
+    }),
+    false
+  );
+});
+
+test("session auth normalization handles empty payloads and blank access tokens", () => {
+  assert.equal(normalizeSessionAuth(null), null);
+  assert.equal(normalizeSessionAuth([]), null);
+  assert.equal(normalizeSessionAuth({ accessToken: "   " }), null);
+  assert.equal(resolveSessionToken(null), "");
+  assert.equal(sessionAuthEquals(null, null), true);
+  assert.equal(
+    sessionAuthEquals(
+      { accessToken: " token " },
+      { accessToken: "token", tokenType: "bearer" }
+    ),
+    false
+  );
+});

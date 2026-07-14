@@ -2,7 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildCreateJobDraft,
-  buildQuickDraftJob
+  buildQuickDraftJob,
+  getTradeTemplate,
+  TRADE_TYPE_OPTIONS,
+  URGENCY_OPTIONS
 } from "../apps/mobile/src/jobs/create-job-draft.js";
 
 const FIXED_NOW_ISO = "2026-05-20T18:30:00.000Z";
@@ -298,4 +301,64 @@ test("buildCreateJobDraft falls back to hashed ids and template defaults", () =>
       total: 35
     }
   ]);
+});
+
+test("trade draft helpers expose catalog values and normalize labor-rate fallbacks", () => {
+  assert.deepEqual(
+    TRADE_TYPE_OPTIONS.map((item) => item.value),
+    ["general", "plumbing", "electrical", "hvac", "carpentry"]
+  );
+  assert.deepEqual(
+    URGENCY_OPTIONS.map((item) => item.value),
+    ["low", "normal", "high", "emergency"]
+  );
+
+  const general = getTradeTemplate("unknown", undefined);
+  assert.equal(general.tradeType, "general");
+  assert.equal(general.laborRate, 95);
+  assert.deepEqual(general.starterLineItems, [
+    {
+      description: "Initial site assessment",
+      quantity: 1,
+      unitPrice: 95,
+      total: 95
+    }
+  ]);
+
+  const plumbing = getTradeTemplate(" plumbing ", "140.25");
+  assert.equal(plumbing.tradeType, "plumbing");
+  assert.equal(plumbing.laborRate, 140.25);
+  assert.deepEqual(plumbing.starterLineItems, [
+    {
+      description: "Plumbing diagnostic and repair labor",
+      quantity: 1,
+      unitPrice: 140.25,
+      total: 140.25
+    },
+    {
+      description: "Common fittings and consumables allowance",
+      quantity: 1,
+      unitPrice: 35,
+      total: 35
+    }
+  ]);
+
+  const electrical = getTradeTemplate("electrical", 0);
+  assert.equal(electrical.laborRate, 0);
+  assert.equal(electrical.starterLineItems[0].unitPrice, 0);
+  assert.equal(electrical.starterLineItems[0].total, 0);
+
+  const hvac = getTradeTemplate("hvac", -5);
+  assert.equal(hvac.laborRate, 145);
+  assert.deepEqual(hvac.starterLineItems[0], {
+    description: "HVAC service diagnostic labor",
+    quantity: 1,
+    unitPrice: 145,
+    total: 145
+  });
+
+  const carpentry = getTradeTemplate("carpentry", "not-a-number");
+  assert.equal(carpentry.laborRate, 115);
+  assert.equal(carpentry.starterLineItems[0].quantity, 2);
+  assert.equal(carpentry.starterLineItems[0].total, 230);
 });

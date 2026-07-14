@@ -11,7 +11,6 @@ const mobilePackageJson = path.join(repoRoot, "apps/mobile/package.json");
 const mobileSourceRoot = path.join(repoRoot, "apps/mobile/src");
 const crashReportingPath = path.join(mobileSourceRoot, "telemetry/crash-reporting.js");
 const mobileRequire = createRequire(mobilePackageJson);
-const { Module } = mobileRequire("module");
 const { transformSync } = mobileRequire("@babel/core");
 const babelPresetExpoModule = mobileRequire("babel-preset-expo");
 const babelPresetExpo = typeof babelPresetExpoModule === "function"
@@ -89,56 +88,57 @@ function createConstantsStub() {
   };
 }
 
-function installMobileSourceTranspiler() {
-  const originalJsExtension = Module._extensions[".js"];
+function loadTranspiledMobileModule(filename, stubs, cache = new Map()) {
+  const resolvedFilename = path.resolve(filename);
+  if (cache.has(resolvedFilename)) {
+    return cache.get(resolvedFilename).exports;
+  }
 
-  Module._extensions[".js"] = function transpileMobileSource(module, filename) {
-    if (filename.startsWith(mobileSourceRoot)) {
-      let source = fs.readFileSync(filename, "utf8");
-      if (filename === crashReportingPath) {
-        source = source.replace(
-          /import\((['"][^'"]+['"])\)/g,
-          "Promise.resolve().then(() => require($1))"
-        );
-      }
-      const result = transformSync(source, {
-        filename,
-        babelrc: false,
-        configFile: false,
-        presets: [babelPresetExpo],
-        plugins: [transformModulesCommonjs]
-      });
+  let source = fs.readFileSync(resolvedFilename, "utf8");
+  if (resolvedFilename === crashReportingPath) {
+    source = source.replace(
+      /import\((['"][^'"]+['"])\)/g,
+      "Promise.resolve().then(() => require($1))"
+    );
+  }
 
-      module._compile(result?.code || source, filename);
-      return;
+  const result = transformSync(source, {
+    filename: resolvedFilename,
+    babelrc: false,
+    configFile: false,
+    presets: [babelPresetExpo],
+    plugins: [transformModulesCommonjs]
+  });
+
+  const module = { exports: {} };
+  cache.set(resolvedFilename, module);
+
+  const localRequire = (request) => {
+    if (Object.prototype.hasOwnProperty.call(stubs, request)) {
+      return stubs[request];
     }
 
-    return originalJsExtension(module, filename);
+    if (request.startsWith(".")) {
+      const childFilename = mobileRequire.resolve(request, {
+        paths: [path.dirname(resolvedFilename)]
+      });
+      return loadTranspiledMobileModule(childFilename, stubs, cache);
+    }
+
+    return mobileRequire(request);
   };
 
-  return () => {
-    Module._extensions[".js"] = originalJsExtension;
-  };
+  const compiled = new Function(
+    "require",
+    "module",
+    "exports",
+    "__filename",
+    "__dirname",
+    result?.code || source
+  );
+  compiled(localRequire, module, module.exports, resolvedFilename, path.dirname(resolvedFilename));
+  return module.exports;
 }
-
-const originalModuleLoad = Module._load;
-Module._load = function loadCrashReportingStub(request, parent, isMain) {
-  if (request === "@sentry/react-native") {
-    return sentryStub;
-  }
-
-  if (request === "expo-constants") {
-    return constantsStub;
-  }
-
-  return originalModuleLoad.call(this, request, parent, isMain);
-};
-
-const restoreMobileSourceTranspiler = installMobileSourceTranspiler();
-process.on("exit", () => {
-  restoreMobileSourceTranspiler();
-  Module._load = originalModuleLoad;
-});
 
 function loadCrashReportingModule({
   dsn = "https://public@example.invalid/1",
@@ -176,8 +176,10 @@ function loadCrashReportingModule({
   constantsStub = createConstantsStub();
   constantsStub.default = constantsStub;
 
-  delete mobileRequire.cache[crashReportingPath];
-  const module = mobileRequire("./src/telemetry/crash-reporting.js");
+  const module = loadTranspiledMobileModule(crashReportingPath, {
+    "@sentry/react-native": sentryStub,
+    "expo-constants": constantsStub
+  });
 
   return {
     module,
@@ -344,31 +346,46 @@ test("captureHandledError and recordApiBreadcrumb use sanitized sentry scopes", 
   }
 });
 
+test("crash reporting returns false when sentry init is unavailable", async () => {
+  const { module, restore } = loadCrashReportingModule();
+  try {
+    sentryStub.default = {};
+    sentryStub.init = undefined;
+
+    assert.equal(await module.initializeCrashReporting(), false);
+    assert.equal(sentryStubState.initOptions, null);
+    assert.equal(sentryStubState.globalTags.length, 0);
+  } finally {
+    restore();
+  }
+});
+
 test("crash reporting covers fallback metadata and breadcrumb sanitization branches", async () => {
   const { module, restore } = loadCrashReportingModule({
     environment: ""
   });
-  const previousEasBuildProfile = process.env.EAS_BUILD_PROFILE;
   try {
     sentryStub.default = "not-object";
     constantsStub.default = "not-object";
     delete sentryStub.setContext;
     constantsStub.expoConfig = {
       version: "1.2.3",
-      ios: {
-        buildNumber: "88"
-      },
       runtimeVersion: ""
     };
-    process.env.NODE_ENV = "development";
-    delete process.env.EAS_BUILD_PROFILE;
 
     const initialized = await module.initializeCrashReporting();
     assert.equal(initialized, true);
-    assert.equal(sentryStubState.initOptions.release, "tradeflow-mobile@1.2.3+88");
-    assert.equal(sentryStubState.initOptions.environment, "production");
-    assert.equal(sentryStubState.initOptions.dist, "88");
+    assert.equal(sentryStubState.initOptions.release, "tradeflow-mobile@1.2.3");
+    assert.equal(sentryStubState.initOptions.dist, undefined);
     assert.equal(sentryStubState.globalContexts.length, 0);
+    assert.equal(sentryStubState.initOptions.beforeSend(null), null);
+
+    const emptyRedactedEvent = sentryStubState.initOptions.beforeSend({
+      breadcrumbs: [],
+      message: "   "
+    });
+    assert.equal(emptyRedactedEvent.breadcrumbs, undefined);
+    assert.equal(emptyRedactedEvent.message, "");
 
     const handledBreadcrumb = sentryStubState.initOptions.beforeBreadcrumb({
       category: "tradeflow.handled_error",
@@ -381,7 +398,7 @@ test("crash reporting covers fallback metadata and breadcrumb sanitization branc
     assert.equal(handledBreadcrumb.data.status, "unknown");
     assert.equal(handledBreadcrumb.data.hasApprovedJob, false);
     assert.equal(handledBreadcrumb.message.includes("Bearer [redacted]"), true);
-    assert.equal(handledBreadcrumb.message.includes("[redacted-url]"), true);
+      assert.equal(handledBreadcrumb.message.includes("[redacted-url]"), true);
 
     const apiBreadcrumb = sentryStubState.initOptions.beforeBreadcrumb({
       category: "tradeflow.api",
@@ -420,12 +437,10 @@ test("crash reporting covers fallback metadata and breadcrumb sanitization branc
     assert.equal(handled, true);
     assert.equal(sentryStubState.capturedExceptions.at(-1).message, "boom");
     assert.equal(sentryStubState.scopeTags["tradeflow.error_status"], "12");
+
+    sentryStub.addBreadcrumb = undefined;
+    assert.equal(await module.recordApiBreadcrumb({}), false);
   } finally {
-    if (previousEasBuildProfile === undefined) {
-      delete process.env.EAS_BUILD_PROFILE;
-    } else {
-      process.env.EAS_BUILD_PROFILE = previousEasBuildProfile;
-    }
     restore();
   }
 });

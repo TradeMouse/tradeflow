@@ -35,3 +35,18 @@ test("bootstrap access code parser ignores malformed invite urls without query c
 test("bootstrap access code parser returns empty string for missing input", () => {
   assert.equal(parseBootstrapAccessCode("   "), "");
 });
+
+test("bootstrap access code parser decodes encoded URL params and leaves unmatched URLs untouched", () => {
+  assert.equal(
+    parseBootstrapAccessCode("https://join.tradeflow.test/?token=crew%2Bone"),
+    "crew+one"
+  );
+  assert.equal(
+    parseBootstrapAccessCode("https://join.tradeflow.test/?accessCode=%E0%A4%A"),
+    "%E0%A4%A"
+  );
+  assert.equal(
+    parseBootstrapAccessCode("https://join.tradeflow.test/?foo=bar"),
+    "https://join.tradeflow.test/?foo=bar"
+  );
+});

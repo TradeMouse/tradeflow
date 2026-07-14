@@ -89,3 +89,16 @@ test("normalizeProductOnboardingState ignores stale incomplete metadata", () => 
 
   assert.deepEqual(state, createDefaultProductOnboardingState());
 });
+
+test("product onboarding rejects invalid adapters and normalizes invalid timestamps", async () => {
+  await assert.rejects(loadProductOnboardingState({}), /requires getItem and setItem/);
+
+  const storage = createMemoryStorage();
+  const state = await completeProductOnboarding(storage, {
+    now: () => "not-a-date"
+  });
+
+  assert.equal(state.completed, true);
+  assert.equal(state.skipped, false);
+  assert.equal(Number.isNaN(Date.parse(state.completedAt)), false);
+});

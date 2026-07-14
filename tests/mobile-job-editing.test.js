@@ -10,6 +10,7 @@ import {
   hasSuccessfulDelivery,
   isEstimateRevisionCandidate,
   isJobSendRetryable,
+  isPlaceholderCustomerName,
   prepareEstimateRevision,
   summarizeVoiceEditChanges
 } from "../apps/mobile/src/jobs/job-editing.js";
@@ -267,6 +268,130 @@ test("applyVoiceEditInstructions parses half quantities and strips blank saved i
     description: "replacement parts",
     quantity: 2,
     unitPrice: 35,
-    total: 70
+      total: 70
+    });
+});
+
+test("job editing helpers normalize sparse jobs and blank transcripts", () => {
+  assert.equal(appendVoiceTranscriptToScopeNotes("Existing note", ""), "Existing note");
+  assert.equal(isPlaceholderCustomerName(" new customer "), true);
+  assert.equal(isPlaceholderCustomerName("Alex Customer"), false);
+  assert.deepEqual(summarizeVoiceEditChanges(null, null), []);
+  assert.equal(hasEstimateRevisionChanges(null, null), false);
+
+  const emptyForm = createEditableJobForm(null);
+  assert.equal(emptyForm.customerName, "");
+  assert.equal(emptyForm.tradeType, "general");
+  assert.equal(emptyForm.laborRate, "");
+  assert.deepEqual(emptyForm.lineItems, [
+    {
+      description: "",
+      quantity: "1",
+      unitPrice: "0"
+    }
+  ]);
+
+  const sparseJob = {
+    ...BASE_JOB,
+    customer: {
+      name: "New Customer",
+      phone: "",
+      email: "",
+      address: ""
+    },
+    tradeType: "",
+    laborRate: "not-a-number",
+    scheduledFor: "",
+    assignedTo: "",
+    summary: "",
+    recommendedFollowUp: "",
+    customerMessage: "",
+    lineItems: [
+      {
+        description: "",
+        quantity: "",
+        unitPrice: ""
+      },
+      {
+        description: "Broken valve",
+        quantity: "-3",
+        unitPrice: "foo"
+      }
+    ]
+  };
+
+  const blankTranscriptUpdate = applyVoiceEditInstructions(sparseJob, "   ");
+  assert.equal(blankTranscriptUpdate.customer.name, "New Customer");
+  assert.deepEqual(blankTranscriptUpdate.lineItems, [
+    {
+      description: "Broken valve",
+      quantity: 1,
+      unitPrice: 0,
+      total: 0
+    }
+  ]);
+
+  const halfQuantityUpdate = applyVoiceEditInstructions(sparseJob, "Add 3 hours of inspection.");
+  assert.deepEqual(halfQuantityUpdate.lineItems[1], {
+    description: "inspection",
+    quantity: 3,
+    unitPrice: 0,
+    total: 0
+  });
+
+  const updated = buildEditableJobUpdate(sparseJob, {
+    customerName: "",
+    customerPhone: "",
+    customerEmail: "",
+    customerAddress: "",
+    tradeType: "",
+    laborRate: "bad",
+    scheduledFor: "",
+    assignedTo: "",
+    summary: "",
+    recommendedFollowUp: "",
+    customerMessage: "",
+    lineItems: [
+      {
+        description: "",
+        quantity: "",
+        unitPrice: ""
+      },
+      {
+        description: "Replacement filter",
+        quantity: "2",
+        unitPrice: "35"
+      }
+    ]
+  });
+
+  assert.equal(updated.tradeType, "general");
+  assert.equal(updated.laborRate, 0);
+  assert.deepEqual(updated.lineItems, [
+    {
+      description: "Replacement filter",
+      quantity: 2,
+      unitPrice: 35,
+      total: 70
+    }
+  ]);
+  assert.equal(hasSuccessfulDelivery(sparseJob), false);
+  assert.equal(isEstimateRevisionCandidate(sparseJob), false);
+  assert.equal(isJobSendRetryable(sparseJob), false);
+  assert.equal(prepareEstimateRevision(sparseJob), sparseJob);
+});
+
+test("applyVoiceEditInstructions parses priced line items with quantity multipliers", () => {
+  const updated = applyVoiceEditInstructions(
+    BASE_JOB,
+    "Add inspection for 50 x 3."
+  );
+
+  assert.equal(updated.lineItems.length, 2);
+  assert.deepEqual(updated.lineItems[1], {
+    description: "inspection",
+    quantity: 3,
+    unitPrice: 50,
+    total: 150
   });
 });

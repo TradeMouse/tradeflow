@@ -63,40 +63,14 @@ function installMobileSourceTranspiler() {
   };
 }
 
-const originalModuleLoad = Module._load;
-Module._load = function loadMobileStub(request, parent, isMain) {
-  if (request === "react-native") {
-    return reactNativeStub;
-  }
-
-  if (request === "@react-native-async-storage/async-storage") {
-    return {
-      async getItem(key) {
-        asyncStorageState.getCalls.push(key);
-        return asyncStorageState.value;
-      },
-      async setItem(key, value) {
-        asyncStorageState.setCalls.push([key, value]);
-        asyncStorageState.value = value;
-      }
-    };
-  }
-
-  return originalModuleLoad.call(this, request, parent, isMain);
-};
-
-const restoreMobileSourceTranspiler = installMobileSourceTranspiler();
-process.on("exit", () => {
-  restoreMobileSourceTranspiler();
-  Module._load = originalModuleLoad;
-});
-
 function loadBackendConfigStore({
   platformOS = "ios",
   storedValue = null,
   managedBaseUrlEnv = ""
 } = {}) {
   const previousManagedBaseUrlEnv = process.env.EXPO_PUBLIC_TRADEFLOW_MANAGED_BASE_URL;
+  const originalModuleLoad = Module._load;
+  const restoreMobileSourceTranspiler = installMobileSourceTranspiler();
   asyncStorageState.value = storedValue;
   asyncStorageState.getCalls = [];
   asyncStorageState.setCalls = [];
@@ -105,18 +79,44 @@ function loadBackendConfigStore({
   delete mobileRequire.cache[backendConfigStorePath];
   delete mobileRequire.cache[backendConfigPolicyPath];
 
-  const module = mobileRequire("./src/storage/backend-config-store.js");
-
-  return {
-    module,
-    restore() {
-      if (previousManagedBaseUrlEnv === undefined) {
-        delete process.env.EXPO_PUBLIC_TRADEFLOW_MANAGED_BASE_URL;
-      } else {
-        process.env.EXPO_PUBLIC_TRADEFLOW_MANAGED_BASE_URL = previousManagedBaseUrlEnv;
-      }
+  Module._load = function loadMobileStub(request, parent, isMain) {
+    if (request === "react-native") {
+      return reactNativeStub;
     }
+
+    if (request === "@react-native-async-storage/async-storage") {
+      return {
+        async getItem(key) {
+          asyncStorageState.getCalls.push(key);
+          return asyncStorageState.value;
+        },
+        async setItem(key, value) {
+          asyncStorageState.setCalls.push([key, value]);
+          asyncStorageState.value = value;
+        }
+      };
+    }
+
+    return originalModuleLoad.call(this, request, parent, isMain);
   };
+
+  try {
+    const module = mobileRequire("./src/storage/backend-config-store.js");
+
+    return {
+      module,
+      restore() {
+        if (previousManagedBaseUrlEnv === undefined) {
+          delete process.env.EXPO_PUBLIC_TRADEFLOW_MANAGED_BASE_URL;
+        } else {
+          process.env.EXPO_PUBLIC_TRADEFLOW_MANAGED_BASE_URL = previousManagedBaseUrlEnv;
+        }
+      }
+    };
+  } finally {
+    restoreMobileSourceTranspiler();
+    Module._load = originalModuleLoad;
+  }
 }
 
 test("loadBackendConfig returns defaults when storage is empty", async () => {
