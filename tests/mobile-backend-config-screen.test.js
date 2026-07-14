@@ -131,6 +131,8 @@ Module._load = function loadMobileStub(request, parent, isMain) {
 const restoreMobileSourceTranspiler = installMobileSourceTranspiler();
 const { BackendConfigScreen } = mobileRequire("./src/screens/backend-config-screen.js");
 const {
+  BackendConfigDeploymentSection,
+  BackendConfigHeroCard,
   BackendConfigPricingSection,
   BackendConfigSessionSection
 } = mobileRequire("./src/screens/backend-config-components.js");
@@ -180,6 +182,15 @@ function findTextInputForPlaceholder(root, placeholder) {
   );
   assert.ok(matches.length > 0, `Expected to find text input with placeholder "${placeholder}"`);
   return matches[0];
+}
+
+function exercisePressableStyles(root) {
+  for (const node of root.findAll(
+    (candidate) => candidate.type === Pressable && typeof candidate.props?.style === "function"
+  )) {
+    node.props.style({ pressed: false });
+    node.props.style({ pressed: true });
+  }
 }
 
 function fireHardwareBackPress() {
@@ -596,6 +607,169 @@ test("backend config screen exercises advanced deployment controls and presets",
     findTextNode(renderer.root, "Show advanced setup");
   } finally {
     if (renderer) {
+      await act(async () => {
+        renderer.unmount();
+      });
+    }
+  }
+});
+
+test("backend config components render hero, session, pricing, and deployment states", async () => {
+  let heroRenderer;
+  let sessionRenderer;
+  let pricingRenderer;
+  let managedRenderer;
+  let customRenderer;
+
+  try {
+    await act(async () => {
+      heroRenderer = TestRenderer.create(React.createElement(BackendConfigHeroCard));
+    });
+    findTextNode(heroRenderer.root, "tradeflow");
+    findTextNode(heroRenderer.root, "App Setup");
+    findTextNode(heroRenderer.root, "Enter your company access code to connect.");
+
+    await act(async () => {
+      sessionRenderer = TestRenderer.create(
+        React.createElement(BackendConfigSessionSection, {
+          authToken: "invite-code-123",
+          saving: false,
+          hasSession: true,
+          signingIn: false,
+          signInStatus: { state: "success", message: "Signed in.", validatedKey: "" },
+          canRunSignIn: true,
+          canRunSignOut: true,
+          onAuthTokenChange: () => {},
+          onSignInPress: () => {},
+          onSignOutPress: () => {}
+        })
+      );
+    });
+    findTextNode(sessionRenderer.root, "Session status: Active");
+    findTextNode(sessionRenderer.root, "Signed in.");
+    findPressableForText(sessionRenderer.root, "Sign Out");
+
+    await act(async () => {
+      sessionRenderer.update(
+        React.createElement(BackendConfigSessionSection, {
+          authToken: "invite-code-123",
+          saving: false,
+          hasSession: false,
+          signingIn: true,
+          signInStatus: { state: "error", message: "Bad access code.", validatedKey: "" },
+          canRunSignIn: false,
+          canRunSignOut: false,
+          onAuthTokenChange: () => {},
+          onSignInPress: () => {},
+          onSignOutPress: () => {}
+        })
+      );
+    });
+    findTextNode(sessionRenderer.root, "Session status: Not signed in");
+    findTextNode(sessionRenderer.root, "Joining...");
+    findTextNode(sessionRenderer.root, "Bad access code.");
+
+    await act(async () => {
+      pricingRenderer = TestRenderer.create(
+        React.createElement(BackendConfigPricingSection, {
+          defaultLaborRate: "142.5",
+          defaultLaborRateAmount: 142.5,
+          saving: false,
+          onDefaultLaborRateChange: () => {}
+        })
+      );
+    });
+    findTextNode(pricingRenderer.root, "Saved default");
+    findTextNode(pricingRenderer.root, "$142.50/hr");
+    findTextNode(pricingRenderer.root, "Organization Default Labor Rate");
+
+    await act(async () => {
+      managedRenderer = TestRenderer.create(
+        React.createElement(BackendConfigDeploymentSection, {
+          deploymentProfile: "managed",
+          adminMode: false,
+          showSaveButton: false,
+          saving: false,
+          hasSession: false,
+          allowCustomLocalDev: false,
+          customBaseUrl: "http://localhost:4180",
+          customOrgId: "org-demo",
+          managedBaseUrl: "http://localhost:4180",
+          managedOrgId: "org-demo",
+          validationError: "",
+          connectionStatus: { state: "checking", message: "", validatedKey: "" },
+          canRunConnectionCheck: true,
+          canSave: false,
+          saveHint: "",
+          onToggleAdminMode: () => {},
+          onSetManagedProfile: () => {},
+          onSetCustomProfile: () => {},
+          onCustomBaseUrlChange: () => {},
+          onCustomOrgIdChange: () => {},
+          onToggleLocalDev: () => {},
+          onUseEmulatorPreset: () => {},
+          onUseLocalhostPreset: () => {},
+          onRunConnectionCheck: () => {},
+          canRunClearWorkspace: false,
+          clearingWorkspace: false,
+          onClearWorkspacePress: () => {},
+          onSavePress: () => {}
+        })
+      );
+    });
+    findTextNode(managedRenderer.root, "Managed Server");
+    findTextNode(managedRenderer.root, "Managed Workspace");
+    findTextNode(managedRenderer.root, "Checking...");
+    assert.equal(managedRenderer.root.findAll((node) => node.type === Pressable && getTextContent(node) === "Save and Continue").length, 0);
+
+    await act(async () => {
+      customRenderer = TestRenderer.create(
+        React.createElement(BackendConfigDeploymentSection, {
+          deploymentProfile: "enterprise_custom",
+          adminMode: false,
+          showSaveButton: true,
+          saving: false,
+          hasSession: true,
+          allowCustomLocalDev: false,
+          customBaseUrl: "https://api.tradeflow.example",
+          customOrgId: "org-advanced",
+          managedBaseUrl: "http://localhost:4180",
+          managedOrgId: "org-demo",
+          validationError: "Custom server address failed validation.",
+          connectionStatus: { state: "error", message: "Connection failed.", validatedKey: "" },
+          canRunConnectionCheck: true,
+          canSave: true,
+          saveHint: "Save after the connection check succeeds.",
+          onToggleAdminMode: () => {},
+          onSetManagedProfile: () => {},
+          onSetCustomProfile: () => {},
+          onCustomBaseUrlChange: () => {},
+          onCustomOrgIdChange: () => {},
+          onToggleLocalDev: () => {},
+          onUseEmulatorPreset: () => {},
+          onUseLocalhostPreset: () => {},
+          onRunConnectionCheck: () => {},
+          canRunClearWorkspace: true,
+          clearingWorkspace: false,
+          onClearWorkspacePress: () => {},
+          onSavePress: () => {}
+        })
+      );
+    });
+    exercisePressableStyles(heroRenderer.root);
+    exercisePressableStyles(sessionRenderer.root);
+    exercisePressableStyles(pricingRenderer.root);
+    exercisePressableStyles(managedRenderer.root);
+    exercisePressableStyles(customRenderer.root);
+    findTextNode(customRenderer.root, "Admin mode is required to edit enterprise custom endpoints.");
+    findTextNode(customRenderer.root, "Custom server address failed validation.");
+    findTextNode(customRenderer.root, "Connection failed.");
+    findTextNode(customRenderer.root, "Reset to Emulator Setup");
+    findTextNode(customRenderer.root, "Retry Connection Check");
+    findTextNode(customRenderer.root, "Clear Workspace Data");
+    findTextNode(customRenderer.root, "Save and Continue");
+  } finally {
+    for (const renderer of [customRenderer, managedRenderer, pricingRenderer, sessionRenderer, heroRenderer].filter(Boolean)) {
       await act(async () => {
         renderer.unmount();
       });

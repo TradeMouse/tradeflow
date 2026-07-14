@@ -228,3 +228,45 @@ test("sent and signed-off estimates can be prepared as clean revisions", () => {
     true
   );
 });
+
+test("applyVoiceEditInstructions parses half quantities and strips blank saved items", () => {
+  const quantityUpdated = applyVoiceEditInstructions(
+    {
+      ...BASE_JOB,
+      lineItems: [
+        {
+          description: "",
+          quantity: "",
+          unitPrice: ""
+        },
+        {
+          description: "Inspection",
+          quantity: "1",
+          unitPrice: "95"
+        }
+      ]
+    },
+    "Add one and a half hours of diagnostic labor for 145."
+  );
+
+  assert.equal(quantityUpdated.lineItems.length, 2);
+  assert.deepEqual(quantityUpdated.lineItems[1], {
+    description: "diagnostic labor",
+    quantity: 1.5,
+    unitPrice: 145,
+    total: 217.5
+  });
+
+  const pricedUpdated = applyVoiceEditInstructions(
+    BASE_JOB,
+    "Add line item replacement parts at 35 x 2."
+  );
+
+  assert.equal(pricedUpdated.lineItems.length, 2);
+  assert.deepEqual(pricedUpdated.lineItems[1], {
+    description: "replacement parts",
+    quantity: 2,
+    unitPrice: 35,
+    total: 70
+  });
+});

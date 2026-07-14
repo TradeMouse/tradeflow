@@ -64,6 +64,21 @@ test("completeProductOnboarding records skipped completion", async () => {
   assert.equal(state.completedAt, "2026-06-26T20:05:00.000Z");
 });
 
+test("completeProductOnboarding uses the default clock when none is provided", async () => {
+  const storage = createMemoryStorage();
+  const before = Date.now();
+  const state = await completeProductOnboarding(storage);
+  const after = Date.now();
+
+  assert.equal(state.completed, true);
+  assert.equal(state.skipped, false);
+  assert.equal(state.version, PRODUCT_ONBOARDING_VERSION);
+  assert.equal(Number.isNaN(Date.parse(state.completedAt)), false);
+  assert.equal(new Date(state.completedAt).toISOString(), state.completedAt);
+  assert.equal(Date.parse(state.completedAt) >= before - 1000, true);
+  assert.equal(Date.parse(state.completedAt) <= after + 1000, true);
+});
+
 test("normalizeProductOnboardingState ignores stale incomplete metadata", () => {
   const state = normalizeProductOnboardingState({
     completed: false,

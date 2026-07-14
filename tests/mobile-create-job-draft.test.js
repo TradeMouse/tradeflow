@@ -257,3 +257,45 @@ test("buildCreateJobDraft sanitizes unknown trade/urgency and missing fields", (
     }
   ]);
 });
+
+test("buildCreateJobDraft falls back to hashed ids and template defaults", () => {
+  const draft = buildCreateJobDraft(
+    {
+      customerName: "   ",
+      tradeType: "plumbing",
+      urgency: "low",
+      scopeNotes: "",
+      customerPhone: "",
+      customerAddress: ""
+    },
+    {
+      nowIso: FIXED_NOW_ISO,
+      generateId: () => "   ",
+      defaultLaborRate: "not-a-number"
+    }
+  );
+
+  assert.match(draft.id, /^mobile-draft-/);
+  assert.equal(draft.customer.name, "New Customer");
+  assert.equal(draft.tradeType, "plumbing");
+  assert.equal(draft.laborRate, 125);
+  assert.equal(draft.summary, "Urgency: Low");
+  assert.equal(
+    draft.recommendedFollowUp,
+    "Confirm schedule window in the next 1-2 business days."
+  );
+  assert.deepEqual(draft.lineItems, [
+    {
+      description: "Plumbing diagnostic and repair labor",
+      quantity: 1,
+      unitPrice: 125,
+      total: 125
+    },
+    {
+      description: "Common fittings and consumables allowance",
+      quantity: 1,
+      unitPrice: 35,
+      total: 35
+    }
+  ]);
+});
