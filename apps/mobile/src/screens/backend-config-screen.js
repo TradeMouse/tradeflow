@@ -437,6 +437,7 @@ export function BackendConfigScreen({
         <View style={styles.advancedTopBar}>
           <Pressable
             accessibilityRole="button"
+            accessibilityLabel="Back to core settings"
             hitSlop={8}
             onPress={returnToCoreSettings}
             style={({ pressed }) => [
@@ -455,7 +456,7 @@ export function BackendConfigScreen({
         </View>
 
         <ScrollView
-          style={styles.formPanel}
+          style={[styles.formPanel, styles.advancedFormPanel]}
           contentContainerStyle={styles.formPanelContent}
           keyboardShouldPersistTaps="always"
           keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
@@ -581,6 +582,9 @@ const styles = StyleSheet.create({
   advancedScreen: {
     justifyContent: "flex-start"
   },
+  advancedFormPanel: {
+    flex: 1
+  },
   heroCard: {
     backgroundColor: COLORS.sidebar,
     borderRadius: 8,
@@ -697,21 +701,30 @@ const styles = StyleSheet.create({
     marginBottom: 12
   },
   advancedBackButton: {
-    alignSelf: "flex-start",
+    alignSelf: "stretch",
     borderRadius: 8,
     borderWidth: 1,
     borderColor: COLORS.line,
     backgroundColor: COLORS.accentWash,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
+    justifyContent: "center",
+    minHeight: 44,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
     marginBottom: 6
   },
   advancedBackButtonText: {
     color: COLORS.accentDark,
-    fontWeight: "700"
+    fontWeight: "700",
+    textAlign: "center"
   },
   advancedTopBar: {
-    marginBottom: 10
+    backgroundColor: COLORS.wash,
+    borderRadius: 8,
+    elevation: 1,
+    marginBottom: 10,
+    padding: 12,
+    position: "relative",
+    zIndex: 1
   },
   label: {
     color: COLORS.ink,

@@ -329,6 +329,8 @@ test("backend config screen keeps the advanced back button active while saving",
 
     const backButton = findPressableForText(renderer.root, "Back to core settings");
     assert.notEqual(backButton.props.disabled, true);
+    assert.equal(backButton.props.accessibilityRole, "button");
+    assert.equal(backButton.props.accessibilityLabel, "Back to core settings");
 
     await act(async () => {
       backButton.props.onPress();

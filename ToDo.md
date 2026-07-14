@@ -1,0 +1,37 @@
+# Tradeflow ToDo
+
+## Bootstrap Log
+
+- 2026-07-14 00:18:26 -07:00: Reloaded `AGENTS.md`, `AGENT.md`, and all specialist instruction files under `agents/`: `coder`, `researcher`, `security`, `tester`, `reviewer`, `documenter`.
+- Discovered agent structure: `agents/coder/`, `agents/documenter/`, `agents/researcher/`, `agents/reviewer/`, `agents/security/`, `agents/tester/`.
+- Note: `.agents/` exists at the repo root but is empty.
+- Git bootstrap snapshot: branch `main` tracking `origin/main`; pre-existing working tree changes were present in `.gitignore` and `AGENT.md`.
+
+## Active Work
+
+### T-001 - Make Advanced Settings Back Button Reliably Tapable
+
+- Status: Review
+- Owner: coder
+- Objective: Fix the advanced settings back control so tapping the visible "Back to core settings" button always returns to the core settings screen in the mobile app.
+- Inputs: `apps/mobile/src/screens/backend-config-screen.js`, `apps/mobile/src/screens/backend-config-components.js`, `apps/mobile/App.js`
+- Acceptance Criteria: The advanced settings screen has a reliable back action on-device; the control remains active while saving and under keyboard/scroll layout pressure; related tests continue to pass.
+- Notes: Hardened the advanced settings header so the back control is full-width, has a larger touch target, and sits above the scroll area. Added an accessibility label and kept the existing callback path intact.
+
+### T-002 - Verify Advanced Settings Back Flow
+
+- Status: Review
+- Owner: tester
+- Objective: Reproduce and verify the advanced settings back flow after the fix.
+- Inputs: `tests/mobile-backend-config-screen.test.js`
+- Acceptance Criteria: Focused backend-config tests pass; if a live interaction issue remains, identify the exact condition or regression.
+- Notes: Focused backend-config tests passed after the layout hardening. Added an assertion that the back control keeps button semantics and the explicit label.
+
+### T-003 - Review Advanced Settings Fix
+
+- Status: Review
+- Owner: reviewer
+- Objective: Review the back-button fix for regressions, layout risk, and completeness.
+- Inputs: Updated mobile backend config screen, tests, and any supporting files.
+- Acceptance Criteria: The fix is ready for user-facing handoff or the remaining gap is clearly identified.
+- Notes: Manual diff review completed after the layout hardening and test run. No blocking issues found; the back control is now full-width with a larger touch target and sits above the scroll area.
