@@ -1283,6 +1283,76 @@ test("mobile client prefers session access token over static auth token", async 
   }
 });
 
+test("mobile client falls back to static auth token after cross-org rejection from session auth", async () => {
+  const requests = [];
+  const job = makeJob("job-mobile-cross-org-fallback");
+  const approvedJob = {
+    ...job,
+    status: "approved",
+    customerMessage: "Customer-ready estimate."
+  };
+
+  const client = createTradeflowClient({
+    baseUrl: "https://backend.test",
+    authToken: "token-mobile",
+    orgId: "org-mobile",
+    sessionAuth: {
+      accessToken: "session-token-mobile",
+      refreshToken: "refresh-token-mobile"
+    }
+  });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    requests.push({ url, init });
+
+    if (url.endsWith(`/api/jobs/${encodeURIComponent(job.id)}`) && init.method === "PUT") {
+      const authorization = init.headers.Authorization;
+      if (authorization === "Bearer session-token-mobile") {
+        return createJsonResponse(403, { error: "Cross-org access denied" });
+      }
+
+      if (authorization === "Bearer token-mobile") {
+        return createJsonResponse(200, { job: approvedJob });
+      }
+    }
+
+    if (url.endsWith(`/api/jobs/${encodeURIComponent(job.id)}/send`) && init.method === "POST") {
+      assert.equal(init.headers.Authorization, "Bearer token-mobile");
+      return createJsonResponse(200, {
+        job: approvedJob,
+        delivery: {
+          channel: "sms",
+          recipient: approvedJob.customer.phone,
+          message: approvedJob.customerMessage,
+          status: "sent",
+          attemptCount: 1,
+          attempts: []
+        },
+        idempotency: {
+          key: "server-key",
+          replayed: false
+        }
+      });
+    }
+
+    return createJsonResponse(404, { error: "Not found" });
+  };
+
+  try {
+    const response = await client.approveAndSend(job, approvedJob.customerMessage);
+    assert.equal(response.job?.status, "approved");
+    assert.equal(response.delivery?.status, "sent");
+
+    assert.equal(requests.length, 3);
+    assert.equal(requests[0].init.headers.Authorization, "Bearer session-token-mobile");
+    assert.equal(requests[1].init.headers.Authorization, "Bearer token-mobile");
+    assert.equal(requests[2].init.headers.Authorization, "Bearer token-mobile");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("mobile client signInWithAccessCode stores session and uses it on subsequent requests", async () => {
   const requests = [];
   const client = createTradeflowClient({
