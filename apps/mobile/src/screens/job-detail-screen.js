@@ -135,17 +135,18 @@ export function JobDetailScreen({
   const { width: windowWidth } = useWindowDimensions();
   const sectionPageCount = JOB_DETAIL_SECTIONS.length;
   const resolvedPageWidth = pagerWidth || Math.max(windowWidth - 32, 1);
+  const safeJob = useMemo(() => (job && typeof job === "object" ? job : {}), [job]);
 
   useEffect(() => {
-    setEditForm(createEditableJobFormWithLineItemKeys(job));
-  }, [job]);
+    setEditForm(createEditableJobFormWithLineItemKeys(safeJob));
+  }, [safeJob]);
 
   useEffect(() => {
     setActiveSectionIndex(0);
     if (pagerRef.current) {
       pagerRef.current.scrollTo({ x: 0, animated: false });
     }
-  }, [job?.id]);
+  }, [safeJob.id]);
 
   useEffect(() => {
     if (pagerRef.current) {
@@ -158,8 +159,8 @@ export function JobDetailScreen({
   }, [audioRecorder]);
 
   const editableJob = useMemo(
-    () => buildEditableJobUpdate(job, editForm),
-    [editForm, job]
+    () => buildEditableJobUpdate(safeJob, editForm),
+    [editForm, safeJob]
   );
 
   const total = useMemo(
@@ -170,9 +171,9 @@ export function JobDetailScreen({
   );
 
   const latestPhoto = useMemo(() => {
-    const photos = Array.isArray(job.photos) ? job.photos : [];
+    const photos = Array.isArray(safeJob.photos) ? safeJob.photos : [];
     return photos.length > 0 ? photos[photos.length - 1] : null;
-  }, [job.photos]);
+  }, [safeJob.photos]);
 
   const photoSource = useMemo(() => {
     const photoUrl = sanitizeString(latestPhoto?.url, "");
@@ -190,8 +191,8 @@ export function JobDetailScreen({
       : { uri: photoUrl };
   }, [latestPhoto?.url, mediaBaseUrl, mediaHeaders]);
 
-  const estimateRevisionCandidate = isEstimateRevisionCandidate(job);
-  const hasRevisionChanges = hasEstimateRevisionChanges(job, editableJob);
+  const estimateRevisionCandidate = isEstimateRevisionCandidate(safeJob);
+  const hasRevisionChanges = hasEstimateRevisionChanges(safeJob, editableJob);
   const estimateActionJob = estimateRevisionCandidate
     ? prepareEstimateRevision(editableJob)
     : editableJob;
@@ -199,12 +200,12 @@ export function JobDetailScreen({
   const canSend = canSendEstimate(estimateActionJob);
   const captureDisabled = approving || processingCapture || recordingBusy || captureBusy || savingJob;
   const deliveryMetadata = useMemo(
-    () => buildDeliveryMetadataView(job.delivery, job.customerSignOff, job.smsConsent),
-    [job.customerSignOff, job.delivery, job.smsConsent]
+    () => buildDeliveryMetadataView(safeJob.delivery, safeJob.customerSignOff, safeJob.smsConsent),
+    [safeJob.customerSignOff, safeJob.delivery, safeJob.smsConsent]
   );
   const needsSmsConsent = Boolean(
     sanitizeString(editableJob.customerPhone, "")
-    && sanitizeString(job.smsConsent?.status, "") !== "approved"
+    && sanitizeString(safeJob.smsConsent?.status, "") !== "approved"
   );
   const customerHistoryEntries = useMemo(
     () => buildCustomerHistoryEntries(jobs, editableJob),
@@ -214,13 +215,13 @@ export function JobDetailScreen({
     () => describeJobSchedule(editableJob),
     [editableJob]
   );
-  const hasDeliveryMetadata = Boolean(job.delivery && typeof job.delivery === "object");
+  const hasDeliveryMetadata = Boolean(safeJob.delivery && typeof safeJob.delivery === "object");
   const pendingQueueCount = Math.max(0, Number(queueStatus?.pendingCount || 0));
   const conflictQueueCount = Math.max(0, Number(queueStatus?.conflictCount || 0));
   const hasQueuedOperations = pendingQueueCount > 0 || conflictQueueCount > 0;
   const conflictErrorText = sanitizeString(queueStatus?.latestConflictError, "");
   const queueRetryHint = sanitizeString(queueStatus?.retryHint, "");
-  const successfulDelivery = hasSuccessfulDelivery(job);
+  const successfulDelivery = hasSuccessfulDelivery(safeJob);
   const jumpBarLayout = useMemo(() => {
     const availableWidth = Math.max(windowWidth - 64, 0);
     const tileWidth = Math.min(96, Math.max(80, Math.floor(availableWidth / 4)));
@@ -394,13 +395,13 @@ export function JobDetailScreen({
   }
 
   async function handleClearConflicts() {
-    if (!onClearJobConflicts || !job?.id) {
+    if (!onClearJobConflicts || !safeJob.id) {
       return;
     }
 
     setClearingJobConflicts(true);
     try {
-      const removedCount = await onClearJobConflicts(job.id);
+      const removedCount = await onClearJobConflicts(safeJob.id);
       if (removedCount > 0) {
         const label = removedCount === 1 ? "1 conflict" : `${removedCount} conflicts`;
         Alert.alert("Queue Updated", `Cleared ${label} for this job.`);
@@ -602,10 +603,10 @@ export function JobDetailScreen({
         showsVerticalScrollIndicator={false}
       >
         <JobDetailHeroPanel
-          customerTitle={editForm.customerName || (isPlaceholderCustomerName(job.customer?.name) ? "New customer" : "Customer")}
+          customerTitle={editForm.customerName || (isPlaceholderCustomerName(safeJob.customer?.name) ? "New customer" : "Customer")}
           tradeTypeLabel={editableJob.tradeType || "General service"}
           scheduleLabel={scheduleSummary.label}
-          statusLabel={toReadableStatus(job.status, job.delivery, job.smsConsent)}
+          statusLabel={toReadableStatus(safeJob.status, safeJob.delivery, safeJob.smsConsent)}
           laborRateLabel={`Labor rate $${Number(editableJob.laborRate || 0).toFixed(2)}/hr`}
           onBack={onBack}
           onRefresh={onRefresh}
@@ -629,7 +630,7 @@ export function JobDetailScreen({
           clearingJobConflicts={clearingJobConflicts}
           onClearConflicts={handleClearConflicts}
           onRetryOfflineQueue={onRetryOfflineQueue}
-          jobId={job.id}
+          jobId={safeJob.id}
         />
 
         <SectionJumpBar

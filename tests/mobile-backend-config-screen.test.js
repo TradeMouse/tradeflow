@@ -29,6 +29,8 @@ const transformModulesCommonjs = typeof transformModulesCommonjsModule === "func
 globalThis.__DEV__ = false;
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
+const hardwareBackHandlers = [];
+
 function createStubComponent(name) {
   function StubComponent(props) {
     return React.createElement(name, props);
@@ -38,13 +40,23 @@ function createStubComponent(name) {
   return StubComponent;
 }
 
-const reactNativeStub = Object.freeze({
+const reactNativeStub = {
   Alert: {
     alert() {}
   },
   BackHandler: {
-    addEventListener() {
-      return { remove() {} };
+    addEventListener(eventName, handler) {
+      if (eventName === "hardwareBackPress" && typeof handler === "function") {
+        hardwareBackHandlers.push(handler);
+      }
+      return {
+        remove() {
+          const index = hardwareBackHandlers.indexOf(handler);
+          if (index >= 0) {
+            hardwareBackHandlers.splice(index, 1);
+          }
+        }
+      };
     }
   },
   Keyboard: {
@@ -67,7 +79,7 @@ const reactNativeStub = Object.freeze({
   Text: createStubComponent("Text"),
   TextInput: createStubComponent("TextInput"),
   View: createStubComponent("View")
-});
+};
 
 function installMobileSourceTranspiler() {
   const originalJsExtension = Module._extensions[".js"];
@@ -170,6 +182,17 @@ function findTextInputForPlaceholder(root, placeholder) {
   return matches[0];
 }
 
+function fireHardwareBackPress() {
+  let handled = false;
+  for (const handler of [...hardwareBackHandlers].reverse()) {
+    handled = handler?.() === true || handled;
+    if (handled) {
+      return true;
+    }
+  }
+  return handled;
+}
+
 test("backend config screen keeps advanced settings reachable after sign-in", async () => {
   const onSignIn = async () => ({
     ok: true,
@@ -236,6 +259,119 @@ test("backend config screen keeps advanced settings reachable after sign-in", as
 
     findTextNode(renderer.root, "Show advanced setup");
   } finally {
+    if (renderer) {
+      await act(async () => {
+        renderer.unmount();
+      });
+    }
+  }
+});
+
+test("backend config screen keeps the advanced back button active while saving", async () => {
+  let renderer;
+  try {
+    await act(async () => {
+      renderer = TestRenderer.create(
+        React.createElement(BackendConfigScreen, {
+          initialConfig: {
+            authToken: "invite-code-123",
+            baseUrl: "https://backend.test",
+            orgId: "org-test",
+            deploymentProfile: "managed",
+            sessionAuth: null
+          },
+          saving: false,
+          clearingWorkspace: false,
+          onSave: async () => ({ ok: true }),
+          onValidateConnection: async () => ({ ok: true }),
+          onSignIn: async () => ({ ok: true }),
+          onSignOut: async () => ({ ok: true }),
+          onClearWorkspace: async () => ({ ok: true })
+        })
+      );
+    });
+
+    await act(async () => {
+      findPressableForText(renderer.root, "Show advanced setup").props.onPress();
+    });
+
+    await act(async () => {
+      renderer.update(
+        React.createElement(BackendConfigScreen, {
+          initialConfig: {
+            authToken: "invite-code-123",
+            baseUrl: "https://backend.test",
+            orgId: "org-test",
+            deploymentProfile: "managed",
+            sessionAuth: null
+          },
+          saving: true,
+          clearingWorkspace: false,
+          onSave: async () => ({ ok: true }),
+          onValidateConnection: async () => ({ ok: true }),
+          onSignIn: async () => ({ ok: true }),
+          onSignOut: async () => ({ ok: true }),
+          onClearWorkspace: async () => ({ ok: true })
+        })
+      );
+    });
+
+    const backButton = findPressableForText(renderer.root, "Back to core settings");
+    assert.notEqual(backButton.props.disabled, true);
+
+    await act(async () => {
+      backButton.props.onPress();
+    });
+
+    findTextNode(renderer.root, "Show advanced setup");
+  } finally {
+    if (renderer) {
+      await act(async () => {
+        renderer.unmount();
+      });
+    }
+  }
+});
+
+test("backend config screen returns to core settings from Android hardware back", async () => {
+  let renderer;
+  const previousPlatform = reactNativeStub.Platform.OS;
+  try {
+    reactNativeStub.Platform.OS = "android";
+
+    await act(async () => {
+      renderer = TestRenderer.create(
+        React.createElement(BackendConfigScreen, {
+          initialConfig: {
+            authToken: "invite-code-123",
+            baseUrl: "https://backend.test",
+            orgId: "org-test",
+            deploymentProfile: "managed",
+            sessionAuth: null
+          },
+          saving: false,
+          clearingWorkspace: false,
+          onSave: async () => ({ ok: true }),
+          onValidateConnection: async () => ({ ok: true }),
+          onSignIn: async () => ({ ok: true }),
+          onSignOut: async () => ({ ok: true }),
+          onClearWorkspace: async () => ({ ok: true })
+        })
+      );
+    });
+
+    await act(async () => {
+      findPressableForText(renderer.root, "Show advanced setup").props.onPress();
+    });
+
+    await act(async () => {
+      const handled = fireHardwareBackPress();
+      assert.equal(handled, true);
+    });
+
+    findTextNode(renderer.root, "Show advanced setup");
+  } finally {
+    reactNativeStub.Platform.OS = previousPlatform;
     if (renderer) {
       await act(async () => {
         renderer.unmount();

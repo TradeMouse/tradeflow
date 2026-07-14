@@ -7,6 +7,7 @@ import {
   Text,
   View
 } from "react-native";
+import { sanitizeString } from "../utils/sanitize.js";
 
 const COLORS = Object.freeze({
   wash: "#eef3ef",
