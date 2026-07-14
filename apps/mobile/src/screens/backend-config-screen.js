@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
+  Keyboard,
   KeyboardAvoidingView,
   Pressable,
   Platform,
@@ -403,6 +404,16 @@ export function BackendConfigScreen({
     }
   }
 
+  function openAdvancedSettings() {
+    Keyboard.dismiss?.();
+    setSettingsMode("advanced");
+  }
+
+  function returnToCoreSettings() {
+    Keyboard.dismiss?.();
+    setSettingsMode("main");
+  }
+
   if (isAdvancedMode) {
     return (
       <KeyboardAvoidingView
@@ -412,7 +423,7 @@ export function BackendConfigScreen({
         <View style={styles.advancedTopBar}>
           <Pressable
             disabled={saving}
-            onPress={() => setSettingsMode("main")}
+            onPress={returnToCoreSettings}
             style={({ pressed }) => [
               styles.advancedBackButton,
               saving && styles.buttonDisabled,
@@ -480,8 +491,29 @@ export function BackendConfigScreen({
       <ScrollView
         style={styles.formPanel}
         contentContainerStyle={styles.formPanelContent}
-        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+        keyboardShouldPersistTaps="always"
       >
+        <View style={styles.advancedEntrySection}>
+          <Pressable
+            disabled={saving || signingIn || clearingWorkspace}
+            onPress={openAdvancedSettings}
+            style={({ pressed }) => [
+              styles.advancedDisclosureButton,
+              (saving || signingIn || clearingWorkspace) && styles.buttonDisabled,
+              pressed && styles.buttonPressed
+            ]}
+          >
+            <View style={styles.advancedDisclosureCopyWrap}>
+              <Text style={styles.advancedDisclosureButtonText}>Show advanced setup</Text>
+              <Text style={styles.advancedDisclosureButtonCopy}>
+                Deployment profile, connection checks, and workspace reset.
+              </Text>
+            </View>
+            <Text style={styles.advancedDisclosureState}>Open</Text>
+          </Pressable>
+        </View>
+
         <BackendConfigSessionSection
           authToken={authToken}
           saving={saving}
@@ -501,28 +533,6 @@ export function BackendConfigScreen({
           saving={saving}
           onDefaultLaborRateChange={setDefaultLaborRate}
         />
-
-        <Text style={styles.advancedDisclosureCopy}>
-          Advanced deployment stays on a separate screen so the core settings stay compact.
-        </Text>
-
-        <Pressable
-          disabled={saving || signingIn || clearingWorkspace}
-          onPress={() => setSettingsMode("advanced")}
-          style={({ pressed }) => [
-            styles.advancedDisclosureButton,
-            (saving || signingIn || clearingWorkspace) && styles.buttonDisabled,
-            pressed && styles.buttonPressed
-          ]}
-        >
-          <View style={styles.advancedDisclosureCopyWrap}>
-            <Text style={styles.advancedDisclosureButtonText}>Show advanced setup</Text>
-            <Text style={styles.advancedDisclosureButtonCopy}>
-              Deployment profile, connection checks, and workspace reset.
-            </Text>
-          </View>
-          <Text style={styles.advancedDisclosureState}>Open</Text>
-        </Pressable>
 
         {validationError ? (
           <View style={styles.warningBanner}>
@@ -618,11 +628,8 @@ const styles = StyleSheet.create({
     padding: 12,
     paddingBottom: 18
   },
-  advancedDisclosureCopy: {
-    color: COLORS.muted,
-    lineHeight: 18,
-    marginTop: 12,
-    marginBottom: 8
+  advancedEntrySection: {
+    marginBottom: 10
   },
   advancedDisclosureButton: {
     borderRadius: 8,

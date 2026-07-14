@@ -192,6 +192,7 @@ export function BackendConfigDeploymentSection({
   onUseLocalhostPreset,
   onRunConnectionCheck,
   canRunClearWorkspace,
+  clearingWorkspace,
   onClearWorkspacePress,
   onSavePress
 }) {
