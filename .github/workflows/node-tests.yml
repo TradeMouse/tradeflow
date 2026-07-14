@@ -83,6 +83,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Install mobile workspace dependencies for contract tests
+        run: npm ci --prefix apps/mobile
+
       - name: Run mobile contract suite
         run: npm run test:mobile
 
