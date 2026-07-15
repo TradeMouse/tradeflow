@@ -677,7 +677,15 @@ export function createJobSendRouteSupport({
       });
     }
 
-    return currentDeliveryPipeline.send(request);
+    return currentDeliveryPipeline.send(request).catch((error) => ({
+      ok: false,
+      provider: request.channel === "sms" ? "twilio" : request.channel === "email" ? "resend" : "simulated",
+      channel: request.channel,
+      statusCode: 503,
+      error: sanitizeString(error?.message, 512) || "Delivery send failed",
+      providerStatus: "exception",
+      providerMessageId: ""
+    }));
   }
 
   function normalizePhoneNumber(value) {

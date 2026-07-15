@@ -53,3 +53,21 @@
 - Inputs: `AGENT.md`, `package.json`, `package-lock.json`, `apps/mobile/package.json`, `apps/mobile/app.json`
 - Acceptance Criteria: Release policy explicitly requires version bumps, root and mobile version metadata stay in sync, and the mobile Android/iOS release counters are incremented.
 - Notes: Updated the release/versioning rule in `AGENT.md`, bumped root package version to `0.1.38`, mobile package/app version to `0.2.40`, Android `versionCode` to `42`, and iOS `buildNumber` to `37`.
+
+### T-006 - Trace Send Auth Permission Failure
+
+- Status: In Progress
+- Owner: ENGINEER
+- Objective: Determine why the approved-job send flow still returns account-permissions failures in the live app even when `dev-local-token` and `org-demo` are configured.
+- Inputs: `apps/backend/src/auth.js`, `apps/backend/src/routes/job-send.js`, `apps/mobile/src/api/tradeflow-client.js`, `apps/mobile/src/ui/user-facing-error.js`, `deploy/vps-caddy/docker-compose.yml`, `docs/BACKEND_HOSTING_VPS_CADDY.md`
+- Acceptance Criteria: Identify whether the failure comes from runtime env wiring, stale session state, org mismatch, or a real backend auth regression; keep the working-tree evidence-backed.
+- Notes: Focused root and integration tests pass with the checked-in auth map. Current evidence points to runtime deployment config or stale session state rather than a code-path regression. Live VM env still needs confirmation.
+
+### T-007 - Keep Multi-Target Send Running After One Target Throws
+
+- Status: Done
+- Owner: coder
+- Objective: Prevent one delivery target exception from aborting the remaining email/SMS targets in `POST /api/jobs/:id/send`.
+- Inputs: `apps/backend/src/routes/job-send.js`, `tests/backend-job-send-route.test.js`
+- Acceptance Criteria: The send route records the thrown target as failed, continues to later targets, and returns a partial-success response when at least one target succeeds.
+- Notes: Added a focused regression test that exercises an SMS throw followed by a successful email target. The route helper now converts per-target send exceptions into failed target results instead of aborting the loop. Verified with the backend send and delivery pipeline test slice. Version metadata bumped to `0.1.39` / `0.2.41` with mobile `versionCode` `43` and iOS `buildNumber` `38`.
