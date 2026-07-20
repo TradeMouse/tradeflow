@@ -92,9 +92,9 @@
 
 ### T-010 - Align Twilio Campaign Submission Copy
 
-- Status: In Progress
+- Status: Done
 - Owner: ENGINEER
 - Objective: Align the public SMS consent, privacy, and campaign terms pages with a fresh Twilio campaign submission after the old Proxy campaign is deleted.
 - Inputs: `apps/web/sms-consent.html`, `apps/web/privacy.html`, `apps/web/campaign-terms.html`, `apps/web/data-retention.html`, `docs/TWILIO_CAMPAIGN_REGISTRATION.md`
 - Acceptance Criteria: Public-facing legal pages clearly describe the Customer Care use case, public web opt-in flow, first-message-after-consent behavior, and Twilio-required disclosures; a paste-ready submission note exists in `docs/`.
-- Notes: Initial pass will mirror the current first-time consent flow and make the no-sharing, frequency, rates, help, and opt-out language explicit for Twilio review.
+- Notes: Added explicit Customer Care, CTA, message flow, no-sharing, frequency, rates, help, and opt-out language across the public pages and created `docs/TWILIO_CAMPAIGN_REGISTRATION.md` for paste-ready submission copy. Verified with `git diff --check`, committed as `3eb51a8`, and pushed to `origin/main`.
