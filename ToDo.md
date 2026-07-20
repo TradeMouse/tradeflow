@@ -56,12 +56,12 @@
 
 ### T-006 - Trace Send Auth Permission Failure
 
-- Status: In Progress
+- Status: Done
 - Owner: ENGINEER
 - Objective: Determine why the approved-job send flow still returns account-permissions failures in the live app even when `dev-local-token` and `org-demo` are configured.
 - Inputs: `apps/backend/src/auth.js`, `apps/backend/src/routes/job-send.js`, `apps/mobile/src/api/tradeflow-client.js`, `apps/mobile/src/ui/user-facing-error.js`, `deploy/vps-caddy/docker-compose.yml`, `docs/BACKEND_HOSTING_VPS_CADDY.md`
 - Acceptance Criteria: Identify whether the failure comes from runtime env wiring, stale session state, org mismatch, or a real backend auth regression; keep the working-tree evidence-backed.
-- Notes: Focused root and integration tests pass with the checked-in auth map. Current evidence points to runtime deployment config or stale session state rather than a code-path regression. Live VM env still needs confirmation.
+- Notes: Diagnosed the failure as stale session auth precedence in the mobile client. The app prefers session access tokens first and only falls back to the static token on the narrow cross-org retry path, so a stale or expired session can still surface as the approved-send account-permissions message. The deployed VPS/Caddy backend reads `deploy/vps-caddy/.env`, not `apps/backend/.env`.
 
 ### T-007 - Keep Multi-Target Send Running After One Target Throws
 
@@ -71,3 +71,30 @@
 - Inputs: `apps/backend/src/routes/job-send.js`, `tests/backend-job-send-route.test.js`
 - Acceptance Criteria: The send route records the thrown target as failed, continues to later targets, and returns a partial-success response when at least one target succeeds.
 - Notes: Added a focused regression test that exercises an SMS throw followed by a successful email target. The route helper now converts per-target send exceptions into failed target results instead of aborting the loop. Verified with the backend send and delivery pipeline test slice. Version metadata bumped to `0.1.39` / `0.2.41` with mobile `versionCode` `43` and iOS `buildNumber` `38`.
+
+### T-008 - Trace Send Permission Error Paths
+
+- Status: Done
+- Owner: security
+- Objective: Trace every `401`/`403` source in the approve-send flow and confirm whether the mobile app is masking a backend auth failure as an account-permissions error.
+- Inputs: `apps/backend/src/auth.js`, `apps/backend/src/routes/job-send.js`, `apps/mobile/src/api/tradeflow-client.js`, `apps/mobile/src/ui/user-facing-error.js`
+- Acceptance Criteria: Identify the exact failure mode that maps to the observed account-permissions message and document whether it is auth, org scope, provider rejection, or UI translation.
+- Notes: Confirmed the approved-send account-permissions message is emitted whenever `approveAndSend()` wraps a send-phase `401`/`403` with `approvedJob` attached. The client does not distinguish stale session failure from org scope or provider rejection in that path.
+
+### T-009 - Verify Deployed Backend Env Source
+
+- Status: Done
+- Owner: researcher
+- Objective: Confirm which env file controls the deployed backend on VPS/Caddy and whether `apps/backend/.env` is only a local convenience file.
+- Inputs: `deploy/vps-caddy/docker-compose.yml`, `deploy/vps-caddy/deploy-on-vm.sh`, `docs/BACKEND_HOSTING_VPS_CADDY.md`, `apps/backend/.env.example`
+- Acceptance Criteria: Report the runtime env source of truth, the expected auth token location, and any mismatch between local and deployed configuration.
+- Notes: Verified that the deployed VPS/Caddy path uses `deploy/vps-caddy/.env` via the compose file and deploy script. `apps/backend/.env` is not part of the VPS/Caddy runtime path.
+
+### T-010 - Align Twilio Campaign Submission Copy
+
+- Status: In Progress
+- Owner: ENGINEER
+- Objective: Align the public SMS consent, privacy, and campaign terms pages with a fresh Twilio campaign submission after the old Proxy campaign is deleted.
+- Inputs: `apps/web/sms-consent.html`, `apps/web/privacy.html`, `apps/web/campaign-terms.html`, `apps/web/data-retention.html`, `docs/TWILIO_CAMPAIGN_REGISTRATION.md`
+- Acceptance Criteria: Public-facing legal pages clearly describe the Customer Care use case, public web opt-in flow, first-message-after-consent behavior, and Twilio-required disclosures; a paste-ready submission note exists in `docs/`.
+- Notes: Initial pass will mirror the current first-time consent flow and make the no-sharing, frequency, rates, help, and opt-out language explicit for Twilio review.
