@@ -11,9 +11,11 @@ Reason: the campaign is for estimate delivery, scheduling, customer sign-off, ac
 ## Public URLs
 
 - SMS consent page: `https://trademouse.github.io/tradeflow/sms-consent`
-- Privacy policy: `https://trademouse.github.io/tradeflow/privacy`
-- Terms and conditions: `https://trademouse.github.io/tradeflow/campaign-terms`
+- PrivacyPolicyUrl: `https://trademouse.github.io/tradeflow/privacy`
+- TermsAndConditionsUrl: `https://trademouse.github.io/tradeflow/campaign-terms`
 - Data retention policy: `https://trademouse.github.io/tradeflow/data-retention`
+
+Use only one privacy policy URL in the campaign submission. Do not submit `privacy.html` and `/privacy` as separate policy targets, and do not point the campaign to any other privacy policy page.
 
 ## Paste-ready campaign description
 
@@ -21,7 +23,7 @@ TradeFlow LLC sends customer care text messages to customers who request or appr
 
 ## Paste-ready message flow
 
-Customers reach the public SMS consent page at `https://trademouse.github.io/tradeflow/sms-consent` from TradeFlow or another customer-facing link. They enter their name, mobile number, and estimate or job reference, review the linked Privacy Policy and Terms and Conditions, and check the consent box. TradeFlow records the consent and only then sends the first estimate or service-related SMS for that specific request. Message frequency varies, message and data rates may apply, and the page includes STOP and HELP instructions. TradeFlow does not use SMS keyword opt-in for this campaign.
+Customers reach the public SMS consent page at `https://trademouse.github.io/tradeflow/sms-consent` from TradeFlow or another customer-facing link. They enter their name, mobile number, and estimate or job reference, review the linked Privacy Policy at `https://trademouse.github.io/tradeflow/privacy` and Terms and Conditions at `https://trademouse.github.io/tradeflow/campaign-terms`, and check the consent box. TradeFlow records the consent and only then sends the first estimate or service-related SMS for that specific request. Message frequency varies, message and data rates may apply, and the page includes STOP and HELP instructions. TradeFlow does not use SMS keyword opt-in for this campaign.
 
 ## CTA / opt-in details
 
@@ -46,9 +48,23 @@ If you use Twilio defaults for HELP and STOP, leave those fields blank in the su
 - `TradeFlow LLC: Your estimate for [customer name] is ready. Review line items and sign off here: [link]. Reply STOP to opt out.`
 - `TradeFlow LLC: Your service appointment for [customer name] is scheduled for [date/time]. Questions? Reply HELP or email support@tradeflow-llc.com. Reply STOP to opt out.`
 
+## Privacy policy language to keep on the public site
+
+Keep the privacy page aligned with the exact non-sharing language Twilio expects:
+
+`We do not share, sell, or otherwise provide your mobile phone number or messaging consent information to any third parties or affiliates for marketing or promotional purposes.`
+
+The same policy should also include:
+
+- what customer data is collected
+- how that data is used for messaging
+- the message frequency disclosure
+- the statement that message and data rates may apply
+
 ## Submission checklist
 
 - Use `CUSTOMER_CARE`, not the old Proxy campaign.
+- Set both `PrivacyPolicyUrl` and `TermsAndConditionsUrl` in the campaign registration request.
 - Keep the privacy and terms URLs public and accessible.
 - Make sure the public consent page shows the unchecked consent box, message frequency disclosure, rates disclosure, and STOP/HELP language.
 - Keep the first SMS after consent, not before it.

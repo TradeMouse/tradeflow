@@ -98,3 +98,12 @@
 - Inputs: `apps/web/sms-consent.html`, `apps/web/privacy.html`, `apps/web/campaign-terms.html`, `apps/web/data-retention.html`, `docs/TWILIO_CAMPAIGN_REGISTRATION.md`
 - Acceptance Criteria: Public-facing legal pages clearly describe the Customer Care use case, public web opt-in flow, first-message-after-consent behavior, and Twilio-required disclosures; a paste-ready submission note exists in `docs/`.
 - Notes: Added explicit Customer Care, CTA, message flow, no-sharing, frequency, rates, help, and opt-out language across the public pages and created `docs/TWILIO_CAMPAIGN_REGISTRATION.md` for paste-ready submission copy. Verified with `git diff --check`, committed as `3eb51a8`, and pushed to `origin/main`.
+
+### T-011 - Fix Twilio 30908 Privacy Policy Rejection
+
+- Status: Done
+- Owner: ENGINEER
+- Objective: Remove ambiguity from the public TradeFlow SMS privacy policy and campaign registration copy so Twilio can verify one compliant policy URL for the new campaign submission.
+- Inputs: `apps/web/privacy.html`, `apps/web/campaign-terms.html`, `apps/web/sms-consent.html`, `docs/TWILIO_CAMPAIGN_REGISTRATION.md`
+- Acceptance Criteria: The public pages and registration note use one canonical `PrivacyPolicyUrl`, one canonical `TermsAndConditionsUrl`, explicit non-sharing language, and an opt-in flow description that matches the website-based consent path Twilio reviews.
+- Notes: Twilio rejected the campaign with 30908, citing missing `PrivacyPolicyUrl`, possible multiple/privacy-policy conflicts, and missing explicit verification of the public policy. Updated the live site language and the registration note together, verified the public URLs return HTTP 200, and removed ambiguity by naming the exact `PrivacyPolicyUrl` and `TermsAndConditionsUrl` values.
