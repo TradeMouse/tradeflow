@@ -35,29 +35,31 @@ async function bootstrap() {
   const params = new URLSearchParams(window.location.search);
   const token = sanitizeString(params.get("token"));
   const rawApi = sanitizeString(params.get("api"));
-
-  if (!token) {
-    showBanner("", "neutral");
-    hideSuccess();
-    elements.consentForm.classList.add("hidden");
-    showError("Missing token query parameter.");
-    return;
-  }
+  state.apiUrl = resolveApiUrl(rawApi || "/api/sms-consents");
 
   try {
-    state.token = token;
-    state.apiUrl = resolveApiUrl(rawApi || "/api/sms-consents");
+    if (token) {
+      state.token = token;
+      const payload = await fetchJson(buildRequestUrl(state.apiUrl, state.token), {
+        method: "GET"
+      });
+      state.smsConsent = normalizeSmsConsentPayload(payload);
+      renderLoadedState(state.smsConsent);
+      return;
+    }
 
-    const payload = await fetchJson(buildRequestUrl(state.apiUrl, state.token), {
+    const payload = await fetchJson(buildPublicIssueUrl(state.apiUrl), {
       method: "GET"
     });
+    state.token = sanitizeString(payload?.token);
+    if (!state.token) {
+      throw new Error("Unable to start a public consent session.");
+    }
     state.smsConsent = normalizeSmsConsentPayload(payload);
-
     renderLoadedState(state.smsConsent);
   } catch (error) {
     hideSuccess();
-    showBanner("", "neutral");
-    elements.consentForm.classList.add("hidden");
+    elements.consentForm.classList.remove("hidden");
     showError(resolveErrorMessage(error));
   }
 }
@@ -65,8 +67,8 @@ async function bootstrap() {
 async function handleSubmit(event) {
   event.preventDefault();
 
-  if (!state.apiUrl || !state.token) {
-    showBanner("Missing consent token.", "error");
+  if (!state.apiUrl) {
+    showBanner("Missing consent endpoint.", "error");
     return;
   }
 
@@ -85,6 +87,11 @@ async function handleSubmit(event) {
 
   if (!payload.approvedByName || !payload.mobile || !elements.consentCheckbox.checked) {
     showBanner("Complete the form and confirm consent before submitting.", "error");
+    return;
+  }
+
+  if (!state.token) {
+    showBanner("Consent session is not ready. Reload the page and try again.", "error");
     return;
   }
 
@@ -132,10 +139,14 @@ async function handleSubmit(event) {
 
 function renderLoadedState(smsConsent) {
   elements.consentForm.classList.remove("hidden");
-  syncSubmitState();
-
   if (!smsConsent) {
+    showBanner("Enter your name and mobile number to opt in.", "neutral");
+    syncSubmitState();
     return;
+  }
+
+  if (smsConsent.requestedPhone) {
+    elements.mobileNumber.value = smsConsent.requestedPhone;
   }
 
   if (smsConsent.status === "approved") {
@@ -148,6 +159,8 @@ function renderLoadedState(smsConsent) {
   } else {
     showBanner("Review the consent terms before submitting.", "neutral");
   }
+
+  syncSubmitState();
 }
 
 function showLoadedStateForApproval() {
@@ -176,6 +189,10 @@ function showBanner(message, tone = "good") {
   elements.statusBanner.textContent = text;
   elements.statusBanner.dataset.tone = tone;
   elements.statusBanner.classList.toggle("hidden", !text);
+}
+
+function showError(message) {
+  showBanner(message, "error");
 }
 
 function showSuccess(message) {
@@ -245,7 +262,17 @@ function normalizeSmsConsentPayload(payload) {
 
 function buildRequestUrl(apiUrl, token) {
   const requestUrl = new URL(apiUrl.toString());
-  requestUrl.searchParams.set("token", token);
+  if (token) {
+    requestUrl.searchParams.set("token", token);
+  }
+  return requestUrl;
+}
+
+function buildPublicIssueUrl(apiUrl) {
+  const requestUrl = new URL(apiUrl.toString());
+  requestUrl.hash = "";
+  requestUrl.search = "";
+  requestUrl.pathname = `${requestUrl.pathname.replace(/\/+$/, "")}/public`;
   return requestUrl;
 }
 

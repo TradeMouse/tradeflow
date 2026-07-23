@@ -13,6 +13,7 @@ import { createAuthSessionRouteSupport } from "./routes/auth-session.js";
 import { createPublicCustomerSignOffSupport } from "./routes/public-customer-signoff.js";
 import { createPublicSmsConsentSupport } from "./routes/public-sms-consent.js";
 import { JournalBackedJobStore } from "./storage/journal-backed-job-store.js";
+import { FileBackedSmsConsentRegistry } from "./storage/file-backed-sms-consent-registry.js";
 import { clone } from "../../../packages/core/src/json.js";
 import {
   authenticate,
@@ -104,12 +105,16 @@ const smsConsentTokenTtlMs = readDurationMs(
   604_800_000,
   { min: 1, max: 2_592_000_000 }
 );
+const publicSmsConsentOrgId = sanitizeString(process.env.TRADEFLOW_PUBLIC_SMS_CONSENT_ORG_ID, 128) || "";
 const encryptionKey = readEncryptionKey(process.env.TRADEFLOW_BACKEND_ENCRYPTION_KEY);
 const encryptionKeyRing = readEncryptionKeyRing(process.env.TRADEFLOW_BACKEND_ENCRYPTION_KEY_RING);
 const decryptionKeys = buildDecryptionKeys({ primaryKey: encryptionKey, keyRing: encryptionKeyRing });
 
 const port = readPort(process.env.TRADEFLOW_BACKEND_PORT ?? process.env.PORT);
 const dataFile = resolve(process.env.TRADEFLOW_BACKEND_DATA_FILE || DEFAULT_DATA_FILE);
+const smsConsentRegistryFile = resolve(
+  process.env.TRADEFLOW_BACKEND_SMS_CONSENT_FILE || `${dataFile}.sms-consents.json`
+);
 const mediaDirectory = resolve(process.env.TRADEFLOW_BACKEND_MEDIA_DIR || resolve(dirname(dataFile), "media"));
 const storageMode = readStorageMode(process.env.TRADEFLOW_BACKEND_STORAGE_MODE);
 const storageLogFile = resolve(
@@ -161,6 +166,9 @@ const providerRequestLimiter = createProviderRequestLimiter({
 });
 const observability = createBackendObservability({
   logLevel: process.env.TRADEFLOW_BACKEND_LOG_LEVEL || process.env.TRADEFLOW_LOG_LEVEL || "info"
+});
+const smsConsentRegistry = new FileBackedSmsConsentRegistry({
+  filePath: smsConsentRegistryFile
 });
 const providerRoutes = createProviderApiRouteSupport({
   authenticate,
@@ -228,6 +236,7 @@ const jobSendRoutes = createJobSendRouteSupport({
   sanitizeProviderMetricReason,
   normalizeDelivery,
   publicSmsConsent,
+  smsConsentRegistry,
   smsConsentPageBaseUrl,
   persistenceStrictMode,
   tokenMap,
@@ -425,6 +434,16 @@ const server = createServer(async (request, response) => {
         return;
       }
 
+      const smsConsentCleanup = await smsConsentRegistry.deleteByOrg(orgResolution.orgId);
+      if (!smsConsentCleanup.ok) {
+        observability.log("warn", "sms_consent_registry_purge_failed", {
+          requestId: requestContext.requestId,
+          orgId: orgResolution.orgId,
+          reason: sanitizeProviderMetricReason(smsConsentCleanup.error || "sms_consent_registry_purge_failed"),
+          statusCode: smsConsentCleanup.status
+        });
+      }
+
       const mediaCleanup = await mediaRoutes.purgeOrgMediaDirectory(orgResolution.orgId);
       if (!mediaCleanup.ok) {
         observability.log("warn", "org_media_purge_failed", {
@@ -440,6 +459,7 @@ const server = createServer(async (request, response) => {
         orgId: orgResolution.orgId,
         mode: isRetentionRoute ? "retention" : "purge",
         deletedCount: purgeResult.deletedCount || 0,
+        smsConsentsRemovedCount: smsConsentCleanup.deletedCount || 0,
         mediaRemovedCount: mediaCleanup.removedCount || 0,
         mediaPurged: Boolean(mediaCleanup.ok && mediaCleanup.purged),
         persistence: purgeResult.persistence
@@ -512,14 +532,26 @@ const server = createServer(async (request, response) => {
       });
       return;
     }
-    if (url.pathname === "/api/sms-consents") {
-      const token = sanitizeString(url.searchParams.get("token"), 256) || "";
-      if (!token) {
-        writeJson(response, 422, { error: "SMS consent token is required" });
+    if (url.pathname === "/api/sms-consents/public") {
+      if (request.method !== "GET") {
+        writeJson(response, 405, { error: "Method not allowed" });
         return;
       }
 
+      await handlePublicSmsConsentIssueRequest(response, {
+        requestOrigin: resolveRequestOrigin(request)
+      });
+      return;
+    }
+    if (url.pathname === "/api/sms-consents") {
+      const token = sanitizeString(url.searchParams.get("token"), 256) || "";
+
       if (request.method === "GET") {
+        if (!token) {
+          writeJson(response, 422, { error: "SMS consent token is required" });
+          return;
+        }
+
         await handlePublicSmsConsentLookupRequest(response, {
           token
         });
@@ -527,9 +559,17 @@ const server = createServer(async (request, response) => {
       }
 
       if (request.method === "POST") {
+        if (!token) {
+          await handlePublicSmsConsentPublicRequest(request, response, {
+            requestOrigin: resolveRequestOrigin(request),
+            orgId: sanitizeString(url.searchParams.get("orgId"), 128) || ""
+          });
+          return;
+        }
         await handlePublicSmsConsentApprovalRequest(request, response, {
           token,
-          requestOrigin: resolveRequestOrigin(request)
+          requestOrigin: resolveRequestOrigin(request),
+          requestContext
         });
         return;
       }
@@ -546,7 +586,8 @@ const server = createServer(async (request, response) => {
 
       await handlePublicSmsConsentApprovalRequest(request, response, {
         token,
-        requestOrigin: resolveRequestOrigin(request)
+        requestOrigin: resolveRequestOrigin(request),
+        requestContext
       });
       return;
     }
@@ -2120,6 +2161,16 @@ function resolveRequestOrigin(request) {
   return `${protocol.toLowerCase()}://${host}`;
 }
 
+function resolveDefaultSmsConsentOrgId() {
+  for (const principal of tokenMap.values()) {
+    if (principal?.orgId) {
+      return principal.orgId;
+    }
+  }
+
+  return "org-demo";
+}
+
 function sanitizeStatus(value) {
   if (typeof value !== "string") {
     return null;
@@ -2347,21 +2398,179 @@ function writeJson(response, statusCode, payload) {
   response.end(JSON.stringify(payload));
 }
 
+async function handlePublicSmsConsentIssueRequest(response, { requestOrigin } = {}) {
+  if (!publicSmsConsentOrgId) {
+    writeJson(response, 503, {
+      error: "Public SMS consent org is not configured"
+    });
+    return;
+  }
+
+  const issue = publicSmsConsent.createSmsConsentIssue({
+    requestOrigin: sanitizeString(requestOrigin, 2_000) || "http://localhost",
+    channel: "sms"
+  });
+  const issuedAt = issue.issuedAt;
+  const issueRecord = {
+    tokenHash: issue.tokenHash,
+    orgId: publicSmsConsentOrgId,
+    status: "requested",
+    issuedAt,
+    requestedAt: issuedAt,
+    expiresAt: issue.expiresAt,
+    approvedAt: "",
+    approvedByName: "",
+    approvalNote: "",
+    note: "",
+    reference: "",
+    source: "public_page",
+    deliveryChannel: "sms",
+    requestedPhone: "",
+    updatedAt: issuedAt
+  };
+
+  const registryResult = await smsConsentRegistry.upsertIssue(publicSmsConsentOrgId, issueRecord);
+  if (!registryResult.ok) {
+    writeJson(response, registryResult.status, {
+      error: registryResult.error,
+      persistence: registryResult.persistence
+    });
+    return;
+  }
+
+  writeJson(response, 200, {
+    token: issue.token,
+    smsConsent: publicSmsConsent.buildPublicSmsConsentView(issueRecord),
+    persistence: registryResult.persistence
+  });
+}
+
+async function handlePublicSmsConsentPublicRequest(request, response, { requestOrigin, orgId } = {}) {
+  let payload;
+  try {
+    payload = await readOptionalJsonBody(request);
+  } catch (error) {
+    writeJson(response, 400, { error: error.message });
+    return;
+  }
+
+  const normalizedOrgId =
+    sanitizeString(orgId, 128)
+    || sanitizeString(payload?.orgId, 128)
+    || publicSmsConsentOrgId
+    || resolveDefaultSmsConsentOrgId();
+  const approvedByName =
+    sanitizeString(payload?.approvedByName, 128)
+    || sanitizeString(payload?.name, 128)
+    || "Customer";
+  const approvalNote = sanitizeString(payload?.approvalNote, 2_000) || sanitizeString(payload?.note, 2_000) || "";
+  const requestedPhone =
+    sanitizeString(payload?.mobile, 128)
+    || sanitizeString(payload?.phone, 128)
+    || "";
+
+  if (!requestedPhone) {
+    writeJson(response, 422, { error: "SMS consent approval requires a mobile phone number" });
+    return;
+  }
+
+  const consentAccepted = payload?.consent === true
+    || payload?.consent === "true"
+    || payload?.approved === true
+    || payload?.approved === "true";
+  if (!consentAccepted) {
+    writeJson(response, 422, { error: "SMS consent approval requires explicit consent" });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  const tokenHash = buildPublicSmsConsentApprovalTokenHash({
+    orgId: normalizedOrgId,
+    requestedPhone
+  });
+  const nextSmsConsent = {
+    tokenHash,
+    status: "approved",
+    issuedAt: now,
+    requestedAt: now,
+    approvedAt: now,
+    approvedByName,
+    approvalNote,
+    note: approvalNote,
+    updatedAt: now,
+    deliveryChannel: "sms",
+    requestedPhone
+  };
+
+  const registryResult = await smsConsentRegistry.upsertApproval(normalizedOrgId, {
+    tokenHash,
+    requestedPhone,
+    issuedAt: now,
+    requestedAt: now,
+    approvedAt: now,
+    approvedByName,
+    approvalNote,
+    note: approvalNote,
+    source: "public_page",
+    deliveryChannel: "sms",
+    reference: sanitizeString(payload?.reference, 80) || ""
+  });
+
+  if (!registryResult.ok) {
+    writeJson(response, registryResult.status, {
+      error: registryResult.error,
+      smsConsent: publicSmsConsent.buildPublicSmsConsentView(nextSmsConsent),
+      persistence: registryResult.persistence
+    });
+    return;
+  }
+
+  writeJson(response, 200, {
+    smsConsent: publicSmsConsent.buildPublicSmsConsentView(nextSmsConsent),
+    persistence: registryResult.persistence
+  });
+}
+
 async function handlePublicSmsConsentLookupRequest(response, { token } = {}) {
   const tokenHash = publicSmsConsent.hashSmsConsentToken(token);
   const lookupResult = await getStore().findBySmsConsentTokenHash(tokenHash);
   const smsConsent = publicSmsConsent.normalizeSmsConsent(lookupResult.job?.smsConsent);
 
-  if (!lookupResult.job || !smsConsent) {
+  const now = new Date().toISOString();
+  if (lookupResult.job && smsConsent) {
+    const viewedSmsConsent = smsConsent.status === "approved" || smsConsent.viewedAt
+      ? smsConsent
+      : {
+          ...smsConsent,
+          viewedAt: now,
+          updatedAt: now
+        };
+
+    if (publicSmsConsent.isSmsConsentExpired(viewedSmsConsent) && viewedSmsConsent.status !== "approved") {
+      writeJson(response, 410, {
+        error: "SMS consent link expired",
+        smsConsent: publicSmsConsent.buildPublicSmsConsentView(viewedSmsConsent)
+      });
+      return;
+    }
+
+    writeJson(response, 200, {
+      smsConsent: publicSmsConsent.buildPublicSmsConsentView(viewedSmsConsent)
+    });
+    return;
+  }
+
+  const registryLookup = await smsConsentRegistry.findByTokenHash(tokenHash);
+  const registryConsent = registryLookup.approval;
+  if (!registryConsent) {
     writeJson(response, 404, { error: "SMS consent not found" });
     return;
   }
 
-  const now = new Date().toISOString();
-  const viewedSmsConsent = smsConsent.status === "approved" || smsConsent.viewedAt
-    ? smsConsent
+  const viewedSmsConsent = registryConsent.status === "approved" || registryConsent.viewedAt
+    ? registryConsent
     : {
-        ...smsConsent,
+        ...registryConsent,
         viewedAt: now,
         updatedAt: now
       };
@@ -2379,7 +2588,7 @@ async function handlePublicSmsConsentLookupRequest(response, { token } = {}) {
   });
 }
 
-async function handlePublicSmsConsentApprovalRequest(request, response, { token, requestOrigin } = {}) {
+async function handlePublicSmsConsentApprovalRequest(request, response, { token, requestOrigin, requestContext } = {}) {
   let payload;
   try {
     payload = await readOptionalJsonBody(request);
@@ -2390,26 +2599,31 @@ async function handlePublicSmsConsentApprovalRequest(request, response, { token,
 
   const tokenHash = publicSmsConsent.hashSmsConsentToken(token);
   const lookupResult = await getStore().findBySmsConsentTokenHash(tokenHash);
-  const smsConsent = publicSmsConsent.normalizeSmsConsent(lookupResult.job?.smsConsent);
+  const jobSmsConsent = publicSmsConsent.normalizeSmsConsent(lookupResult.job?.smsConsent);
+  const registryLookup = await smsConsentRegistry.findByTokenHash(tokenHash);
+  const registrySmsConsent = registryLookup.approval;
+  const activeConsent = lookupResult.job && jobSmsConsent ? jobSmsConsent : registrySmsConsent;
 
-  if (!lookupResult.job || !smsConsent) {
+  if (!activeConsent) {
     writeJson(response, 404, { error: "SMS consent not found" });
     return;
   }
 
-  if (smsConsent.status === "approved") {
+  if (activeConsent.status === "approved") {
     writeJson(response, 409, {
       error: "SMS consent already approved",
-      smsConsent: publicSmsConsent.buildPublicSmsConsentView(smsConsent),
-      delivery: typeof normalizeDelivery === "function" ? normalizeDelivery(lookupResult.job.delivery) : lookupResult.job.delivery || null
+      smsConsent: publicSmsConsent.buildPublicSmsConsentView(activeConsent),
+      delivery: lookupResult.job
+        ? (typeof normalizeDelivery === "function" ? normalizeDelivery(lookupResult.job.delivery) : lookupResult.job.delivery || null)
+        : null
     });
     return;
   }
 
-  if (publicSmsConsent.isSmsConsentExpired(smsConsent)) {
+  if (publicSmsConsent.isSmsConsentExpired(activeConsent)) {
     writeJson(response, 410, {
       error: "SMS consent link expired",
-      smsConsent: publicSmsConsent.buildPublicSmsConsentView(smsConsent)
+      smsConsent: publicSmsConsent.buildPublicSmsConsentView(activeConsent)
     });
     return;
   }
@@ -2418,14 +2632,15 @@ async function handlePublicSmsConsentApprovalRequest(request, response, { token,
   const approvedByName =
     sanitizeString(payload?.approvedByName, 128)
     || sanitizeString(payload?.name, 128)
-    || sanitizeString(lookupResult.job.customer?.name, 128)
+    || sanitizeString(lookupResult.job?.customer?.name, 128)
+    || sanitizeString(activeConsent.approvedByName, 128)
     || "Customer";
   const approvalNote = sanitizeString(payload?.approvalNote, 2_000) || sanitizeString(payload?.note, 2_000) || "";
   const requestedPhone =
     sanitizeString(payload?.mobile, 128)
     || sanitizeString(payload?.phone, 128)
-    || sanitizeString(smsConsent.requestedPhone, 128)
-    || sanitizeString(lookupResult.job.customer?.phone, 128)
+    || sanitizeString(activeConsent.requestedPhone, 128)
+    || sanitizeString(lookupResult.job?.customer?.phone, 128)
     || "";
   if (!requestedPhone) {
     writeJson(response, 422, { error: "SMS consent approval requires a mobile phone number" });
@@ -2433,9 +2648,9 @@ async function handlePublicSmsConsentApprovalRequest(request, response, { token,
   }
 
   const nextSmsConsent = {
-    ...smsConsent,
+    ...activeConsent,
     status: "approved",
-    requestedAt: smsConsent.requestedAt || smsConsent.issuedAt || now,
+    requestedAt: activeConsent.requestedAt || activeConsent.issuedAt || now,
     approvedAt: now,
     approvedByName,
     approvalNote,
@@ -2443,6 +2658,43 @@ async function handlePublicSmsConsentApprovalRequest(request, response, { token,
     updatedAt: now,
     requestedPhone
   };
+
+  const consentRegistryResult = await smsConsentRegistry.upsertApproval(
+    lookupResult.job ? lookupResult.orgId : activeConsent.orgId,
+    {
+      tokenHash,
+      requestedPhone,
+      approvedAt: now,
+      approvedByName,
+      approvalNote,
+      note: approvalNote,
+      source: lookupResult.job ? "job_link" : "public_page",
+      deliveryChannel: "sms",
+      reference: sanitizeString(payload?.reference, 80) || "",
+      issuedAt: activeConsent.issuedAt || now,
+      requestedAt: activeConsent.requestedAt || activeConsent.issuedAt || now,
+      expiresAt: activeConsent.expiresAt || ""
+    }
+  );
+
+  if (!consentRegistryResult.ok) {
+    writeJson(response, consentRegistryResult.status, {
+      error: consentRegistryResult.error,
+      smsConsent: publicSmsConsent.buildPublicSmsConsentView(nextSmsConsent),
+      persistence: consentRegistryResult.persistence
+    });
+    return;
+  }
+
+  if (!lookupResult.job) {
+    writeJson(response, 200, {
+      smsConsent: publicSmsConsent.buildPublicSmsConsentView(nextSmsConsent),
+      delivery: null,
+      persistence: consentRegistryResult.persistence
+    });
+    return;
+  }
+
   const customerSignOffIssue = publicCustomerSignOff.createCustomerSignOffIssue({
     requestOrigin: sanitizeString(requestOrigin, 2_000) || resolveRequestOrigin(request),
     channel: "sms"
@@ -2487,7 +2739,6 @@ async function handlePublicSmsConsentApprovalRequest(request, response, { token,
     attemptedAt: now,
     message: deliveredMessage
   });
-
   const saveResult = await getStore().upsert(lookupResult.orgId, {
     ...lookupResult.job,
     smsConsent: nextSmsConsent,
@@ -2616,6 +2867,12 @@ function buildSmsConsentApprovalIdempotencyKey({ tokenHash, requestedPhone } = {
     .update(`${sanitizeString(tokenHash, 128) || ""}|${sanitizeString(requestedPhone, 128) || ""}|sms-consent-approval`, "utf8")
     .digest("hex")
     .slice(0, 48);
+}
+
+function buildPublicSmsConsentApprovalTokenHash({ orgId, requestedPhone } = {}) {
+  return createHash("sha256")
+    .update(`${sanitizeString(orgId, 128) || ""}|${sanitizeString(requestedPhone, 128) || ""}|public-sms-consent`, "utf8")
+    .digest("hex");
 }
 
 function createDeliveryAttemptId(jobId, idempotencyKey) {

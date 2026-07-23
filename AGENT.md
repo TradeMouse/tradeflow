@@ -11,9 +11,9 @@ This is a companion summary of recurring rules and preferences hinted at in this
 - Prefer `rg` and `rg --files` for search, and parallelize file reads when possible.
 - Use `apply_patch` for file edits. Avoid destructive git commands and do not revert unrelated user changes.
 - Keep implementation changes small and close to existing repo patterns.
-- After code changes, always run the relevant test suite.
+- After code changes, always run the relevant test suite before closing the change.
 - Use `tester`, `security`, `reviewer`, and `documenter` when the scope calls for them.
-- For major code changes, commit and push the completed slice unless the user explicitly says not to.
+- For major code changes, bump version metadata, then commit and push the completed slice unless the user explicitly says not to.
 
 ## Release And Versioning
 

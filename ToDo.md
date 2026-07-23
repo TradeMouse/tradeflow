@@ -3,6 +3,7 @@
 ## Bootstrap Log
 
 - 2026-07-14 00:18:26 -07:00: Reloaded `AGENTS.md`, `AGENT.md`, and all specialist instruction files under `agents/`: `coder`, `researcher`, `security`, `tester`, `reviewer`, `documenter`.
+- 2026-07-23 00:00:00 -07:00: Reloaded `AGENTS.md`, `AGENT.md`, and all specialist instruction files under `agents/`: `coder`, `researcher`, `security`, `tester`, `reviewer`, `documenter`. Confirmed agent structure remains `agents/coder/`, `agents/documenter/`, `agents/researcher/`, `agents/reviewer/`, `agents/security/`, `agents/tester/`.
 - Discovered agent structure: `agents/coder/`, `agents/documenter/`, `agents/researcher/`, `agents/reviewer/`, `agents/security/`, `agents/tester/`.
 - Note: `.agents/` exists at the repo root but is empty.
 - Git bootstrap snapshot: branch `main` tracking `origin/main`; pre-existing working tree changes were present in `.gitignore` and `AGENT.md`.
@@ -107,3 +108,21 @@
 - Inputs: `apps/web/privacy.html`, `apps/web/campaign-terms.html`, `apps/web/sms-consent.html`, `docs/TWILIO_CAMPAIGN_REGISTRATION.md`
 - Acceptance Criteria: The public pages and registration note use one canonical `PrivacyPolicyUrl`, one canonical `TermsAndConditionsUrl`, explicit non-sharing language, and an opt-in flow description that matches the website-based consent path Twilio reviews.
 - Notes: Twilio rejected the campaign with 30908, citing missing `PrivacyPolicyUrl`, possible multiple/privacy-policy conflicts, and missing explicit verification of the public policy. Updated the live site language and the registration note together, verified the public URLs return HTTP 200, and removed ambiguity by naming the exact `PrivacyPolicyUrl` and `TermsAndConditionsUrl` values.
+
+### T-012 - Add Public SMS Opt-In Flow
+
+- Status: Done
+- Owner: coder
+- Objective: Allow the SMS consent page to work as a real public opt-in surface, not only as a tokenized job-link destination, while preserving the existing job-specific approval flow.
+- Inputs: `apps/web/src/sms-consent.js`, `apps/web/sms-consent.html`, `apps/backend/src/server.js`, `apps/backend/src/routes/public-sms-consent.js`, `apps/backend/src/routes/job-send.js`, backend storage modules as needed
+- Acceptance Criteria: The page stays usable without a token, the phone field is visible and can be used directly from the page, tokenized approvals still work, and public approvals are persisted so future sends skip the consent-request step for approved numbers.
+- Notes: Added a file-backed public SMS consent registry, kept tokenized lookup/approval behavior intact, and changed the tokenless bootstrap to fetch a server-issued public issue token from `/api/sms-consents/public` before the page submits consent. Public approvals persist for later sends, and the client no longer sends org-scoped writes. Version metadata remains in sync with the release slice.
+
+### T-013 - Verify Public SMS Opt-In Flow
+
+- Status: Done
+- Owner: tester
+- Objective: Add regression coverage for the public SMS consent page and the approved-number send behavior.
+- Inputs: `tests/web-sms-consent.test.js`, `tests/backend-public-sms-optin.integration.test.js`
+- Acceptance Criteria: Tests cover tokenless page load behavior, phone prefill/display, public opt-in persistence, and the send-path bypass for already approved numbers.
+- Notes: Added focused regression tests for the public issue-token bootstrap, requested-phone prefill, tokenless POST rejection, public opt-in persistence, and the send-path bypass for already approved numbers. Verified the focused backend and page slices pass against the current tree, and the integrated backend SMS consent slice remains green.

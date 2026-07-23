@@ -11,6 +11,7 @@ export function createJobSendRouteSupport({
   resolveRequestOrigin,
   publicCustomerSignOff,
   publicSmsConsent,
+  smsConsentRegistry,
   deliveryPipeline,
   observability,
   sanitizeProviderMetricReason,
@@ -612,6 +613,19 @@ export function createJobSendRouteSupport({
       );
       if (recipient) {
         usedRecipients.add(recipient);
+      }
+    }
+
+    if (smsConsentRegistry && typeof smsConsentRegistry.listByOrg === "function") {
+      const registryResult = await smsConsentRegistry.listByOrg(orgId);
+      const approvals = Array.isArray(registryResult?.approvals) ? registryResult.approvals : [];
+      for (const approval of approvals) {
+        const recipient = normalizePhoneNumber(
+          sanitizeString(approval?.requestedPhone, 128) || sanitizeString(approval?.phone, 128)
+        );
+        if (recipient) {
+          usedRecipients.add(recipient);
+        }
       }
     }
 
