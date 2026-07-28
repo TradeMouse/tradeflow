@@ -3,8 +3,8 @@ import test from "node:test";
 
 import { createJobSendRouteSupport } from "../apps/backend/src/routes/job-send.js";
 
-test("job send continues to email when an sms target throws during send", async () => {
-  const job = {
+function buildApprovedJob(overrides = {}) {
+  return {
     id: "job-route-email-fallback",
     status: "approved",
     customer: {
@@ -16,42 +16,133 @@ test("job send continues to email when an sms target throws during send", async 
     tradeType: "estimate",
     summary: "Completed faucet repair",
     lineItems: [{ description: "Labor", quantity: 1, unitPrice: 95, total: 95 }],
-    recommendedFollowUp: "Check pressure next visit"
+    recommendedFollowUp: "Check pressure next visit",
+    ...overrides
   };
+}
 
+function createRouteHarness(options = {}) {
   const sendCalls = [];
   let capturedResponse = null;
 
+  const auth = options.auth || {
+    ok: true,
+    principal: { orgId: "org-demo", userId: "user-dev" }
+  };
+  const orgResolution = options.orgResolution || {
+    ok: true,
+    orgId: "org-demo"
+  };
+  const job = options.job || buildApprovedJob();
+  const lookupJob = Object.prototype.hasOwnProperty.call(options, "lookupJob")
+    ? options.lookupJob
+    : job;
+  const lookupPersistence = options.lookupPersistence || {
+    persisted: true,
+    degraded: false
+  };
+  const body = Object.prototype.hasOwnProperty.call(options, "body")
+    ? options.body
+    : {
+        deliveries: [
+          { channel: "sms", recipient: "+15550001111" },
+          { channel: "email", recipient: "customer@example.com" }
+        ],
+        message: "Approved estimate attached."
+      };
+  const readJsonBody = options.readJsonBody || (async () => body);
+  const storeListJobs = options.storeListJobs || [];
+  const normalizeDelivery = options.normalizeDelivery || ((value) => value);
+  const sanitizeString = (value, maxLength) => {
+    if (typeof value === "string") {
+      return value.trim().slice(0, maxLength);
+    }
+    if (typeof value === "number" && Number.isFinite(value)) {
+      return String(value).slice(0, maxLength);
+    }
+    return null;
+  };
+  const sanitizePositiveInteger = (value) => {
+    const number = Number(value);
+    return Number.isInteger(number) && number > 0 ? number : null;
+  };
+  const defaultDeliveryResponse = (request) => ({
+    ok: true,
+    provider: request.channel === "sms" ? "twilio" : request.channel === "email" ? "resend" : "simulated",
+    channel: request.channel,
+    statusCode: 202,
+    providerStatus: "sent",
+    providerMessageId: `${request.channel}-123`
+  });
+
+  const deliveryPipeline = options.deliveryPipeline === undefined
+    ? {
+        async send(request) {
+          sendCalls.push(request);
+          return options.deliveryResponse ? options.deliveryResponse(request) : defaultDeliveryResponse(request);
+        }
+      }
+    : options.deliveryPipeline === null
+      ? null
+      : {
+          async send(request) {
+            sendCalls.push(request);
+            return options.deliveryPipeline.send(request);
+          }
+        };
+
+  const publicCustomerSignOff = options.publicCustomerSignOff || {
+    createCustomerSignOffIssue: () => ({
+      tokenHash: "signoff-hash",
+      issuedAt: "2026-07-14T20:00:00.000Z",
+      expiresAt: "2026-07-14T21:00:00.000Z",
+      signOffUrl: "https://customer.tradeflow.test/signoff?token=signoff-token"
+    }),
+    createCustomerSignOffRecord: () => ({
+      status: "pending",
+      tokenHash: "signoff-hash",
+      issuedAt: "2026-07-14T20:00:00.000Z",
+      expiresAt: "2026-07-14T21:00:00.000Z",
+      signOffUrl: "https://customer.tradeflow.test/signoff?token=signoff-token"
+    }),
+    normalizeCustomerSignOff: () => null
+  };
+
+  const publicSmsConsent = options.publicSmsConsent || {
+    normalizeSmsConsent: (value) => value || null,
+    createSmsConsentIssue: () => ({
+      tokenHash: "sms-consent-hash",
+      issuedAt: "2026-07-14T20:00:00.000Z",
+      expiresAt: "2026-07-14T21:00:00.000Z",
+      consentUrl: "https://tradeflow.test/sms-consent?token=sms-consent-token"
+    }),
+    createSmsConsentRecord: () => ({
+      status: "requested",
+      requestedPhone: "+15550001111"
+    }),
+    buildPublicSmsConsentView: (value) => value,
+    buildSmsConsentRequestMessage: () => "consent-request"
+  };
+
   const route = createJobSendRouteSupport({
-    authenticate: () => ({
-      ok: true,
-      principal: { orgId: "org-demo", userId: "user-dev" }
-    }),
-    resolveRequestOrg: () => ({
-      ok: true,
-      orgId: "org-demo"
-    }),
-    readJsonBody: async () => ({
-      deliveries: [
-        { channel: "sms", recipient: "+15550001111" },
-        { channel: "email", recipient: "customer@example.com" }
-      ],
-      message: "Approved estimate attached."
-    }),
-    writeJson: (_response, status, body) => {
-      capturedResponse = { status, body };
+    authenticate: () => auth,
+    resolveRequestOrg: () => orgResolution,
+    readJsonBody,
+    writeJson: (_response, status, responseBody) => {
+      capturedResponse = { status, body: responseBody };
     },
     getStore: () => ({
       async findByOrgAndId() {
         return {
-          job,
-          persistence: {
-            persisted: true,
-            degraded: false
-          }
+          job: lookupJob,
+          persistence: lookupPersistence
         };
       },
-      async upsert(_orgId, nextJob) {
+      async upsert(orgId, nextJob) {
+        if (typeof options.upsert === "function") {
+          return options.upsert(orgId, nextJob);
+        }
+
         return {
           ok: true,
           job: nextJob,
@@ -63,58 +154,62 @@ test("job send continues to email when an sms target throws during send", async 
       },
       async listByOrg() {
         return {
-          jobs: []
+          jobs: storeListJobs
         };
       }
     }),
-    sanitizeString: (value, maxLength) => {
-      if (typeof value === "string") {
-        return value.trim().slice(0, maxLength);
+    sanitizeString,
+    sanitizePositiveInteger,
+    resolveRequestOrigin: options.resolveRequestOrigin || (() => "https://app.tradeflow.test"),
+    publicCustomerSignOff,
+    publicSmsConsent,
+    smsConsentRegistry: options.smsConsentRegistry || {
+      async listByOrg() {
+        return {
+          approvals: []
+        };
       }
-      if (typeof value === "number" && Number.isFinite(value)) {
-        return String(value).slice(0, maxLength);
-      }
-      return null;
     },
-    sanitizePositiveInteger: (value) => {
-      const number = Number(value);
-      return Number.isInteger(number) && number > 0 ? number : null;
+    deliveryPipeline,
+    observability: options.observability || {
+      recordSendCall() {},
+      log() {}
     },
-    resolveRequestOrigin: () => "https://app.tradeflow.test",
-    publicCustomerSignOff: {
-      createCustomerSignOffIssue: () => ({
-        tokenHash: "signoff-hash",
-        issuedAt: "2026-07-14T20:00:00.000Z",
-        expiresAt: "2026-07-14T21:00:00.000Z",
-        signOffUrl: "https://customer.tradeflow.test/signoff?token=signoff-token"
-      }),
-      createCustomerSignOffRecord: () => ({
-        status: "pending",
-        tokenHash: "signoff-hash",
-        issuedAt: "2026-07-14T20:00:00.000Z",
-        expiresAt: "2026-07-14T21:00:00.000Z",
-        signOffUrl: "https://customer.tradeflow.test/signoff?token=signoff-token"
-      }),
-      normalizeCustomerSignOff: () => null
-    },
-    publicSmsConsent: {
-      normalizeSmsConsent: () => null,
-      createSmsConsentIssue: () => ({
-        tokenHash: "sms-consent-hash",
-        issuedAt: "2026-07-14T20:00:00.000Z",
-        expiresAt: "2026-07-14T21:00:00.000Z",
-        consentUrl: "https://tradeflow.test/sms-consent?token=sms-consent-token"
-      }),
-      createSmsConsentRecord: () => ({
-        status: "requested",
-        requestedPhone: "+15550001111"
-      }),
-      buildPublicSmsConsentView: (value) => value,
-      buildSmsConsentRequestMessage: () => "consent-request"
-    },
+    sanitizeProviderMetricReason: options.sanitizeProviderMetricReason || ((value) => value),
+    normalizeDelivery,
+    smsConsentPageBaseUrl: options.smsConsentPageBaseUrl || "https://tradeflow.test/sms-consent",
+    persistenceStrictMode: options.persistenceStrictMode || false,
+    tokenMap: options.tokenMap || new Map(),
+    sessionStore: options.sessionStore || {
+      resolveAccessToken: () => auth
+    }
+  });
+
+  const request = {
+    method: options.method || "POST",
+    headers: {
+      authorization: "Bearer dev-local-token",
+      "x-tradeflow-org": "org-demo",
+      "idempotency-key": "route-email-fallback",
+      ...(options.headers || {})
+    }
+  };
+
+  return {
+    route,
+    request,
+    job,
+    sendCalls,
+    get response() {
+      return capturedResponse;
+    }
+  };
+}
+
+test("job send continues to email when an sms target throws during send", async () => {
+  const harness = createRouteHarness({
     deliveryPipeline: {
       async send(request) {
-        sendCalls.push(request);
         if (request.channel === "sms") {
           throw new Error("sms provider exploded");
         }
@@ -128,48 +223,237 @@ test("job send continues to email when an sms target throws during send", async 
           providerMessageId: "email-123"
         };
       }
-    },
-    observability: {
-      recordSendCall() {},
-      log() {}
-    },
-    sanitizeProviderMetricReason: (value) => value,
-    normalizeDelivery: (value) => value,
-    smsConsentPageBaseUrl: "https://tradeflow.test/sms-consent",
-    persistenceStrictMode: false,
-    tokenMap: new Map(),
-    sessionStore: {
-      resolveAccessToken: () => ({
-        ok: true,
-        principal: { orgId: "org-demo", userId: "user-dev" }
-      })
     }
   });
 
-  await route.handleJobSendRequest(
-    {
-      method: "POST",
-      headers: {
-        authorization: "Bearer dev-local-token",
-        "x-tradeflow-org": "org-demo",
-        "idempotency-key": "route-email-fallback"
-      }
-    },
+  await harness.route.handleJobSendRequest(
+    harness.request,
     {},
     {
-      jobId: job.id,
+      jobId: harness.job.id,
       requestContext: {
         requestId: "request-1"
       }
     }
   );
 
-  assert.equal(sendCalls.length, 2);
-  assert.deepEqual(sendCalls.map((call) => call.channel), ["sms", "email"]);
-  assert.equal(capturedResponse?.status, 200);
-  assert.equal(capturedResponse?.body?.delivery?.status, "partial");
-  assert.equal(capturedResponse?.body?.delivery?.targets?.[0]?.status, "failed");
-  assert.equal(capturedResponse?.body?.delivery?.targets?.[1]?.status, "sent");
-  assert.equal(capturedResponse?.body?.job?.customerSignOff?.status, "pending");
-  assert.equal(capturedResponse?.body?.smsConsent?.status, "requested");
+  assert.equal(harness.sendCalls.length, 2);
+  assert.deepEqual(harness.sendCalls.map((call) => call.channel), ["sms", "email"]);
+  assert.equal(harness.response?.status, 200);
+  assert.equal(harness.response?.body?.delivery?.status, "partial");
+  assert.equal(harness.response?.body?.delivery?.targets?.[0]?.status, "failed");
+  assert.equal(harness.response?.body?.delivery?.targets?.[1]?.status, "sent");
+  assert.equal(harness.response?.body?.job?.customerSignOff?.status, "pending");
+  assert.equal(harness.response?.body?.smsConsent?.status, "requested");
+});
+
+test("job send rejects non-POST methods", async () => {
+  const harness = createRouteHarness({
+    method: "GET"
+  });
+
+  await harness.route.handleJobSendRequest(
+    harness.request,
+    {},
+    {
+      jobId: harness.job.id,
+      requestContext: {
+        requestId: "request-2"
+      }
+    }
+  );
+
+  assert.equal(harness.response?.status, 405);
+  assert.equal(harness.response?.body?.error, "Method not allowed");
+  assert.equal(harness.sendCalls.length, 0);
+});
+
+test("job send rejects requests without deliveries or a single channel recipient", async () => {
+  const harness = createRouteHarness({
+    body: {}
+  });
+
+  await harness.route.handleJobSendRequest(
+    harness.request,
+    {},
+    {
+      jobId: harness.job.id,
+      requestContext: {
+        requestId: "request-3"
+      }
+    }
+  );
+
+  assert.equal(harness.response?.status, 422);
+  assert.match(harness.response?.body?.error, /channel and recipient or deliveries/);
+  assert.equal(harness.sendCalls.length, 0);
+});
+
+test("job send returns 404 when the job cannot be found", async () => {
+  const harness = createRouteHarness({
+    lookupJob: null
+  });
+
+  await harness.route.handleJobSendRequest(
+    harness.request,
+    {},
+    {
+      jobId: "missing-job",
+      requestContext: {
+        requestId: "request-4"
+      }
+    }
+  );
+
+  assert.equal(harness.response?.status, 404);
+  assert.equal(harness.response?.body?.error, "Job not found");
+  assert.equal(harness.sendCalls.length, 0);
+});
+
+test("job send returns 409 when the job is not approved", async () => {
+  const harness = createRouteHarness({
+    job: buildApprovedJob({
+      id: "job-route-pending",
+      status: "pending"
+    })
+  });
+
+  await harness.route.handleJobSendRequest(
+    harness.request,
+    {},
+    {
+      jobId: harness.job.id,
+      requestContext: {
+        requestId: "request-5"
+      }
+    }
+  );
+
+  assert.equal(harness.response?.status, 409);
+  assert.match(harness.response?.body?.error, /Job must be approved before send/);
+  assert.equal(harness.sendCalls.length, 0);
+});
+
+test("job send blocks delivery when strict persistence is degraded", async () => {
+  const harness = createRouteHarness({
+    persistenceStrictMode: true,
+    lookupPersistence: {
+      persisted: false,
+      degraded: true,
+      reason: "file_read_failed"
+    }
+  });
+
+  await harness.route.handleJobSendRequest(
+    harness.request,
+    {},
+    {
+      jobId: harness.job.id,
+      requestContext: {
+        requestId: "request-6"
+      }
+    }
+  );
+
+  assert.equal(harness.response?.status, 503);
+  assert.match(harness.response?.body?.error, /Persistent job storage is degraded/);
+  assert.equal(harness.sendCalls.length, 0);
+});
+
+test("job send replays an existing failed attempt without calling providers", async () => {
+  const harness = createRouteHarness({
+    job: buildApprovedJob({
+      delivery: {
+        attempts: [
+          {
+            idempotencyKey: "route-email-fallback",
+            status: "failed",
+            providerStatusCode: 502,
+            error: "prior failure",
+            lastError: "prior failure"
+          }
+        ]
+      }
+    })
+  });
+
+  await harness.route.handleJobSendRequest(
+    harness.request,
+    {},
+    {
+      jobId: harness.job.id,
+      requestContext: {
+        requestId: "request-7"
+      }
+    }
+  );
+
+  assert.equal(harness.response?.status, 502);
+  assert.equal(harness.response?.body?.idempotency?.replayed, true);
+  assert.equal(harness.response?.body?.error, "prior failure");
+  assert.equal(harness.sendCalls.length, 0);
+});
+
+test("job send marks consent-only sms deliveries as pending consent", async () => {
+  const harness = createRouteHarness({
+    body: {
+      deliveries: [
+        { channel: "sms", recipient: "+15550002222" }
+      ],
+      message: "Estimate ready"
+    },
+    storeListJobs: [
+      {
+        id: "approved-prior-job",
+        smsConsent: {
+          status: "approved",
+          requestedPhone: "+15550003333"
+        }
+      }
+    ],
+    smsConsentRegistry: {
+      async listByOrg() {
+        return {
+          approvals: [
+            {
+              requestedPhone: "+15550004444"
+            }
+          ]
+        };
+      }
+    },
+    smsConsentPageBaseUrl: "not a valid url",
+    publicSmsConsent: {
+      normalizeSmsConsent: (value) => value || null,
+      createSmsConsentIssue: () => ({
+        tokenHash: "sms-consent-hash",
+        issuedAt: "2026-07-14T20:00:00.000Z",
+        expiresAt: "2026-07-14T21:00:00.000Z"
+      }),
+      createSmsConsentRecord: () => ({
+        status: "requested",
+        requestedPhone: "+15550002222"
+      }),
+      buildPublicSmsConsentView: (value) => value,
+      buildSmsConsentRequestMessage: () => "consent-request"
+    }
+  });
+
+  await harness.route.handleJobSendRequest(
+    harness.request,
+    {},
+    {
+      jobId: harness.job.id,
+      requestContext: {
+        requestId: "request-8"
+      }
+    }
+  );
+
+  assert.equal(harness.response?.status, 200);
+  assert.equal(harness.response?.body?.delivery?.status, "pending_consent");
+  assert.equal(harness.response?.body?.delivery?.targets?.[0]?.status, "pending_consent");
+  assert.equal(harness.response?.body?.smsConsent?.status, "requested");
+  assert.equal(harness.sendCalls.length, 1);
+  assert.equal(harness.sendCalls[0]?.smsConsentUrl, "https://app.tradeflow.test/sms-consent");
 });

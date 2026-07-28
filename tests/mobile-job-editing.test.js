@@ -429,3 +429,113 @@ test("applyVoiceEditInstructions covers alternate aliases for contact, summary, 
   assert.equal(updated.lineItems[1].unitPrice, 175);
   assert.equal(updated.lineItems[1].total, 175);
 });
+
+test("applyVoiceEditInstructions covers alternate aliases and priced line-item phrasing", () => {
+  const updated = applyVoiceEditInstructions(
+    BASE_JOB,
+    "Client name is Riley Stone. Contact number is 555-888-4444. Email is riley@example.com. Service address is 77 Pine Rd. Job scope is Replace the gas valve. Recommended follow up is Call after parts arrive. Message to customer is We'll text tomorrow. Schedule for 2026-07-05. Dispatcher is Morgan. Include a line item filter replacement for 48 x 2."
+  );
+
+  assert.equal(updated.customer.name, "Riley Stone");
+  assert.equal(updated.customer.phone, "555-888-4444");
+  assert.equal(updated.customer.email, "riley@example.com");
+  assert.equal(updated.customer.address, "77 Pine Rd");
+  assert.equal(updated.summary, "Replace the gas valve");
+  assert.equal(updated.recommendedFollowUp, "Call after parts arrive");
+  assert.equal(updated.customerMessage, "We'll text tomorrow");
+  assert.equal(updated.scheduledFor, "2026-07-05");
+  assert.equal(updated.assignedTo, "Morgan");
+  assert.equal(updated.lineItems.length, 2);
+  assert.deepEqual(updated.lineItems[1], {
+    description: "filter replacement",
+    quantity: 2,
+    unitPrice: 48,
+    total: 96
+  });
+});
+
+test("job editing helpers normalize sparse null jobs and blank transcripts", () => {
+  const blankTranscriptUpdate = applyVoiceEditInstructions(null, "   ");
+  assert.deepEqual(blankTranscriptUpdate.customer, {});
+  assert.deepEqual(blankTranscriptUpdate.lineItems, []);
+
+  const nullForm = createEditableJobForm(null);
+  assert.equal(nullForm.customerName, "");
+  assert.equal(nullForm.tradeType, "general");
+  assert.equal(nullForm.laborRate, "");
+  assert.deepEqual(nullForm.lineItems, [
+    {
+      description: "",
+      quantity: "1",
+      unitPrice: "0"
+    }
+  ]);
+
+  const rebuilt = buildEditableJobUpdate(null, null);
+  assert.equal(rebuilt.tradeType, "general");
+  assert.equal(rebuilt.laborRate, 0);
+  assert.deepEqual(rebuilt.lineItems, [
+    {
+      description: "Labor",
+      quantity: 1,
+      unitPrice: 0,
+      total: 0
+    }
+  ]);
+  assert.equal(hasEstimateRevisionChanges(null, null), false);
+});
+
+test("summarizeVoiceEditChanges ignores equivalent values after normalization", () => {
+  const before = {
+    ...BASE_JOB,
+    customer: {
+      ...BASE_JOB.customer,
+      name: "Riley Stone",
+      phone: "555-888-4444",
+      email: "riley@example.com",
+      address: "77 Pine Rd"
+    },
+    tradeType: "general",
+    laborRate: 95,
+    scheduledFor: "2026-06-24",
+    assignedTo: "Dana",
+    summary: "Replace the valve",
+    recommendedFollowUp: "Call after parts arrive",
+    customerMessage: "We'll text tomorrow",
+    lineItems: [
+      {
+        description: "Labor",
+        quantity: 1,
+        unitPrice: 95,
+        total: 95
+      }
+    ]
+  };
+  const after = {
+    ...before,
+    customer: {
+      ...before.customer,
+      name: "  riley stone  ",
+      phone: "555-888-4444",
+      email: "RILEY@EXAMPLE.COM",
+      address: "77 Pine Rd"
+    },
+    tradeType: "GENERAL",
+    laborRate: 95,
+    scheduledFor: "2026-06-24",
+    assignedTo: " dana ",
+    summary: " Replace the valve ",
+    recommendedFollowUp: "CALL AFTER PARTS ARRIVE",
+    customerMessage: "We'll text tomorrow",
+    lineItems: [
+      {
+        description: "Labor",
+        quantity: 1,
+        unitPrice: 95
+      }
+    ]
+  };
+
+  assert.deepEqual(summarizeVoiceEditChanges(before, after), []);
+  assert.equal(hasEstimateRevisionChanges(before, after), false);
+});

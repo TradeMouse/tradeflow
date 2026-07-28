@@ -201,3 +201,72 @@ test("schedule helpers normalize natural language dates and assigned-only jobs",
     ]
   );
 });
+
+test("schedule helpers cover empty, today, tomorrow, and future dispatch states", () => {
+  const now = new Date(2026, 5, 24, 12, 0, 0);
+  const todayKey = formatScheduleDateKey(now);
+  const tomorrowKey = formatScheduleDateKey(new Date(2026, 5, 25, 12, 0, 0));
+  const futureKey = "2026-06-29";
+  const actualTodayKey = formatScheduleDateKey(new Date());
+  const actualTomorrowKey = formatScheduleDateKey(new Date(new Date().getFullYear(), new Date().getMonth(), new Date().getDate() + 1));
+
+  assert.equal(formatScheduleDateDisplay("", now), "");
+  assert.equal(normalizeScheduleDateValue(null), "");
+  assert.equal(normalizeScheduleDateValue("today"), actualTodayKey);
+  assert.equal(normalizeScheduleDateValue("tomorrow"), actualTomorrowKey);
+  assert.equal(normalizeScheduleDateValue("2026-06-26T08:30:00-07:00"), "2026-06-26");
+  assert.equal(normalizeScheduleDateValue("not-a-date"), "");
+  assert.equal(formatScheduleDateDisplay(todayKey, now), "Today");
+  assert.equal(formatScheduleDateDisplay(tomorrowKey, now), "Tomorrow");
+  assert.notEqual(formatScheduleDateDisplay(futureKey, now), "");
+
+  assert.deepEqual(describeJobSchedule({}, now), {
+    scheduledFor: "",
+    assignedTo: "",
+    label: "Not yet scheduled"
+  });
+  assert.deepEqual(describeJobSchedule({ assignedTo: "Dana" }, now), {
+    scheduledFor: "",
+    assignedTo: "Dana",
+    label: "Assigned to Dana - No date set"
+  });
+  assert.deepEqual(describeJobSchedule({ scheduledFor: todayKey }, now), {
+    scheduledFor: todayKey,
+    assignedTo: "",
+    label: "Scheduled Today - Needs assignment"
+  });
+  assert.deepEqual(describeJobSchedule({ scheduledFor: futureKey, assignedTo: "Morgan" }, now), {
+    scheduledFor: futureKey,
+    assignedTo: "Morgan",
+    label: `Scheduled ${formatScheduleDateDisplay(futureKey, now)} - Assigned to Morgan`
+  });
+
+  assert.deepEqual(
+    buildDispatchOverview([
+      { id: "unscheduled", assignedTo: "", scheduledFor: "" },
+      { id: "today-assigned", assignedTo: "Dana", scheduledFor: todayKey },
+      { id: "tomorrow-unassigned", assignedTo: "", scheduledFor: tomorrowKey },
+      { id: "future-assigned", assignedTo: "Morgan", scheduledFor: futureKey }
+    ], now),
+    {
+      scheduledTodayCount: 1,
+      upcomingCount: 2,
+      needsAssignmentCount: 2
+    }
+  );
+
+  assert.deepEqual(
+    buildDispatchSections([
+      { id: "unscheduled", assignedTo: "", scheduledFor: "" },
+      { id: "today-assigned", assignedTo: "Dana", scheduledFor: todayKey },
+      { id: "tomorrow-unassigned", assignedTo: "", scheduledFor: tomorrowKey },
+      { id: "future-assigned", assignedTo: "Morgan", scheduledFor: futureKey }
+    ], now).map((section) => section.key),
+    [
+      "unscheduled",
+      todayKey,
+      tomorrowKey,
+      futureKey
+    ]
+  );
+});

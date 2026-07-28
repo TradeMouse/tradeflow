@@ -4,6 +4,7 @@
 
 - 2026-07-14 00:18:26 -07:00: Reloaded `AGENTS.md`, `AGENT.md`, and all specialist instruction files under `agents/`: `coder`, `researcher`, `security`, `tester`, `reviewer`, `documenter`.
 - 2026-07-23 00:00:00 -07:00: Reloaded `AGENTS.md`, `AGENT.md`, and all specialist instruction files under `agents/`: `coder`, `researcher`, `security`, `tester`, `reviewer`, `documenter`. Confirmed agent structure remains `agents/coder/`, `agents/documenter/`, `agents/researcher/`, `agents/reviewer/`, `agents/security/`, `agents/tester/`.
+- 2026-07-27 00:00:00 -07:00: Updated `agents/tester/AGENT.md` so tester now expands or adds regression coverage whenever new code or behavior is introduced, in addition to running the relevant suite.
 - Discovered agent structure: `agents/coder/`, `agents/documenter/`, `agents/researcher/`, `agents/reviewer/`, `agents/security/`, `agents/tester/`.
 - Note: `.agents/` exists at the repo root but is empty.
 - Git bootstrap snapshot: branch `main` tracking `origin/main`; pre-existing working tree changes were present in `.gitignore` and `AGENT.md`.
@@ -126,3 +127,30 @@
 - Inputs: `tests/web-sms-consent.test.js`, `tests/backend-public-sms-optin.integration.test.js`
 - Acceptance Criteria: Tests cover tokenless page load behavior, phone prefill/display, public opt-in persistence, and the send-path bypass for already approved numbers.
 - Notes: Added focused regression tests for the public issue-token bootstrap, requested-phone prefill, tokenless POST rejection, public opt-in persistence, and the send-path bypass for already approved numbers. Verified the focused backend and page slices pass against the current tree, and the integrated backend SMS consent slice remains green.
+
+### T-014 - Raise Coverage With Backend Send Route Branch Tests
+
+- Status: In Progress
+- Owner: coder
+- Objective: Expand `tests/backend-job-send-route.test.js` so the send route covers the main rejection and replay branches that remain below the coverage gate.
+- Inputs: `apps/backend/src/routes/job-send.js`, `tests/backend-job-send-route.test.js`
+- Acceptance Criteria: Route tests cover method rejection, missing deliveries, missing job, unapproved job, degraded persistence, and replay behavior with stable assertions.
+- Notes: Coverage run on 2026-07-27 showed `apps/backend/src/routes/job-send.js` as one of the lowest-coverage files. This slice targets the largest branch surface first. Status updated for focused test expansion; verification pending until the new route cases are run.
+
+### T-015 - Raise Coverage With Web Sms Consent Branch Tests
+
+- Status: In Progress
+- Owner: tester
+- Objective: Expand `tests/web-sms-consent.test.js` to cover the remaining bootstrap and render branches in the public consent page.
+- Inputs: `apps/web/src/sms-consent.js`, `tests/web-sms-consent.test.js`
+- Acceptance Criteria: Tests cover consent lookup failure, missing lookup data, invalid submit handling, and the remaining public bootstrap branches without breaking the current approval flow.
+- Notes: `apps/web/src/sms-consent.js` is still below the coverage gate and already has a test harness in place, so this is the next highest-yield page slice.
+
+### T-016 - Cover Core Json Helpers
+
+- Status: In Progress
+- Owner: coder
+- Objective: Add direct regression coverage for the shared JSON helper functions.
+- Inputs: `packages/core/src/json.js`, `tests/core-json.test.js`
+- Acceptance Criteria: `clone()` and `safeJson()` are covered for success and fallback/error paths, and the helper file reaches full line coverage.
+- Notes: These helpers are tiny but cheap to cover, and they help close the remaining gap after the larger route and page slices.

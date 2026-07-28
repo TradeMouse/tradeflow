@@ -1,10 +1,86 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { JournalBackedJobStore } from "../apps/backend/src/storage/journal-backed-job-store.js";
-import { makeBackendJob as makeJob, makeWalUpsertEntry } from "./helpers/job-fixtures.js";
+import { makeBackendJob as makeJob, makeCustomerSignOff, makeWalUpsertEntry } from "./helpers/job-fixtures.js";
+
+function createStoreHelpers(overrides = {}) {
+  return {
+    clone: (value) => JSON.parse(JSON.stringify(value)),
+    normalizeJob: (job) => job,
+    recordKey: (orgId, id) => JSON.stringify([orgId, id]),
+    createPersistenceStatus: ({ attempted, persisted, reason, detail }) => ({
+      attempted: Boolean(attempted),
+      persisted: Boolean(persisted),
+      degraded: !persisted,
+      reason,
+      detail,
+      updatedAt: "2026-05-14T00:00:00.000Z"
+    }),
+    isValidStatusTransition: () => true,
+    tryParseJson: (raw) => {
+      try {
+        return JSON.parse(raw);
+      } catch {
+        return null;
+      }
+    },
+    isStoreSnapshot: (value) => Boolean(value && Array.isArray(value.jobs)),
+    deserializePersistedRecord: (entry) => ({
+      record: entry,
+      needsPolicyRewrite: false
+    }),
+    serializeRecordForPersistence: (record) => record,
+    buildTemporaryStorePath: (filePath) => `${filePath}.tmp-test`,
+    buildCorruptStoreBackupPath: (filePath) => `${filePath}.corrupt-test`,
+    quarantineCorruptStoreFile: async () => false,
+    ...overrides
+  };
+}
+
+async function createStoreFixture({
+  snapshot,
+  walEntries,
+  walPathMode = "file",
+  strictPersistenceMode = false,
+  helpers = {}
+} = {}) {
+  const tempDir = await mkdtemp(join(tmpdir(), "tradeflow-journal-store-extra-"));
+  const dataFile = join(tempDir, "jobs.json");
+  const walFilePath = walPathMode === "directory"
+    ? join(tempDir, "wal-dir")
+    : `${dataFile}.wal.jsonl`;
+
+  if (snapshot !== undefined) {
+    await writeFile(dataFile, JSON.stringify(snapshot, null, 2), "utf8");
+  }
+
+  if (walPathMode === "directory") {
+    await mkdir(walFilePath, { recursive: true });
+  } else if (Array.isArray(walEntries)) {
+    await writeFile(
+      walFilePath,
+      walEntries.map((entry) => JSON.stringify(entry)).join("\n"),
+      "utf8"
+    );
+  }
+
+  const store = new JournalBackedJobStore({
+    filePath: dataFile,
+    walFilePath,
+    strictPersistenceMode,
+    helpers: createStoreHelpers(helpers)
+  });
+
+  return {
+    tempDir,
+    dataFile,
+    walFilePath,
+    store
+  };
+}
 
 test("journal store recovers when WAL entry deserialization throws", async () => {
   const tempDir = await mkdtemp(join(tmpdir(), "tradeflow-journal-store-test-"));
@@ -150,4 +226,161 @@ test("journal store deletes all jobs for an org and rewrites the snapshot", asyn
     persisted.jobs.map((entry) => entry.job.id),
     ["job-delete-b"]
   );
+});
+
+test("journal store loads snapshot records and resolves token lookups", async () => {
+  const signOff = makeCustomerSignOff({
+    tokenHash: "signoff-token-hash-custom"
+  });
+  const smsConsent = {
+    tokenHash: "sms-consent-token-hash-custom",
+    status: "approved",
+    requestedPhone: "555-0101"
+  };
+  const jobWithTokens = makeJob("job-lookup-a", {
+    customerSignOff: signOff,
+    smsConsent
+  });
+  const otherJob = makeJob("job-lookup-b", {
+    customer: { name: "Other Customer", phone: "555-0102", address: "12 Birch" }
+  });
+  const { store } = await createStoreFixture({
+    snapshot: {
+      version: 1,
+      jobs: [
+        {
+          orgId: "org-demo",
+          job: jobWithTokens,
+          updatedAt: "2026-05-14T00:00:00.000Z"
+        },
+        {
+          orgId: "org-demo",
+          job: otherJob,
+          updatedAt: "2026-05-14T00:00:00.000Z"
+        }
+      ]
+    }
+  });
+
+  const listResult = await store.listByOrg("org-demo");
+  assert.equal(listResult.jobs.length, 2);
+  assert.equal(listResult.persistence.persisted, true);
+  assert.equal(listResult.persistence.reason, "durable");
+
+  const orgLookup = await store.findByOrgAndId("org-demo", jobWithTokens.id);
+  assert.equal(orgLookup.job.id, jobWithTokens.id);
+  assert.equal(orgLookup.job.customerSignOff.tokenHash, signOff.tokenHash);
+
+  const signOffLookup = await store.findByCustomerSignOffTokenHash(` ${signOff.tokenHash} `);
+  assert.equal(signOffLookup.orgId, "org-demo");
+  assert.equal(signOffLookup.job.id, jobWithTokens.id);
+
+  const smsLookup = await store.findBySmsConsentTokenHash(smsConsent.tokenHash);
+  assert.equal(smsLookup.orgId, "org-demo");
+  assert.equal(smsLookup.job.id, jobWithTokens.id);
+
+  const blankSignOffLookup = await store.findByCustomerSignOffTokenHash("   ");
+  assert.equal(blankSignOffLookup.job, null);
+
+  const readiness = await store.getReadinessStatus();
+  assert.equal(readiness.persistence.reason, "durable");
+});
+
+test("journal store upserts jobs and validates payloads", async () => {
+  const { store } = await createStoreFixture({
+    helpers: {
+      isValidStatusTransition: () => false
+    }
+  });
+
+  const invalidPayload = await store.upsert("org-demo", null);
+  assert.equal(invalidPayload.ok, false);
+  assert.equal(invalidPayload.status, 422);
+
+  const rejectedNewJob = await store.upsert("org-demo", makeJob("job-upsert-reject", { status: "approved" }));
+  assert.equal(rejectedNewJob.ok, false);
+  assert.equal(rejectedNewJob.status, 409);
+
+  const acceptedDraftJob = makeJob("job-upsert-draft");
+  const created = await store.upsert("org-demo", acceptedDraftJob);
+  assert.equal(created.ok, true);
+  assert.equal(created.status, 200);
+  assert.equal(created.persistence.persisted, true);
+
+  const stored = await store.findByOrgAndId("org-demo", acceptedDraftJob.id);
+  assert.equal(stored.job.id, acceptedDraftJob.id);
+  assert.equal(stored.persistence.reason, "durable");
+
+  const invalidTransition = await store.upsert("org-demo", makeJob("job-upsert-draft", { status: "approved" }));
+  assert.equal(invalidTransition.ok, false);
+  assert.equal(invalidTransition.status, 409);
+  assert.match(invalidTransition.error, /Invalid status transition/);
+});
+
+test("journal store reports wal read failures and strict write failures", async () => {
+  const { store: readFailureStore } = await createStoreFixture({
+    snapshot: {
+      version: 1,
+      jobs: [
+        {
+          orgId: "org-demo",
+          job: makeJob("job-read-failure"),
+          updatedAt: "2026-05-14T00:00:00.000Z"
+        }
+      ]
+    },
+    walPathMode: "directory"
+  });
+
+  const listResult = await readFailureStore.listByOrg("org-demo");
+  assert.equal(listResult.jobs.length, 1);
+  assert.equal(listResult.persistence.persisted, false);
+  assert.equal(listResult.persistence.reason, "wal_file_read_failed");
+
+  const { store: strictWriteStore } = await createStoreFixture({
+    strictPersistenceMode: true,
+    walPathMode: "directory"
+  });
+
+  const strictUpsert = await strictWriteStore.upsert("org-demo", makeJob("job-strict-upsert"));
+  assert.equal(strictUpsert.ok, false);
+  assert.equal(strictUpsert.status, 503);
+  assert.match(strictUpsert.error, /Durable persistence required in strict mode/);
+});
+
+test("journal store delete handles invalid org ids and no-op deletions", async () => {
+  const { store } = await createStoreFixture({
+    snapshot: {
+      version: 1,
+      jobs: [
+        {
+          orgId: "org-demo",
+          job: makeJob("job-delete-target"),
+          updatedAt: "2026-05-14T00:00:00.000Z"
+        },
+        {
+          orgId: "org-other",
+          job: makeJob("job-delete-keep", {
+            customer: { name: "Other Customer", phone: "555-0102", address: "12 Birch" }
+          }),
+          updatedAt: "2026-05-14T00:00:00.000Z"
+        }
+      ]
+    }
+  });
+
+  const invalidDelete = await store.deleteByOrg("");
+  assert.equal(invalidDelete.ok, false);
+  assert.equal(invalidDelete.status, 422);
+
+  const noOpDelete = await store.deleteByOrg("org-missing");
+  assert.equal(noOpDelete.ok, true);
+  assert.equal(noOpDelete.deletedCount, 0);
+
+  const appliedDelete = await store.deleteByOrg("org-demo");
+  assert.equal(appliedDelete.ok, true);
+  assert.equal(appliedDelete.deletedCount, 1);
+
+  const remaining = await store.listByOrg("org-other");
+  assert.equal(remaining.jobs.length, 1);
 });
