@@ -154,3 +154,12 @@
 - Inputs: `packages/core/src/json.js`, `tests/core-json.test.js`
 - Acceptance Criteria: `clone()` and `safeJson()` are covered for success and fallback/error paths, and the helper file reaches full line coverage.
 - Notes: These helpers are tiny but cheap to cover, and they help close the remaining gap after the larger route and page slices.
+
+### T-017 - Clean Public Privacy Policy Page
+
+- Status: Done
+- Owner: ENGINEER
+- Objective: Remove malformed markup from the public privacy policy page and keep the Twilio-required SMS disclosures in one clean public source.
+- Inputs: `apps/web/privacy.html`, `tests/web-privacy-page.test.js`, `docs/TWILIO_CAMPAIGN_REGISTRATION.md`
+- Acceptance Criteria: The privacy page is valid HTML, contains one canonical non-sharing disclosure, includes the message frequency and rates language, and is covered by a regression test that guards the public copy.
+- Notes: The repo already had the right policy content; the cleanup removed the stray nested `<!DOCTYPE html>` and redundant duplicate paragraphs so the public page is easier for reviewers and crawlers to verify. Verified with `node --test tests/web-privacy-page.test.js tests/web-sms-consent.test.js`.
