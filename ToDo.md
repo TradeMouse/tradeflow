@@ -19,6 +19,24 @@
 
 ## Active Work
 
+### T-022 - R0 Android Release Closeout Evidence
+
+- Status: Done
+- Owner: ENGINEER
+- Objective: Close the R0 evidence pack: suite on ship SHA, Sentry DSN injection into EAS/CI, go/no-go update, first-upload doc reconciliation.
+- Inputs: `apps/mobile/eas.json`, `.github/workflows/android-release.yml`, `docs/PHASE5_ANDROID_RELEASE_GO_NO_GO_CHECKLIST.md`, `docs/POST_INITIAL_RELEASE_ROADMAP.md`
+- Acceptance Criteria: Evidence doc exists; Sentry DSN wired for release builds via CI secret; checklist reflects CONDITIONAL-GO with remaining operator rows; stale first-upload blocker wording fixed; full suite green on ship SHA.
+- Notes: `docs/evidence/phase5/PHASE5_R0_RELEASE_CLOSEOUT_EVIDENCE.md` added. `npm test` → 374/374. EAS submit + live Sentry event IDs remain operator-pending (no EXPO_TOKEN/Play SA in this environment).
+
+### T-023 - R1 Pilot Stabilization Prep
+
+- Status: Done
+- Owner: ENGINEER
+- Objective: Define pilot monitoring expectations and tighten first-run recovery guidance ahead of Internal Testing installs.
+- Inputs: onboarding screen, reliability docs
+- Acceptance Criteria: Pilot monitoring doc published; onboarding recovery hint added; linked from docs index.
+- Notes: Added `docs/PHASE_R1_PILOT_STABILIZATION.md`; onboarding send step now points pilots to Settings for access-code/backend recovery.
+
 ### T-020 - R4 Operational Job Status Transitions
 
 - Status: Done

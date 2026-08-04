@@ -19,7 +19,7 @@ Tradeflow is ready for Android release closeout, with the core product flow impl
 - Customer estimate sign-off is implemented with tokenized approval links, a mobile-friendly public approval page, and worker-side visibility for approval metadata.
 - Voice-edit foundation is implemented for explicit labor-rate, customer/contact, scope, follow-up, customer message, and line-item updates while preserving manual draft edits, with a dismissible low-confidence review banner for unclear captures.
 
-The active release blocker is external: Google Play still requires one first manual Internal Testing upload before scripted EAS submit can complete. iOS remains deferred until after Android rollout/release stabilization.
+The first manual Google Play Internal Testing upload prerequisite is complete (see `docs/NEXT_STEPS.md` 2026-06-10 and `docs/PHASE5_PLAY_FIRST_SUBMISSION_RUNBOOK.md`). Remaining R0 work is scripted EAS submit evidence, Sentry live-event proof, and flipping `docs/PHASE5_ANDROID_RELEASE_GO_NO_GO_CHECKLIST.md`. iOS remains deferred until after Android rollout/release stabilization.
 
 ## Roadmap Principles
 
@@ -35,8 +35,8 @@ Target: Immediate release unblock.
 
 Goals:
 
-- Complete one-time Google Play Console manual Internal Testing upload.
-- Rerun scripted EAS submit path and capture evidence.
+- First manual Google Play Internal Testing upload is complete.
+- Rerun scripted EAS submit path and capture evidence (build ID + submit job ID).
 - Verify the release build against the current Android pilot checklist.
 - Confirm provider, send, and reliability metrics after first pilot installs.
 
