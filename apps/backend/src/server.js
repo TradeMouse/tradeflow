@@ -80,10 +80,44 @@ const STATUS_SEQUENCE = Object.freeze([
   "approved",
   "customer_signed_off"
 ]);
+const OPERATIONAL_STATUSES = Object.freeze([
+  "scheduled",
+  "in_progress",
+  "completed",
+  "needs_follow_up"
+]);
 const ESTIMATE_REVISION_STATUS_TRANSITIONS = new Set([
   "approved->ready_for_review",
   "customer_signed_off->ready_for_review",
   "customer_signed_off->approved"
+]);
+const OPERATIONAL_STATUS_TRANSITIONS = new Set([
+  "approved->scheduled",
+  "approved->in_progress",
+  "approved->completed",
+  "approved->needs_follow_up",
+  "customer_signed_off->scheduled",
+  "customer_signed_off->in_progress",
+  "customer_signed_off->completed",
+  "customer_signed_off->needs_follow_up",
+  "ready_for_review->scheduled",
+  "ready_for_review->in_progress",
+  "ready_for_review->completed",
+  "ready_for_review->needs_follow_up",
+  "scheduled->in_progress",
+  "scheduled->needs_follow_up",
+  "scheduled->completed",
+  "scheduled->scheduled",
+  "in_progress->completed",
+  "in_progress->needs_follow_up",
+  "in_progress->scheduled",
+  "in_progress->in_progress",
+  "needs_follow_up->scheduled",
+  "needs_follow_up->in_progress",
+  "needs_follow_up->completed",
+  "needs_follow_up->needs_follow_up",
+  "completed->needs_follow_up",
+  "completed->completed"
 ]);
 const SENSITIVE_JOB_FIELDS = Object.freeze([
   "customer.phone",
@@ -93,7 +127,7 @@ const SENSITIVE_JOB_FIELDS = Object.freeze([
 ]);
 const ENCRYPTED_VALUE_PREFIX = "enc_v1:";
 const REDACTED_SENSITIVE_VALUE = "";
-const ALLOWED_STATUS = new Set(STATUS_SEQUENCE);
+const ALLOWED_STATUS = new Set([...STATUS_SEQUENCE, ...OPERATIONAL_STATUSES]);
 const requestBodyLimit = readRequestBodyLimit(process.env.TRADEFLOW_REQUEST_BODY_LIMIT_BYTES);
 const mediaUploadByteLimit = readMediaUploadLimit(process.env.TRADEFLOW_BACKEND_MEDIA_MAX_UPLOAD_BYTES);
 const transcriptPersistenceMode = readTranscriptPersistenceMode(process.env.TRADEFLOW_BACKEND_TRANSCRIPT_POLICY);
@@ -2322,6 +2356,10 @@ function isValidStatusTransition(previousStatus, nextStatus) {
   }
 
   if (ESTIMATE_REVISION_STATUS_TRANSITIONS.has(`${previousStatus}->${nextStatus}`)) {
+    return true;
+  }
+
+  if (OPERATIONAL_STATUS_TRANSITIONS.has(`${previousStatus}->${nextStatus}`)) {
     return true;
   }
 

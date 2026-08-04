@@ -95,6 +95,23 @@ const JOB_DETAIL_SECTIONS = [
   }
 ];
 
+const OPERATIONAL_STATUS_OPTIONS = Object.freeze([
+  { value: "scheduled", label: "Scheduled" },
+  { value: "in_progress", label: "In Progress" },
+  { value: "completed", label: "Completed" },
+  { value: "needs_follow_up", label: "Needs Follow Up" }
+]);
+
+const OPERATIONAL_STATUS_CONTROL_STATUSES = new Set([
+  "ready_for_review",
+  "approved",
+  "customer_signed_off",
+  "scheduled",
+  "in_progress",
+  "completed",
+  "needs_follow_up"
+]);
+
 export function JobDetailScreen({
   jobs,
   job,
@@ -621,7 +638,7 @@ export function JobDetailScreen({
           customerTitle={editForm.customerName || (isPlaceholderCustomerName(safeJob.customer?.name) ? "New customer" : "Customer")}
           tradeTypeLabel={editableJob.tradeType || "General service"}
           scheduleLabel={scheduleSummary.label}
-          statusLabel={toReadableStatus(safeJob.status, safeJob.delivery, safeJob.smsConsent)}
+          statusLabel={toReadableStatus(editableJob.status || safeJob.status, safeJob.delivery, safeJob.smsConsent)}
           laborRateLabel={`Labor rate $${Number(editableJob.laborRate || 0).toFixed(2)}/hr`}
           onBack={onBack}
           onRefresh={onRefresh}
@@ -813,6 +830,42 @@ export function JobDetailScreen({
                   style={styles.input}
                   value={editForm.assignedTo}
                 />
+
+                {canShowOperationalStatusControls(editForm.status || safeJob.status) ? (
+                  <>
+                    <Text style={styles.inputLabel}>Job Status</Text>
+                    <Text style={styles.bodyTextMuted}>
+                      Move the job through dispatch once the estimate is ready or already in the field.
+                    </Text>
+                    <View style={styles.choiceRow}>
+                      {OPERATIONAL_STATUS_OPTIONS.map((option) => {
+                        const selected = (editForm.status || safeJob.status) === option.value;
+                        return (
+                          <Pressable
+                            key={option.value}
+                            accessibilityLabel={`Set job status to ${option.label}`}
+                            accessibilityRole="button"
+                            onPress={() => updateFormField("status", option.value)}
+                            style={({ pressed }) => [
+                              styles.choiceChip,
+                              selected && styles.choiceChipSelected,
+                              pressed && styles.buttonPressed
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.choiceChipText,
+                                selected && styles.choiceChipTextSelected
+                              ]}
+                            >
+                              {option.label}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </>
+                ) : null}
 
                 <Text style={styles.bodyTextMuted}>
                   Voice tip: say "schedule for 2026-06-30" or "assign to Mike" to update this section.
@@ -1086,9 +1139,21 @@ export function toReadableStatus(status, delivery, smsConsent) {
       return hasSuccessfulDelivery({ delivery }) ? "Sent" : "Send Pending";
     case "customer_signed_off":
       return "Customer Signed Off";
+    case "scheduled":
+      return "Scheduled";
+    case "in_progress":
+      return "In Progress";
+    case "completed":
+      return "Completed";
+    case "needs_follow_up":
+      return "Needs Follow Up";
     default:
       return "In Progress";
   }
+}
+
+export function canShowOperationalStatusControls(status) {
+  return OPERATIONAL_STATUS_CONTROL_STATUSES.has(sanitizeString(status, ""));
 }
 
 export function toReadableDeliveryStatus(status) {
