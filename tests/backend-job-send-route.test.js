@@ -270,7 +270,9 @@ test("job send rejects non-POST methods", async () => {
 
 test("job send rejects requests without deliveries or a single channel recipient", async () => {
   const harness = createRouteHarness({
-    body: {}
+    body: {
+      message: "Missing channel and recipient"
+    }
   });
 
   await harness.route.handleJobSendRequest(
@@ -285,13 +287,52 @@ test("job send rejects requests without deliveries or a single channel recipient
   );
 
   assert.equal(harness.response?.status, 422);
-  assert.match(harness.response?.body?.error, /channel and recipient or deliveries/);
+  assert.equal(
+    harness.response?.body?.error,
+    "Send request requires channel and recipient or deliveries"
+  );
+  assert.equal(harness.sendCalls.length, 0);
+});
+
+test("job send rejects incomplete deliveries arrays that normalize to empty", async () => {
+  const harness = createRouteHarness({
+    body: {
+      deliveries: [
+        { channel: "sms" },
+        { recipient: "customer@example.com" },
+        null
+      ],
+      message: "No valid targets"
+    }
+  });
+
+  await harness.route.handleJobSendRequest(
+    harness.request,
+    {},
+    {
+      jobId: harness.job.id,
+      requestContext: {
+        requestId: "request-3b"
+      }
+    }
+  );
+
+  assert.equal(harness.response?.status, 422);
+  assert.equal(
+    harness.response?.body?.error,
+    "Send request requires channel and recipient or deliveries"
+  );
   assert.equal(harness.sendCalls.length, 0);
 });
 
 test("job send returns 404 when the job cannot be found", async () => {
   const harness = createRouteHarness({
-    lookupJob: null
+    lookupJob: null,
+    lookupPersistence: {
+      persisted: true,
+      degraded: false,
+      reason: "not_found"
+    }
   });
 
   await harness.route.handleJobSendRequest(
@@ -307,6 +348,11 @@ test("job send returns 404 when the job cannot be found", async () => {
 
   assert.equal(harness.response?.status, 404);
   assert.equal(harness.response?.body?.error, "Job not found");
+  assert.deepEqual(harness.response?.body?.persistence, {
+    persisted: true,
+    degraded: false,
+    reason: "not_found"
+  });
   assert.equal(harness.sendCalls.length, 0);
 });
 
@@ -314,8 +360,12 @@ test("job send returns 409 when the job is not approved", async () => {
   const harness = createRouteHarness({
     job: buildApprovedJob({
       id: "job-route-pending",
-      status: "pending"
-    })
+      status: "draft"
+    }),
+    lookupPersistence: {
+      persisted: true,
+      degraded: false
+    }
   });
 
   await harness.route.handleJobSendRequest(
@@ -330,18 +380,36 @@ test("job send returns 409 when the job is not approved", async () => {
   );
 
   assert.equal(harness.response?.status, 409);
-  assert.match(harness.response?.body?.error, /Job must be approved before send/);
+  assert.equal(
+    harness.response?.body?.error,
+    "Job must be approved before send (current status: draft)"
+  );
+  assert.deepEqual(harness.response?.body?.persistence, {
+    persisted: true,
+    degraded: false
+  });
   assert.equal(harness.sendCalls.length, 0);
 });
 
 test("job send blocks delivery when strict persistence is degraded", async () => {
+  const sendMetrics = [];
+  const logEvents = [];
   const harness = createRouteHarness({
     persistenceStrictMode: true,
     lookupPersistence: {
       persisted: false,
       degraded: true,
       reason: "file_read_failed"
-    }
+    },
+    observability: {
+      recordSendCall(metric) {
+        sendMetrics.push(metric);
+      },
+      log(level, event, details) {
+        logEvents.push({ level, event, details });
+      }
+    },
+    sanitizeProviderMetricReason: (value) => `sanitized:${value}`
   });
 
   await harness.route.handleJobSendRequest(
@@ -356,25 +424,48 @@ test("job send blocks delivery when strict persistence is degraded", async () =>
   );
 
   assert.equal(harness.response?.status, 503);
-  assert.match(harness.response?.body?.error, /Persistent job storage is degraded/);
+  assert.equal(
+    harness.response?.body?.error,
+    "Persistent job storage is degraded; send blocked before delivery."
+  );
+  assert.deepEqual(harness.response?.body?.persistence, {
+    persisted: false,
+    degraded: true,
+    reason: "file_read_failed"
+  });
+  assert.deepEqual(sendMetrics, [{ success: false, replayed: false }]);
+  assert.equal(logEvents.length, 1);
+  assert.equal(logEvents[0]?.level, "warn");
+  assert.equal(logEvents[0]?.event, "send_delivery_persist_failed");
+  assert.equal(logEvents[0]?.details?.reason, "sanitized:file_read_failed");
+  assert.equal(logEvents[0]?.details?.statusCode, 503);
   assert.equal(harness.sendCalls.length, 0);
 });
 
 test("job send replays an existing failed attempt without calling providers", async () => {
+  const sendMetrics = [];
+  const priorDelivery = {
+    status: "failed",
+    attempts: [
+      {
+        idempotencyKey: "route-email-fallback",
+        status: "failed",
+        providerStatusCode: 502,
+        error: "prior failure",
+        lastError: "prior failure"
+      }
+    ]
+  };
   const harness = createRouteHarness({
     job: buildApprovedJob({
-      delivery: {
-        attempts: [
-          {
-            idempotencyKey: "route-email-fallback",
-            status: "failed",
-            providerStatusCode: 502,
-            error: "prior failure",
-            lastError: "prior failure"
-          }
-        ]
-      }
-    })
+      delivery: priorDelivery
+    }),
+    observability: {
+      recordSendCall(metric) {
+        sendMetrics.push(metric);
+      },
+      log() {}
+    }
   });
 
   await harness.route.handleJobSendRequest(
@@ -389,8 +480,58 @@ test("job send replays an existing failed attempt without calling providers", as
   );
 
   assert.equal(harness.response?.status, 502);
+  assert.equal(harness.response?.body?.idempotency?.key, "route-email-fallback");
   assert.equal(harness.response?.body?.idempotency?.replayed, true);
   assert.equal(harness.response?.body?.error, "prior failure");
+  assert.deepEqual(harness.response?.body?.delivery, priorDelivery);
+  assert.equal(harness.response?.body?.job?.id, harness.job.id);
+  assert.deepEqual(sendMetrics, [{ success: false, replayed: true }]);
+  assert.equal(harness.sendCalls.length, 0);
+});
+
+test("job send replays an existing successful attempt without calling providers", async () => {
+  const sendMetrics = [];
+  const priorDelivery = {
+    status: "sent",
+    attempts: [
+      {
+        idempotencyKey: "route-email-fallback",
+        status: "sent",
+        providerStatusCode: 200,
+        error: "",
+        lastError: ""
+      }
+    ]
+  };
+  const harness = createRouteHarness({
+    job: buildApprovedJob({
+      delivery: priorDelivery
+    }),
+    observability: {
+      recordSendCall(metric) {
+        sendMetrics.push(metric);
+      },
+      log() {}
+    }
+  });
+
+  await harness.route.handleJobSendRequest(
+    harness.request,
+    {},
+    {
+      jobId: harness.job.id,
+      requestContext: {
+        requestId: "request-7b"
+      }
+    }
+  );
+
+  assert.equal(harness.response?.status, 200);
+  assert.equal(harness.response?.body?.idempotency?.key, "route-email-fallback");
+  assert.equal(harness.response?.body?.idempotency?.replayed, true);
+  assert.equal(harness.response?.body?.error, undefined);
+  assert.deepEqual(harness.response?.body?.delivery, priorDelivery);
+  assert.deepEqual(sendMetrics, [{ success: true, replayed: true }]);
   assert.equal(harness.sendCalls.length, 0);
 });
 

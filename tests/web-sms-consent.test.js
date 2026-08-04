@@ -154,6 +154,8 @@ async function loadSmsConsentScript({ search = "", href = "https://tradeflow.tes
   elements.mobileNumber.value = "";
   elements.submitButton.textContent = "";
   elements.submitButton.disabled = false;
+  elements.consentForm.checkValidity = () => true;
+  elements.consentForm.reportValidity = () => true;
 
   const windowStub = {
     location: { search, href },
@@ -689,6 +691,339 @@ test("sms consent page prefills the phone number from lookup results", async () 
     assert.equal(harness.unhandledRejections.length, 0);
     assert.equal(elements.mobileNumber.value, "+15550006666");
     assert.equal(elements.consentForm.classList.contains("hidden"), false);
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test("sms consent page surfaces consent lookup failure for tokenized links", async () => {
+  const harness = await loadSmsConsentScript({
+    search: "?token=bad-token&api=https://tradeflow.test/api/sms-consents",
+    fetchImpl: async (url) => {
+      assert.equal(url.toString(), "https://tradeflow.test/api/sms-consents?token=bad-token");
+      return jsonResponse({ error: "Consent link is invalid or expired." }, { ok: false, status: 404 });
+    }
+  });
+
+  try {
+    assert.equal(harness.unhandledRejections.length, 0);
+    assert.equal(elements.consentForm.classList.contains("hidden"), false);
+    assert.equal(elements.successState.classList.contains("hidden"), true);
+    assert.match(elements.statusBanner.textContent, /Consent link is invalid or expired\./);
+    assert.equal(elements.statusBanner.dataset.tone, "error");
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test("sms consent page surfaces network failures during tokenized consent lookup", async () => {
+  const harness = await loadSmsConsentScript({
+    search: "?token=offline-token&api=https://tradeflow.test/api/sms-consents",
+    fetchImpl: async () => {
+      throw new Error("Network unavailable");
+    }
+  });
+
+  try {
+    assert.equal(harness.unhandledRejections.length, 0);
+    assert.equal(elements.consentForm.classList.contains("hidden"), false);
+    assert.match(elements.statusBanner.textContent, /Network unavailable/);
+    assert.equal(elements.statusBanner.dataset.tone, "error");
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test("sms consent page keeps an empty opt-in form when nested job consent data is missing", async () => {
+  const harness = await loadSmsConsentScript({
+    search: "?token=job-empty-token&api=https://tradeflow.test/api/sms-consents",
+    fetchImpl: async (url) => {
+      assert.equal(url.toString(), "https://tradeflow.test/api/sms-consents?token=job-empty-token");
+      return jsonResponse({
+        job: {
+          id: "job-1",
+          smsConsent: null
+        }
+      });
+    }
+  });
+
+  try {
+    assert.equal(harness.unhandledRejections.length, 0);
+    assert.equal(elements.consentForm.classList.contains("hidden"), false);
+    assert.match(elements.statusBanner.textContent, /Enter your name and mobile number to opt in\./);
+    assert.equal(elements.submitButton.disabled, true);
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test("sms consent page rejects submit attempts that are missing the contact name", async () => {
+  const fetchCalls = [];
+  const harness = await loadSmsConsentScript({
+    search: "",
+    fetchImpl: async (url, options = {}) => {
+      const method = options.method || "GET";
+      fetchCalls.push({ url: url.toString(), method });
+
+      if (method === "GET") {
+        return jsonResponse({
+          token: "public-issue-token",
+          smsConsent: {
+            status: "requested",
+            requestedAt: "2026-07-23T12:00:00.000Z"
+          }
+        });
+      }
+
+      throw new Error("Submit should not be attempted when the name is missing");
+    }
+  });
+
+  try {
+    elements.fullName.value = "   ";
+    elements.mobileNumber.value = "+15550006666";
+    elements.consentCheckbox.checked = true;
+    elements.fullName.dispatchEvent({ type: "input" });
+    elements.mobileNumber.dispatchEvent({ type: "input" });
+    elements.consentCheckbox.dispatchEvent({ type: "change" });
+
+    assert.equal(elements.submitButton.disabled, true);
+
+    elements.consentForm.dispatchEvent({
+      type: "submit",
+      preventDefault() {}
+    });
+
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(fetchCalls.length, 1);
+    assert.equal(fetchCalls[0].method, "GET");
+    assert.match(elements.statusBanner.textContent, /Complete the form and confirm consent before submitting\./);
+    assert.equal(elements.statusBanner.dataset.tone, "error");
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test("sms consent page reports submit failures without hiding the form", async () => {
+  const fetchCalls = [];
+  const harness = await loadSmsConsentScript({
+    search: "",
+    fetchImpl: async (url, options = {}) => {
+      const method = options.method || "GET";
+      fetchCalls.push({ url: url.toString(), method });
+
+      if (method === "GET") {
+        return jsonResponse({
+          token: "public-issue-token",
+          smsConsent: {
+            status: "requested",
+            requestedAt: "2026-07-23T12:00:00.000Z"
+          }
+        });
+      }
+
+      return jsonResponse({ message: "Unable to record consent right now." }, { ok: false, status: 500 });
+    }
+  });
+
+  try {
+    elements.fullName.value = "Alex Rivera";
+    elements.mobileNumber.value = "+15550006666";
+    elements.consentCheckbox.checked = true;
+    elements.fullName.dispatchEvent({ type: "input" });
+    elements.mobileNumber.dispatchEvent({ type: "input" });
+    elements.consentCheckbox.dispatchEvent({ type: "change" });
+    elements.consentForm.dispatchEvent({
+      type: "submit",
+      preventDefault() {}
+    });
+
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(fetchCalls.length, 2);
+    assert.equal(fetchCalls[1].method, "POST");
+    assert.equal(elements.consentForm.classList.contains("hidden"), false);
+    assert.match(elements.statusBanner.textContent, /Unable to record consent right now\./);
+    assert.equal(elements.statusBanner.dataset.tone, "error");
+    assert.equal(elements.submitButton.disabled, false);
+    assert.equal(elements.submitButton.textContent, "Send me text updates");
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test("sms consent page reports invalid form submissions through reportValidity", async () => {
+  let reportValidityCalls = 0;
+  const harness = await loadSmsConsentScript({
+    search: "",
+    fetchImpl: async () => jsonResponse({
+      token: "public-issue-token",
+      smsConsent: {
+        status: "requested",
+        requestedAt: "2026-07-23T12:00:00.000Z"
+      }
+    })
+  });
+
+  try {
+    elements.consentForm.checkValidity = () => false;
+    elements.consentForm.reportValidity = () => {
+      reportValidityCalls += 1;
+      return false;
+    };
+
+    elements.consentForm.dispatchEvent({
+      type: "submit",
+      preventDefault() {}
+    });
+
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(reportValidityCalls, 1);
+    assert.equal(elements.consentForm.classList.contains("hidden"), false);
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test("sms consent page bootstraps public issue sessions from trailing-slash api urls", async () => {
+  const fetchCalls = [];
+  const harness = await loadSmsConsentScript({
+    search: "?api=https://tradeflow.test/api/sms-consents/",
+    fetchImpl: async (url, options = {}) => {
+      const method = options.method || "GET";
+      fetchCalls.push({ url: url.toString(), method });
+
+      if (url.toString() === "https://tradeflow.test/api/sms-consents/public" && method === "GET") {
+        return jsonResponse({
+          token: "public-issue-token",
+          smsConsent: {
+            status: "requested",
+            requestedAt: "2026-07-23T12:00:00.000Z"
+          }
+        });
+      }
+
+      throw new Error(`Unexpected fetch: ${method} ${url.toString()}`);
+    }
+  });
+
+  try {
+    assert.equal(harness.unhandledRejections.length, 0);
+    assert.equal(fetchCalls.length, 1);
+    assert.equal(fetchCalls[0].url, "https://tradeflow.test/api/sms-consents/public");
+    assert.equal(elements.consentForm.classList.contains("hidden"), false);
+    assert.match(elements.statusBanner.textContent, /Review the consent terms before submitting\./);
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test("sms consent page surfaces non-json public bootstrap failures with a status fallback", async () => {
+  const harness = await loadSmsConsentScript({
+    search: "",
+    fetchImpl: async (url) => {
+      assert.equal(url.toString(), "https://tradeflow.test/api/sms-consents/public");
+      return {
+        ok: false,
+        status: 502,
+        json: async () => {
+          throw new Error("not json");
+        }
+      };
+    }
+  });
+
+  try {
+    assert.equal(harness.unhandledRejections.length, 0);
+    assert.equal(elements.consentForm.classList.contains("hidden"), false);
+    assert.match(elements.statusBanner.textContent, /Request failed \(502\)/);
+    assert.equal(elements.statusBanner.dataset.tone, "error");
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test("sms consent page renders nested job consent payloads during tokenized bootstrap", async () => {
+  const harness = await loadSmsConsentScript({
+    search: "?token=nested-token&api=https://tradeflow.test/api/sms-consents",
+    fetchImpl: async (url) => {
+      assert.equal(url.toString(), "https://tradeflow.test/api/sms-consents?token=nested-token");
+      return jsonResponse({
+        job: {
+          smsConsent: {
+            status: "requested",
+            requestedPhone: "+15550007777",
+            requested_at: "2026-07-23T12:00:00.000Z",
+            updated_at: "2026-07-23T12:01:00.000Z"
+          }
+        }
+      });
+    }
+  });
+
+  try {
+    assert.equal(harness.unhandledRejections.length, 0);
+    assert.equal(elements.mobileNumber.value, "+15550007777");
+    assert.equal(elements.consentForm.classList.contains("hidden"), false);
+    assert.match(elements.statusBanner.textContent, /Review the consent terms before submitting\./);
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test("sms consent page keeps approval confirmation when localStorage persistence fails", async () => {
+  const harness = await loadSmsConsentScript({
+    search: "",
+    fetchImpl: async (url, options = {}) => {
+      const method = options.method || "GET";
+      if (method === "GET") {
+        return jsonResponse({
+          token: "public-issue-token",
+          smsConsent: {
+            status: "requested",
+            requestedAt: "2026-07-23T12:00:00.000Z"
+          }
+        });
+      }
+
+      return jsonResponse({
+        smsConsent: {
+          status: "approved",
+          approvedAt: "2026-07-23T12:05:00.000Z",
+          requestedPhone: "+15550006666"
+        }
+      });
+    }
+  });
+
+  try {
+    window.localStorage.setItem = () => {
+      throw new Error("quota exceeded");
+    };
+
+    elements.fullName.value = "Alex Rivera";
+    elements.mobileNumber.value = "+15550006666";
+    elements.jobReference.value = "JOB-42";
+    elements.consentCheckbox.checked = true;
+    elements.fullName.dispatchEvent({ type: "input" });
+    elements.mobileNumber.dispatchEvent({ type: "input" });
+    elements.consentCheckbox.dispatchEvent({ type: "change" });
+    elements.consentForm.dispatchEvent({
+      type: "submit",
+      preventDefault() {}
+    });
+
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(harness.unhandledRejections.length, 0);
+    assert.equal(elements.consentForm.classList.contains("hidden"), true);
+    assert.match(elements.successText.textContent, /Consent recorded\./);
+    assert.match(elements.statusBanner.textContent, /Consent recorded\./);
   } finally {
     harness.cleanup();
   }
