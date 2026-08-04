@@ -4,7 +4,11 @@ export const JobStatus = Object.freeze({
   Transcribing: "transcribing",
   Extracting: "extracting",
   ReadyForReview: "ready_for_review",
-  Approved: "approved"
+  Approved: "approved",
+  Scheduled: "scheduled",
+  InProgress: "in_progress",
+  Completed: "completed",
+  NeedsFollowUp: "needs_follow_up"
 });
 
 export function createCustomer({ name, phone, address, email }) {

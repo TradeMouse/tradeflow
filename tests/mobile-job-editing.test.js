@@ -77,6 +77,7 @@ test("buildEditableJobUpdate saves edited core fields and recomputes line totals
     customerAddress: "42 Service Lane",
     tradeType: "plumbing",
     laborRate: "125.50",
+    status: "ready_for_review",
     summary: "Replace leaking valve",
     recommendedFollowUp: "Return for pressure check.",
     customerMessage: "Estimate ready.",
@@ -99,6 +100,7 @@ test("buildEditableJobUpdate saves edited core fields and recomputes line totals
   assert.equal(updated.customer.email, "alex@example.com");
   assert.equal(updated.tradeType, "plumbing");
   assert.equal(updated.laborRate, 125.5);
+  assert.equal(updated.status, "ready_for_review");
   assert.equal(updated.summary, "Replace leaking valve");
   assert.equal(updated.recommendedFollowUp, "Return for pressure check.");
   assert.equal(updated.customerMessage, "Estimate ready.");

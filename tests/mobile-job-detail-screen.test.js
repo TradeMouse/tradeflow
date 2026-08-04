@@ -175,6 +175,7 @@ const jobDetailScreenModule = mobileRequire("./src/screens/job-detail-screen.js"
 const { JobDetailScreen } = jobDetailScreenModule;
 const {
   addDays,
+  canShowOperationalStatusControls,
   formatHistoryDate,
   isSafePhotoPreviewUrl,
   isTrustedMediaUrl,
@@ -389,7 +390,21 @@ test("job detail screen helper utilities cover status, date, and media guards", 
     "Send Pending"
   );
   assert.equal(toReadableStatus("customer_signed_off"), "Customer Signed Off");
+  assert.equal(toReadableStatus("scheduled"), "Scheduled");
+  assert.equal(toReadableStatus("in_progress"), "In Progress");
+  assert.equal(toReadableStatus("completed"), "Completed");
+  assert.equal(toReadableStatus("needs_follow_up"), "Needs Follow Up");
   assert.equal(toReadableStatus("unknown"), "In Progress");
+
+  assert.equal(canShowOperationalStatusControls("ready_for_review"), true);
+  assert.equal(canShowOperationalStatusControls("approved"), true);
+  assert.equal(canShowOperationalStatusControls("customer_signed_off"), true);
+  assert.equal(canShowOperationalStatusControls("scheduled"), true);
+  assert.equal(canShowOperationalStatusControls("in_progress"), true);
+  assert.equal(canShowOperationalStatusControls("completed"), true);
+  assert.equal(canShowOperationalStatusControls("needs_follow_up"), true);
+  assert.equal(canShowOperationalStatusControls("draft"), false);
+  assert.equal(canShowOperationalStatusControls("transcribing"), false);
 
   assert.equal(toReadableDeliveryStatus("sent"), "Sent");
   assert.equal(toReadableDeliveryStatus("failed"), "Not Sent");
@@ -435,6 +450,89 @@ test("job detail screen helper utilities cover status, date, and media guards", 
     isSafePhotoPreviewUrl("https://example.invalid/photo.jpg", "https://media.tradeflow.example"),
     false
   );
+});
+
+test("job detail dispatch chips update operational status through save path", async () => {
+  const savedJobs = [];
+  const readyJob = {
+    ...BASE_JOB,
+    id: "job-ops-status-controls",
+    status: "ready_for_review",
+    customer: {
+      name: "Ops Customer",
+      phone: "555-0199",
+      email: "ops@example.com",
+      address: "12 Dispatch Way"
+    }
+  };
+
+  let renderer;
+  try {
+    await act(async () => {
+      renderer = TestRenderer.create(
+        React.createElement(JobDetailScreen, {
+          ...createProps(readyJob),
+          onSaveJob: async (jobToSave) => {
+            savedJobs.push(jobToSave);
+          }
+        })
+      );
+    });
+
+    findPressableByAccessibilityLabel(renderer.root, "Set job status to Scheduled");
+    findPressableByAccessibilityLabel(renderer.root, "Set job status to In Progress");
+    findPressableByAccessibilityLabel(renderer.root, "Set job status to Completed");
+    findPressableByAccessibilityLabel(renderer.root, "Set job status to Needs Follow Up");
+
+    await act(async () => {
+      findPressableByAccessibilityLabel(
+        renderer.root,
+        "Set job status to In Progress"
+      ).props.onPress();
+    });
+
+    findTextNode(renderer.root, "In Progress");
+
+    await act(async () => {
+      await findPressableForText(renderer.root, "Save Changes").props.onPress();
+    });
+
+    assert.equal(savedJobs.length, 1);
+    assert.equal(savedJobs[0].status, "in_progress");
+  } finally {
+    if (renderer) {
+      await act(async () => {
+        renderer.unmount();
+      });
+    }
+  }
+});
+
+test("job detail hides operational status chips for draft jobs", async () => {
+  let renderer;
+  try {
+    await act(async () => {
+      renderer = TestRenderer.create(
+        React.createElement(JobDetailScreen, createProps({
+          ...BASE_JOB,
+          status: "draft"
+        }))
+      );
+    });
+
+    const matches = renderer.root.findAll(
+      (node) => node.type === Pressable
+        && typeof node.props?.accessibilityLabel === "string"
+        && node.props.accessibilityLabel.startsWith("Set job status to ")
+    );
+    assert.equal(matches.length, 0);
+  } finally {
+    if (renderer) {
+      await act(async () => {
+        renderer.unmount();
+      });
+    }
+  }
 });
 
 test("job detail subcomponents render the major delivery, consent, and action states", async () => {

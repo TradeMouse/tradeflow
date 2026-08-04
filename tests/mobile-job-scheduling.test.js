@@ -59,6 +59,25 @@ test("createEditableJobForm and buildEditableJobUpdate preserve schedule fields"
   assert.equal(updated.assignedTo, "Morgan");
 });
 
+test("createEditableJobForm and buildEditableJobUpdate preserve operational status", () => {
+  const form = createEditableJobForm({
+    ...BASE_JOB,
+    status: "scheduled"
+  });
+
+  assert.equal(form.status, "scheduled");
+
+  const updated = buildEditableJobUpdate(
+    { ...BASE_JOB, status: "scheduled" },
+    {
+      ...form,
+      status: "in_progress"
+    }
+  );
+
+  assert.equal(updated.status, "in_progress");
+});
+
 test("applyVoiceEditInstructions supports schedule and dispatch commands", () => {
   const updated = applyVoiceEditInstructions(
     BASE_JOB,
