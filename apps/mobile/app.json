@@ -2,7 +2,7 @@
   "expo": {
     "name": "Tradeflow",
     "slug": "tradeflow",
-    "version": "0.2.42",
+    "version": "0.2.43",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "splash": {
@@ -20,23 +20,25 @@
           "cameraPermission": "Allow Tradeflow to capture job photos.",
           "photosPermission": "Allow Tradeflow to attach photos from your library."
         }
-      ]
+      ],
+      "expo-notifications"
     ],
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.tradeflow.mobile",
-      "buildNumber": "39",
+      "buildNumber": "40",
       "infoPlist": {
         "NSMicrophoneUsageDescription": "Allow Tradeflow to record voice notes for job processing."
       }
     },
     "android": {
       "package": "com.tradeflow.mobile",
-      "versionCode": 44,
+      "versionCode": 45,
       "softwareKeyboardLayoutMode": "resize",
       "permissions": [
         "android.permission.RECORD_AUDIO",
-        "android.permission.CAMERA"
+        "android.permission.CAMERA",
+        "android.permission.POST_NOTIFICATIONS"
       ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/tradeflow-icon-512.png",
@@ -54,4 +56,3 @@
     "owner": "killerpennywises-organization"
   }
 }
-

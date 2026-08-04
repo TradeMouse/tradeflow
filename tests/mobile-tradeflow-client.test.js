@@ -1729,3 +1729,54 @@ test("mobile client fails closed after session auth is cleared even when static 
 
   assert.deepEqual(sessionUpdates, [null]);
 });
+
+
+test("mobile client createDepositCheckout posts deposit amount", async () => {
+  const requests = [];
+  const client = createTradeflowClient({
+    baseUrl: "https://backend.test",
+    authToken: "token-mobile",
+    orgId: "org-mobile"
+  });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    requests.push({ url, init });
+    return createJsonResponse(200, {
+      job: {
+        id: "job-deposit-mobile",
+        status: "approved",
+        depositRequested: true,
+        depositAmount: 45,
+        depositCurrency: "USD",
+        depositStatus: "pending",
+        depositProvider: "simulated",
+        depositSessionId: "sim_dep_1",
+        depositCheckoutUrl: "https://backend.test/simulated-deposit-checkout?session=1"
+      },
+      deposit: {
+        amount: 45,
+        currency: "USD",
+        status: "pending",
+        provider: "simulated",
+        sessionId: "sim_dep_1",
+        checkoutUrl: "https://backend.test/simulated-deposit-checkout?session=1"
+      }
+    });
+  };
+
+  try {
+    const response = await client.createDepositCheckout("job-deposit-mobile", {
+      amount: 45,
+      currency: "USD"
+    });
+    assert.equal(response.deposit?.status, "pending");
+    assert.equal(response.deposit?.amount, 45);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].url, "https://backend.test/api/jobs/job-deposit-mobile/deposit");
+    assert.equal(requests[0].init.method, "POST");
+    assert.equal(JSON.parse(requests[0].init.body).amount, 45);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
