@@ -21,7 +21,7 @@
 - Objective: Add operational statuses (`scheduled`, `in_progress`, `completed`, `needs_follow_up`) with backend transition rules and mobile dispatch controls while keeping the estimate pipeline intact.
 - Inputs: `packages/core/src/domain.js`, `apps/backend/src/server.js`, `apps/mobile/src/screens/job-detail-screen.js`, `apps/mobile/src/jobs/job-editing.js`
 - Acceptance Criteria: New statuses allowed/persisted; operational transitions enforced; estimate linear + revision transitions unchanged; mobile dispatch chips update status via save; focused backend/mobile tests pass; version bumped.
-- Notes: 2026-08-04 — Implemented domain JobStatus entries, backend `OPERATIONAL_STATUS_TRANSITIONS` + `ALLOWED_STATUS`, mobile chips + `toReadableStatus`, tests in `tests/backend-operational-status.test.js` and mobile suites. Version `0.1.41` / mobile `0.2.43` (android 45 / ios 40).
+- Notes: 2026-08-04 — Implemented domain JobStatus entries, backend `OPERATIONAL_STATUS_TRANSITIONS` + `ALLOWED_STATUS`, mobile chips + `toReadableStatus`, tests in `tests/backend-operational-status.test.js` and mobile suites. Version `0.1.41` / mobile `0.2.43` (android 45 / ios 40). Removed accidental R5 deposit wiring that had mixed into `server.js` during concurrent agent work.
 
 ### T-019 - Enforce Specialist Multi-Step Auto-Delegation
 
