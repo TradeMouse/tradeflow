@@ -2,6 +2,7 @@
 
 ## Bootstrap Log
 
+- 2026-08-04 16:45:00 -07:00: Closed T-020 R4 operational statuses. Focused suite 35/35 pass on `cursor/r4-operational-status-d5b0`.
 - 2026-08-04 15:31:00 -07:00: Enabled specialist/multi-step auto-delegation via `.cursor/rules/orchestrate-subagents.mdc` (alwaysApply) and tightened `.cursor/agents/*.md` descriptions. Parent keeps only trivial single-file edits.
 - 2026-08-04 15:22:00 -07:00: Created reusable Cursor subagents in `.cursor/agents/` from predefined `agents/*/AGENT.md` files: `coder`, `researcher`, `security`, `tester`, `reviewer`, `documenter`. Source role docs remain under `agents/`; Cursor-native invocable defs live under `.cursor/agents/*.md`.
 - 2026-08-04 15:12:00 -07:00: Session bootstrap completed. Read `AGENTS.md`, `AGENT.md`, and all specialist `agents/*/AGENT.md` files (`coder`, `researcher`, `security`, `tester`, `reviewer`, `documenter`). Confirmed agent structure: `agents/coder/`, `agents/documenter/`, `agents/researcher/`, `agents/reviewer/`, `agents/security/`, `agents/tester/`. `.agents/` exists but is empty. `skills/` (referenced by closeout rule) is missing. Git: on `main` ahead of `origin/main` by 1; dirty file: `.gitignore`. Root package version `0.1.40`. Open ledger: T-001/T-002/T-003 Review; T-014/T-015/T-016 In Progress; T-004–T-013 and T-017 Done.
@@ -16,12 +17,12 @@
 
 ### T-020 - R4 Operational Job Status Transitions
 
-- Status: In Progress
+- Status: Done
 - Owner: coder
 - Objective: Add operational statuses (`scheduled`, `in_progress`, `completed`, `needs_follow_up`) with backend transition rules and mobile dispatch controls while keeping the estimate pipeline intact.
 - Inputs: `packages/core/src/domain.js`, `apps/backend/src/server.js`, `apps/mobile/src/screens/job-detail-screen.js`, `apps/mobile/src/jobs/job-editing.js`
 - Acceptance Criteria: New statuses allowed/persisted; operational transitions enforced; estimate linear + revision transitions unchanged; mobile dispatch chips update status via save; focused backend/mobile tests pass; version bumped.
-- Notes: 2026-08-04 — Implemented domain JobStatus entries, backend `OPERATIONAL_STATUS_TRANSITIONS` + `ALLOWED_STATUS`, mobile chips + `toReadableStatus`, tests in `tests/backend-operational-status.test.js` and mobile suites. Version `0.1.41` / mobile `0.2.43` (android 45 / ios 40). Removed accidental R5 deposit wiring that had mixed into `server.js` during concurrent agent work.
+- Notes: 2026-08-04 — Shipped on `cursor/r4-operational-status-d5b0`. Domain JobStatus entries, backend `OPERATIONAL_STATUS_TRANSITIONS` + `ALLOWED_STATUS`, mobile chips + `toReadableStatus`/`buildEditableJobUpdate` status wiring. Focused tests: `npm test -- tests/backend-operational-status.test.js tests/mobile-job-detail-screen.test.js tests/mobile-job-editing.test.js tests/mobile-job-scheduling.test.js` → 35/35 pass. Version `0.1.41` / mobile `0.2.43` (android 45 / ios 40).
 
 ### T-019 - Enforce Specialist Multi-Step Auto-Delegation
 
