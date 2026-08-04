@@ -9,6 +9,11 @@ import { createBackendObservability, inferRoutePattern } from "./observability.j
 import { createProviderApiRouteSupport } from "./routes/provider-api.js";
 import { createMediaApiRouteSupport } from "./routes/media-api.js";
 import { createJobSendRouteSupport } from "./routes/job-send.js";
+import {
+  createDepositCheckoutSession,
+  createJobDepositRouteSupport,
+  normalizeDepositMetadata
+} from "./routes/job-deposit.js";
 import { createAuthSessionRouteSupport } from "./routes/auth-session.js";
 import { createPublicCustomerSignOffSupport } from "./routes/public-customer-signoff.js";
 import { createPublicSmsConsentSupport } from "./routes/public-sms-consent.js";
@@ -239,6 +244,20 @@ const jobSendRoutes = createJobSendRouteSupport({
   smsConsentRegistry,
   smsConsentPageBaseUrl,
   persistenceStrictMode,
+  tokenMap,
+  sessionStore
+});
+const jobDepositRoutes = createJobDepositRouteSupport({
+  authenticate,
+  resolveRequestOrg,
+  readJsonBody,
+  writeJson,
+  getStore,
+  sanitizeString,
+  sanitizeMoney,
+  roundMoney,
+  resolveRequestOrigin,
+  createCheckoutSession: createDepositCheckoutSession,
   tokenMap,
   sessionStore
 });
@@ -618,6 +637,34 @@ const server = createServer(async (request, response) => {
 
       await jobSendRoutes.handleJobSendRequest(request, response, {
         jobId: jobSendRoute.jobId,
+        requestContext
+      });
+      return;
+    }
+
+    const jobDepositStatusRoute = jobDepositRoutes.parseJobDepositStatusRoute(url.pathname);
+    if (jobDepositStatusRoute) {
+      if (request.method !== "POST") {
+        writeJson(response, 405, { error: "Method not allowed" });
+        return;
+      }
+
+      await jobDepositRoutes.handleJobDepositStatusRequest(request, response, {
+        jobId: jobDepositStatusRoute.jobId,
+        requestContext
+      });
+      return;
+    }
+
+    const jobDepositRoute = jobDepositRoutes.parseJobDepositRoute(url.pathname);
+    if (jobDepositRoute) {
+      if (request.method !== "POST") {
+        writeJson(response, 405, { error: "Method not allowed" });
+        return;
+      }
+
+      await jobDepositRoutes.handleJobDepositRequest(request, response, {
+        jobId: jobDepositRoute.jobId,
         requestContext
       });
       return;
@@ -1733,6 +1780,7 @@ function normalizeJob(rawJob) {
   const customerSignOff = publicCustomerSignOff.normalizeCustomerSignOff(rawJob.customerSignOff);
   const smsConsent = publicSmsConsent.normalizeSmsConsent(rawJob.smsConsent);
   const delivery = normalizeDelivery(rawJob.delivery);
+  const deposit = normalizeDepositMetadata(rawJob);
 
   if (!id || !customer || !tradeType || laborRate === null || !status || !lineItems) {
     return null;
@@ -1755,7 +1803,8 @@ function normalizeJob(rawJob) {
     createdAt,
     customerSignOff,
     smsConsent,
-    delivery
+    delivery,
+    ...deposit
   };
 }
 

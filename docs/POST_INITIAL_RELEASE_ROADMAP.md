@@ -138,6 +138,7 @@ Target: Support small-team operational workflows.
 Current implementation note:
 
 - The mobile job detail and job list screens now expose schedule date and assignment fields, plus a calendar-style dispatch grouping view for scanning the queue at a glance.
+- Local job reminders (upcoming scheduled jobs + aged unsent estimates) sync through `expo-notifications` when the jobs list loads.
 
 Goals:
 
@@ -158,7 +159,8 @@ Target: Convert approved estimates into paid work.
 
 Current implementation note:
 
-- Initial R5 discovery is captured in `docs/R5_PAYMENTS_AND_DEPOSITS_DISCOVERY.md`; payment implementation has not started yet.
+- Initial R5 discovery is captured in `docs/R5_PAYMENTS_AND_DEPOSITS_DISCOVERY.md`.
+- First deposit slice is implemented: deposit metadata on jobs, `POST /api/jobs/:id/deposit` (Stripe or simulated), status helper, and mobile deposit UI after approval.
 
 Goals:
 

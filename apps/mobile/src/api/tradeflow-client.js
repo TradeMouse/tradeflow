@@ -339,6 +339,25 @@ export function createTradeflowClient(config) {
         throw asApprovedSendError(error, approvedJob);
       }
     },
+    createDepositCheckout: async (jobId, { amount, currency } = {}) => {
+      const normalizedJobId = sanitizeString(jobId, "");
+      if (!normalizedJobId) {
+        throw new ApiError("A job id is required to request a deposit.", 422);
+      }
+
+      const body = {};
+      if (amount !== undefined && amount !== null && amount !== "") {
+        body.amount = Number(amount);
+      }
+      if (currency) {
+        body.currency = sanitizeString(currency, "USD") || "USD";
+      }
+
+      return request(`/api/jobs/${encodeURIComponent(normalizedJobId)}/deposit`, {
+        method: "POST",
+        body
+      });
+    },
     processCapturedJob: async (job, { transcript, audioBase64, mimeType, photos } = {}) => {
       if (!job || typeof job !== "object" || !sanitizeString(job.id, "")) {
         throw new ApiError("A valid job is required for capture processing.", 422);

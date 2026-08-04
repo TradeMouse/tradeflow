@@ -18,6 +18,8 @@ const KNOWN_ROUTE_PATTERNS = new Set([
   "/api/media",
   "/api/media/:orgId/:file",
   "/api/jobs/:id/send",
+  "/api/jobs/:id/deposit",
+  "/api/jobs/:id/deposit/status",
   "/api/jobs/:id",
   UNKNOWN_ROUTE_PATTERN
 ]);
@@ -302,6 +304,14 @@ export function inferRoutePattern(_method, pathname) {
 
   if (/^\/api\/jobs\/[^/]+\/send$/i.test(normalizedPath)) {
     return "/api/jobs/:id/send";
+  }
+
+  if (/^\/api\/jobs\/[^/]+\/deposit\/status$/i.test(normalizedPath)) {
+    return "/api/jobs/:id/deposit/status";
+  }
+
+  if (/^\/api\/jobs\/[^/]+\/deposit$/i.test(normalizedPath)) {
+    return "/api/jobs/:id/deposit";
   }
 
   if (/^\/api\/jobs\/[^/]+$/i.test(normalizedPath)) {

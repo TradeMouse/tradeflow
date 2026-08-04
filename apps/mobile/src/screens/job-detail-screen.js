@@ -26,6 +26,7 @@ import {
   JobDetailCaptureSection,
   JobDetailConsentSection,
   JobDetailDeliverySection,
+  JobDetailDepositPanel,
   JobDetailHeroPanel,
   JobDetailStatusStack
 } from "./job-detail-components.js";
@@ -98,6 +99,7 @@ export function JobDetailScreen({
   jobs,
   job,
   approving,
+  depositLoading,
   errorText,
   queueStatus,
   retryingOfflineQueue,
@@ -106,6 +108,7 @@ export function JobDetailScreen({
   onBack,
   onRefresh,
   onApprove,
+  onRequestDeposit,
   onClearJobConflicts,
   onRetryOfflineQueue,
   onSaveJob,
@@ -129,6 +132,7 @@ export function JobDetailScreen({
   const [clearingJobConflicts, setClearingJobConflicts] = useState(false);
   const [activeSectionIndex, setActiveSectionIndex] = useState(0);
   const [pagerWidth, setPagerWidth] = useState(0);
+  const [depositAmountInput, setDepositAmountInput] = useState("");
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const pagerRef = useRef(null);
   const recordingStartedAtRef = useRef(0);
@@ -169,6 +173,17 @@ export function JobDetailScreen({
       : 0),
     [editableJob.lineItems]
   );
+
+  useEffect(() => {
+    const existingAmount = Number(safeJob.depositAmount);
+    if (Number.isFinite(existingAmount) && existingAmount > 0) {
+      setDepositAmountInput(String(existingAmount));
+      return;
+    }
+
+    const suggested = Math.round(Number(total || 0) * 0.3 * 100) / 100;
+    setDepositAmountInput(suggested > 0 ? String(suggested) : "");
+  }, [safeJob.id, safeJob.depositAmount, safeJob.depositStatus, total]);
 
   const latestPhoto = useMemo(() => {
     const photos = Array.isArray(safeJob.photos) ? safeJob.photos : [];
@@ -930,6 +945,30 @@ export function JobDetailScreen({
 
             <View style={[styles.pagerPage, { width: resolvedPageWidth }]}>
               <JobDetailDeliverySection deliveryMetadata={deliveryMetadata} hasDeliveryMetadata={hasDeliveryMetadata} />
+              <JobDetailDepositPanel
+                canRequestDeposit={
+                  safeJob.status === "approved" || safeJob.status === "customer_signed_off"
+                }
+                depositAmount={depositAmountInput}
+                depositStatus={sanitizeString(safeJob.depositStatus, "") || "none"}
+                depositCheckoutUrl={sanitizeString(safeJob.depositCheckoutUrl, "")}
+                depositLoading={Boolean(depositLoading)}
+                onDepositAmountChange={setDepositAmountInput}
+                onRequestDepositPress={() => {
+                  if (typeof onRequestDeposit !== "function") {
+                    return;
+                  }
+                  const amount = Number(depositAmountInput);
+                  void onRequestDeposit(safeJob, Number.isFinite(amount) ? amount : undefined);
+                }}
+                onOpenCheckoutPress={() => {
+                  const checkoutUrl = sanitizeString(safeJob.depositCheckoutUrl, "");
+                  if (!checkoutUrl) {
+                    return;
+                  }
+                  void Linking.openURL(checkoutUrl);
+                }}
+              />
               <JobDetailActionPanel
                 savingJob={savingJob}
                 approving={approving}

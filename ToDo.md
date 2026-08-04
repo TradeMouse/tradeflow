@@ -2,6 +2,7 @@
 
 ## Bootstrap Log
 
+- 2026-08-04 16:45:00 -07:00: Implemented T-021 R4 local job reminders + R5 deposit first slice on `cursor/r4-reminders-r5-deposit-f733`.
 - 2026-08-04 15:31:00 -07:00: Enabled specialist/multi-step auto-delegation via `.cursor/rules/orchestrate-subagents.mdc` (alwaysApply) and tightened `.cursor/agents/*.md` descriptions. Parent keeps only trivial single-file edits.
 - 2026-08-04 15:22:00 -07:00: Created reusable Cursor subagents in `.cursor/agents/` from predefined `agents/*/AGENT.md` files: `coder`, `researcher`, `security`, `tester`, `reviewer`, `documenter`. Source role docs remain under `agents/`; Cursor-native invocable defs live under `.cursor/agents/*.md`.
 - 2026-08-04 15:12:00 -07:00: Session bootstrap completed. Read `AGENTS.md`, `AGENT.md`, and all specialist `agents/*/AGENT.md` files (`coder`, `researcher`, `security`, `tester`, `reviewer`, `documenter`). Confirmed agent structure: `agents/coder/`, `agents/documenter/`, `agents/researcher/`, `agents/reviewer/`, `agents/security/`, `agents/tester/`. `.agents/` exists but is empty. `skills/` (referenced by closeout rule) is missing. Git: on `main` ahead of `origin/main` by 1; dirty file: `.gitignore`. Root package version `0.1.40`. Open ledger: T-001/T-002/T-003 Review; T-014/T-015/T-016 In Progress; T-004–T-013 and T-017 Done.
@@ -13,6 +14,15 @@
 - Git bootstrap snapshot: branch `main` tracking `origin/main`; pre-existing working tree changes were present in `.gitignore` and `AGENT.md`.
 
 ## Active Work
+
+### T-021 - R4 Local Reminders And R5 Deposit First Slice
+
+- Status: In Progress
+- Owner: ENGINEER
+- Objective: Ship local upcoming/unsent job reminders and the first deposit checkout slice after estimate approval.
+- Inputs: `docs/R5_PAYMENTS_AND_DEPOSITS_DISCOVERY.md`, `docs/POST_INITIAL_RELEASE_ROADMAP.md`, mobile job list/detail, backend job routes
+- Acceptance Criteria: expo-notifications sync for upcoming + aged unsent estimates; deposit metadata + POST deposit route with simulated/Stripe checkout; mobile deposit UI; focused reminder and deposit tests pass.
+- Notes: Prefer Stripe-compatible hosted checkout with simulated fallback; never store card data.
 
 ### T-019 - Enforce Specialist Multi-Step Auto-Delegation
 

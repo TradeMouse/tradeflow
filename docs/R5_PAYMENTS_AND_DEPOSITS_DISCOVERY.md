@@ -1,6 +1,6 @@
 # R5 Payments And Deposits Discovery
 
-Updated: 2026-06-24
+Updated: 2026-08-04
 Scope: Initial discovery slice for converting approved estimates into paid work after customer sign-off.
 
 ## Objective
@@ -35,8 +35,20 @@ Start with a narrow deposit request flow:
 - `depositStatus`
 - `depositProvider`
 - `depositSessionId`
+- `depositCheckoutUrl`
 - `depositRequestedAt`
 - `depositUpdatedAt`
+
+
+## First Slice Implemented (2026-08-04)
+
+The first deposit implementation slice is now in the codebase:
+
+- Job deposit metadata fields are normalized/persisted (`depositRequested`, `depositAmount`, `depositCurrency`, `depositStatus`, `depositProvider`, `depositSessionId`, `depositCheckoutUrl`, `depositRequestedAt`, `depositUpdatedAt`).
+- `POST /api/jobs/:id/deposit` creates a hosted checkout session (Stripe Checkout when `TRADEFLOW_STRIPE_SECRET_KEY` is set; simulated provider otherwise).
+- `POST /api/jobs/:id/deposit/status` supports pending → paid/failed/canceled status updates for webhook/helper use.
+- Mobile job detail shows deposit amount + Request Deposit after approval and opens the checkout URL via Linking.
+- Tradeflow never stores card data; only payment status and hosted-session references are kept.
 
 ## Product Rules
 

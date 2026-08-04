@@ -5,6 +5,7 @@ import {
   Pressable,
   StyleSheet,
   Text,
+  TextInput,
   View
 } from "react-native";
 import { sanitizeString } from "../utils/sanitize.js";
@@ -524,6 +525,81 @@ export function JobDetailActionPanel({
   );
 }
 
+
+export function JobDetailDepositPanel({
+  canRequestDeposit,
+  depositAmount,
+  depositStatus,
+  depositCheckoutUrl,
+  depositLoading,
+  onDepositAmountChange,
+  onRequestDepositPress,
+  onOpenCheckoutPress
+}) {
+  if (!canRequestDeposit) {
+    return null;
+  }
+
+  const statusLabel = toReadableDepositStatus(depositStatus);
+  const requestLabel = depositLoading ? "Requesting..." : "Request Deposit";
+
+  return (
+    <DetailSection title="Deposit">
+      <Text style={styles.bodyTextMuted}>
+        Collect a deposit through hosted checkout after the estimate is approved. Card details stay with the payment provider.
+      </Text>
+
+      <Text style={styles.inputLabel}>Deposit Amount (USD)</Text>
+      <TextInput
+        keyboardType="decimal-pad"
+        onChangeText={onDepositAmountChange}
+        placeholder="0.00"
+        placeholderTextColor="#8a9892"
+        style={styles.input}
+        value={depositAmount}
+      />
+
+      <Text style={styles.metaLine}>Status: {statusLabel}</Text>
+
+      <Pressable
+        disabled={depositLoading}
+        onPress={onRequestDepositPress}
+        style={({ pressed }) => [
+          styles.primaryButton,
+          depositLoading && styles.buttonDisabled,
+          pressed && styles.buttonPressed
+        ]}
+      >
+        <Text style={styles.primaryButtonText}>{requestLabel}</Text>
+      </Pressable>
+
+      {depositCheckoutUrl ? (
+        <Pressable
+          onPress={onOpenCheckoutPress}
+          style={({ pressed }) => [styles.secondaryButton, pressed && styles.buttonPressed]}
+        >
+          <Text style={styles.secondaryButtonText}>Open Checkout Link</Text>
+        </Pressable>
+      ) : null}
+    </DetailSection>
+  );
+}
+
+function toReadableDepositStatus(status) {
+  switch (status) {
+    case "pending":
+      return "Pending";
+    case "paid":
+      return "Paid";
+    case "failed":
+      return "Failed";
+    case "canceled":
+      return "Canceled";
+    default:
+      return "Not requested";
+  }
+}
+
 function DetailSection({ title, children }) {
   return (
     <View style={styles.section}>
@@ -842,6 +918,28 @@ const styles = StyleSheet.create({
   bodyTextMuted: {
     color: COLORS.muted,
     marginTop: 2
+  },
+  inputLabel: {
+    color: COLORS.ink,
+    fontSize: 13,
+    fontWeight: "700",
+    marginTop: 12,
+    marginBottom: 6
+  },
+  input: {
+    borderWidth: 1,
+    borderColor: COLORS.line,
+    borderRadius: 10,
+    backgroundColor: "#fbfdfc",
+    color: COLORS.ink,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 16
+  },
+  metaLine: {
+    color: COLORS.muted,
+    marginTop: 10,
+    marginBottom: 12
   },
   captureIntroText: {
     color: COLORS.ink,
