@@ -2,6 +2,8 @@
 
 ## Bootstrap Log
 
+- 2026-08-04 15:49:00 -07:00: Wrapped up remaining ledger work. T-014/T-015/T-016 Done (coverage). Integrated verification: `npm test -- tests/backend-job-send-route.test.js tests/web-sms-consent.test.js tests/core-json.test.js` → 38/38 pass. Reviewer approved closeout. No open Active Work tasks remain.
+- 2026-08-04 15:43:00 -07:00: Closed T-001/T-002/T-003 (advanced settings back button). Tester: focused suite 7/7 pass. Reviewer: approved handoff. Fix already on `main` (`50bcb27`).
 - 2026-08-04 15:31:00 -07:00: Enabled specialist/multi-step auto-delegation via `.cursor/rules/orchestrate-subagents.mdc` (alwaysApply) and tightened `.cursor/agents/*.md` descriptions. Parent keeps only trivial single-file edits.
 - 2026-08-04 15:22:00 -07:00: Created reusable Cursor subagents in `.cursor/agents/` from predefined `agents/*/AGENT.md` files: `coder`, `researcher`, `security`, `tester`, `reviewer`, `documenter`. Source role docs remain under `agents/`; Cursor-native invocable defs live under `.cursor/agents/*.md`.
 - 2026-08-04 15:12:00 -07:00: Session bootstrap completed. Read `AGENTS.md`, `AGENT.md`, and all specialist `agents/*/AGENT.md` files (`coder`, `researcher`, `security`, `tester`, `reviewer`, `documenter`). Confirmed agent structure: `agents/coder/`, `agents/documenter/`, `agents/researcher/`, `agents/reviewer/`, `agents/security/`, `agents/tester/`. `.agents/` exists but is empty. `skills/` (referenced by closeout rule) is missing. Git: on `main` ahead of `origin/main` by 1; dirty file: `.gitignore`. Root package version `0.1.40`. Open ledger: T-001/T-002/T-003 Review; T-014/T-015/T-016 In Progress; T-004–T-013 and T-017 Done.
@@ -34,30 +36,30 @@
 
 ### T-001 - Make Advanced Settings Back Button Reliably Tapable
 
-- Status: Review
+- Status: Done
 - Owner: coder
 - Objective: Fix the advanced settings back control so tapping the visible "Back to core settings" button always returns to the core settings screen in the mobile app.
 - Inputs: `apps/mobile/src/screens/backend-config-screen.js`, `apps/mobile/src/screens/backend-config-components.js`, `apps/mobile/App.js`
 - Acceptance Criteria: The advanced settings screen has a reliable back action on-device; the control remains active while saving and under keyboard/scroll layout pressure; related tests continue to pass.
-- Notes: Hardened the advanced settings header so the back control is full-width, has a larger touch target, and sits above the scroll area. Added an accessibility label and kept the existing callback path intact.
+- Notes: Hardened the advanced settings header so the back control is full-width, has a larger touch target, and sits above the scroll area. Added an accessibility label and kept the existing callback path intact. Closeout 2026-08-04: on `main` via `50bcb27`; T-002 tests green; T-003 approved. Residual risk: physical on-device hit-target under keyboard/IME only.
 
 ### T-002 - Verify Advanced Settings Back Flow
 
-- Status: Review
+- Status: Done
 - Owner: tester
 - Objective: Reproduce and verify the advanced settings back flow after the fix.
 - Inputs: `tests/mobile-backend-config-screen.test.js`
 - Acceptance Criteria: Focused backend-config tests pass; if a live interaction issue remains, identify the exact condition or regression.
-- Notes: Focused backend-config tests passed after the layout hardening. Added an assertion that the back control keeps button semantics and the explicit label.
+- Notes: Closeout verification 2026-08-04. Inspected `backend-config-screen.js`: back `Pressable` is in `advancedTopBar` above `ScrollView`, full-width (`alignSelf: "stretch"`), `minHeight: 44`, `hitSlop={8}`, `accessibilityRole="button"`, `accessibilityLabel="Back to core settings"`, `onPress={returnToCoreSettings}` (still active while `saving`). Android hardware back also routes to core. Ran `npm test -- tests/mobile-backend-config-screen.test.js` → 7/7 pass, 0 fail (exit 0). Coverage includes tap-back, back-while-saving + a11y role/label, and Android hardware back. No automated live-interaction failure found; residual device-only hit-target issues would need on-device repro (none identified). Recommendation: T-002 Done; T-001 can close with T-003 review.
 
 ### T-003 - Review Advanced Settings Fix
 
-- Status: Review
+- Status: Done
 - Owner: reviewer
 - Objective: Review the back-button fix for regressions, layout risk, and completeness.
 - Inputs: Updated mobile backend config screen, tests, and any supporting files.
 - Acceptance Criteria: The fix is ready for user-facing handoff or the remaining gap is clearly identified.
-- Notes: Manual diff review completed after the layout hardening and test run. No blocking issues found; the back control is now full-width with a larger touch target and sits above the scroll area.
+- Notes: Final closeout review completed 2026-08-04. No blocking issues. Approved handoff and closing T-001/T-002/T-003 as Done. Residual risk: on-device tap under keyboard/IME not re-verified in this pass.
 
 ### T-004 - Stabilize Send Auth After Cross-Org Retry
 
@@ -151,30 +153,30 @@
 
 ### T-014 - Raise Coverage With Backend Send Route Branch Tests
 
-- Status: In Progress
+- Status: Done
 - Owner: coder
 - Objective: Expand `tests/backend-job-send-route.test.js` so the send route covers the main rejection and replay branches that remain below the coverage gate.
 - Inputs: `apps/backend/src/routes/job-send.js`, `tests/backend-job-send-route.test.js`
 - Acceptance Criteria: Route tests cover method rejection, missing deliveries, missing job, unapproved job, degraded persistence, and replay behavior with stable assertions.
-- Notes: Coverage run on 2026-07-27 showed `apps/backend/src/routes/job-send.js` as one of the lowest-coverage files. This slice targets the largest branch surface first. Status updated for focused test expansion; verification pending until the new route cases are run.
+- Notes: Expanded `tests/backend-job-send-route.test.js` with stable assertions for method 405, empty/invalid deliveries 422, missing job 404 (+ persistence), unapproved job 409 (+ exact status text), strict degraded persistence 503 (+ observability metrics/log), failed-attempt replay 502, and successful-attempt replay 200. No product code changes; version bump skipped (test-only). Verified 2026-08-04: `npm test -- tests/backend-job-send-route.test.js` → 10/10 pass, exit 0.
 
 ### T-015 - Raise Coverage With Web Sms Consent Branch Tests
 
-- Status: In Progress
+- Status: Done
 - Owner: tester
 - Objective: Expand `tests/web-sms-consent.test.js` to cover the remaining bootstrap and render branches in the public consent page.
 - Inputs: `apps/web/src/sms-consent.js`, `tests/web-sms-consent.test.js`
 - Acceptance Criteria: Tests cover consent lookup failure, missing lookup data, invalid submit handling, and the remaining public bootstrap branches without breaking the current approval flow.
-- Notes: `apps/web/src/sms-consent.js` is still below the coverage gate and already has a test harness in place, so this is the next highest-yield page slice.
+- Notes: Done 2026-08-04. Expanded `tests/web-sms-consent.test.js` only (no product code changes). Added cases for tokenized lookup HTTP/network failure, missing nested lookup data, invalid submit (missing name, reportValidity, POST failure), trailing-slash public bootstrap, non-JSON bootstrap failure, nested `job.smsConsent` render, and localStorage persistence failure while keeping approval confirmation. Also reset form validity stubs in the harness between loads. Command: `npm test -- tests/web-sms-consent.test.js` → 24/24 pass, 0 fail (exit 0). Approval happy-path cases remain green.
 
 ### T-016 - Cover Core Json Helpers
 
-- Status: In Progress
+- Status: Done
 - Owner: coder
 - Objective: Add direct regression coverage for the shared JSON helper functions.
 - Inputs: `packages/core/src/json.js`, `tests/core-json.test.js`
 - Acceptance Criteria: `clone()` and `safeJson()` are covered for success and fallback/error paths, and the helper file reaches full line coverage.
-- Notes: These helpers are tiny but cheap to cover, and they help close the remaining gap after the larger route and page slices.
+- Notes: Confirmed `tests/core-json.test.js` covers `clone()` (structuredClone success + JSON fallback when unavailable) and `safeJson()` (parse success + throw → null). Ran `npm test -- tests/core-json.test.js` → 4/4 pass. Coverage of `packages/core/src/json.js`: lines/branches/functions 100%. No production code changes; test-only closeout, no version bump.
 
 ### T-017 - Clean Public Privacy Policy Page
 
