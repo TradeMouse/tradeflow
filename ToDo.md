@@ -2,6 +2,9 @@
 
 ## Bootstrap Log
 
+- 2026-08-04 15:31:00 -07:00: Enabled specialist/multi-step auto-delegation via `.cursor/rules/orchestrate-subagents.mdc` (alwaysApply) and tightened `.cursor/agents/*.md` descriptions. Parent keeps only trivial single-file edits.
+- 2026-08-04 15:22:00 -07:00: Created reusable Cursor subagents in `.cursor/agents/` from predefined `agents/*/AGENT.md` files: `coder`, `researcher`, `security`, `tester`, `reviewer`, `documenter`. Source role docs remain under `agents/`; Cursor-native invocable defs live under `.cursor/agents/*.md`.
+- 2026-08-04 15:12:00 -07:00: Session bootstrap completed. Read `AGENTS.md`, `AGENT.md`, and all specialist `agents/*/AGENT.md` files (`coder`, `researcher`, `security`, `tester`, `reviewer`, `documenter`). Confirmed agent structure: `agents/coder/`, `agents/documenter/`, `agents/researcher/`, `agents/reviewer/`, `agents/security/`, `agents/tester/`. `.agents/` exists but is empty. `skills/` (referenced by closeout rule) is missing. Git: on `main` ahead of `origin/main` by 1; dirty file: `.gitignore`. Root package version `0.1.40`. Open ledger: T-001/T-002/T-003 Review; T-014/T-015/T-016 In Progress; T-004–T-013 and T-017 Done.
 - 2026-07-14 00:18:26 -07:00: Reloaded `AGENTS.md`, `AGENT.md`, and all specialist instruction files under `agents/`: `coder`, `researcher`, `security`, `tester`, `reviewer`, `documenter`.
 - 2026-07-23 00:00:00 -07:00: Reloaded `AGENTS.md`, `AGENT.md`, and all specialist instruction files under `agents/`: `coder`, `researcher`, `security`, `tester`, `reviewer`, `documenter`. Confirmed agent structure remains `agents/coder/`, `agents/documenter/`, `agents/researcher/`, `agents/reviewer/`, `agents/security/`, `agents/tester/`.
 - 2026-07-27 00:00:00 -07:00: Updated `agents/tester/AGENT.md` so tester now expands or adds regression coverage whenever new code or behavior is introduced, in addition to running the relevant suite.
@@ -10,6 +13,24 @@
 - Git bootstrap snapshot: branch `main` tracking `origin/main`; pre-existing working tree changes were present in `.gitignore` and `AGENT.md`.
 
 ## Active Work
+
+### T-019 - Enforce Specialist Multi-Step Auto-Delegation
+
+- Status: Done
+- Owner: ENGINEER
+- Objective: Make ENGINEER automatically delegate specialist and multi-step work to `.cursor/agents/*` while keeping trivial one-liners on the parent.
+- Inputs: `.cursor/agents/*.md`, `.cursor/rules/orchestrate-subagents.mdc`, `AGENT.md`
+- Acceptance Criteria: Always-apply orchestration rule exists; subagent descriptions use “Always use for” / “Use proactively” with specialist multi-step triggers; trivial single-file exceptions are documented.
+- Notes: Added `.cursor/rules/orchestrate-subagents.mdc` (`alwaysApply: true`). Tightened descriptions on all six subagents. Updated `AGENT.md` operating rules.
+
+### T-018 - Register Cursor Reusable Subagents
+
+- Status: Done
+- Owner: ENGINEER
+- Objective: Create Cursor-native reusable subagents from the predefined `agents/*/AGENT.md` specialist files.
+- Inputs: `agents/coder/AGENT.md`, `agents/researcher/AGENT.md`, `agents/security/AGENT.md`, `agents/tester/AGENT.md`, `agents/reviewer/AGENT.md`, `agents/documenter/AGENT.md`, Cursor subagent docs
+- Acceptance Criteria: Project subagents exist under `.cursor/agents/` with YAML frontmatter (`name`, `description`, `model`, `readonly`) and role prompts derived from the specialist files; original `agents/*/AGENT.md` files remain the human-readable source.
+- Notes: Created `.cursor/agents/{coder,researcher,security,tester,reviewer,documenter}.md`. Readonly enabled for `researcher`, `security`, and `reviewer`. Writable for `coder`, `tester`, and `documenter`. Invoke via `/coder`, `/tester`, etc., or by asking Agent to delegate.
 
 ### T-001 - Make Advanced Settings Back Button Reliably Tapable
 

@@ -19,6 +19,13 @@ tools/downloads/
 tools/expo-go/
 tools/jdk-21/
 .github/secrets.env
+# Local agent orchestration — keep off origin
 AGENTS.md
-.agents
-agents
+AGENT.md
+ToDo.md
+.agents/
+/agents/
+.cursor/
+.continue
+mcpServers
+.gitignore
