@@ -6,12 +6,6 @@ const DEPOSIT_STATUS_TRANSITIONS = new Set([
 ]);
 const APPROVED_DEPOSIT_STATUSES = new Set(["approved", "customer_signed_off"]);
 
-export {
-  createJobDepositRouteSupport,
-  normalizeDepositMetadata,
-  DEPOSIT_STATUSES
-};
-
 export function createJobDepositRouteSupport({
   authenticate,
   resolveRequestOrg,
@@ -270,7 +264,7 @@ export function createJobDepositRouteSupport({
   };
 }
 
-function normalizeDepositMetadata(raw = {}) {
+export function normalizeDepositMetadata(raw = {}) {
   const source = raw && typeof raw === "object" ? raw : {};
   const depositStatus = DEPOSIT_STATUSES.has(source.depositStatus)
     ? source.depositStatus

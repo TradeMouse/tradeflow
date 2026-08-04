@@ -108,7 +108,7 @@ test("deposit route rejects unauthenticated requests", async () => {
     auth: { ok: false, status: 401, error: "Unauthorized" }
   });
 
-  await harness.route.handleJobDepositRequest({}, {}, { jobId: "job-deposit-1" });
+  await harness.route.handleJobDepositRequest({ method: "POST" }, {}, { jobId: "job-deposit-1" });
   const response = harness.getResponse();
   assert.equal(response.status, 401);
   assert.equal(response.body.error, "Unauthorized");
@@ -119,7 +119,7 @@ test("deposit route rejects draft jobs", async () => {
     job: buildApprovedJob({ status: "draft" })
   });
 
-  await harness.route.handleJobDepositRequest({}, {}, { jobId: "job-deposit-1" });
+  await harness.route.handleJobDepositRequest({ method: "POST" }, {}, { jobId: "job-deposit-1" });
   const response = harness.getResponse();
   assert.equal(response.status, 409);
   assert.match(response.body.error, /must be approved/i);
@@ -163,7 +163,7 @@ test("deposit route creates simulated pending checkout when Stripe key is absent
     now: () => new Date("2026-06-24T15:00:00.000Z")
   });
 
-  await route.handleJobDepositRequest({}, {}, { jobId: "job-deposit-1" });
+  await route.handleJobDepositRequest({ method: "POST" }, {}, { jobId: "job-deposit-1" });
   const response = harness._response;
   assert.equal(response.status, 200);
   assert.equal(response.body.deposit.status, "pending");
@@ -191,7 +191,7 @@ test("deposit status helper moves pending to paid", async () => {
     body: { status: "paid" }
   });
 
-  await harness.route.handleJobDepositStatusRequest({}, {}, { jobId: "job-deposit-1" });
+  await harness.route.handleJobDepositStatusRequest({ method: "POST" }, {}, { jobId: "job-deposit-1" });
   const response = harness.getResponse();
   assert.equal(response.status, 200);
   assert.equal(response.body.deposit.status, "paid");
@@ -207,7 +207,7 @@ test("deposit status helper rejects non-pending transitions", async () => {
     body: { status: "paid" }
   });
 
-  await harness.route.handleJobDepositStatusRequest({}, {}, { jobId: "job-deposit-1" });
+  await harness.route.handleJobDepositStatusRequest({ method: "POST" }, {}, { jobId: "job-deposit-1" });
   const response = harness.getResponse();
   assert.equal(response.status, 409);
   assert.match(response.body.error, /pending/i);

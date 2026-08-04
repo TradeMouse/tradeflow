@@ -17,12 +17,12 @@
 
 ### T-021 - R4 Local Reminders And R5 Deposit First Slice
 
-- Status: In Progress
+- Status: Done
 - Owner: ENGINEER
 - Objective: Ship local upcoming/unsent job reminders and the first deposit checkout slice after estimate approval.
 - Inputs: `docs/R5_PAYMENTS_AND_DEPOSITS_DISCOVERY.md`, `docs/POST_INITIAL_RELEASE_ROADMAP.md`, mobile job list/detail, backend job routes
 - Acceptance Criteria: expo-notifications sync for upcoming + aged unsent estimates; deposit metadata + POST deposit route with simulated/Stripe checkout; mobile deposit UI; focused reminder and deposit tests pass.
-- Notes: Prefer Stripe-compatible hosted checkout with simulated fallback; never store card data.
+- Notes: Prefer Stripe-compatible hosted checkout with simulated fallback; never store card data. Focused suites: reminders 6/6, deposit route 6/6, client deposit test pass. Version bump 0.1.41 / 0.2.43 (versionCode 45, buildNumber 40).
 
 ### T-019 - Enforce Specialist Multi-Step Auto-Delegation
 
