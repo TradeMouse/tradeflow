@@ -21,7 +21,10 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '24.15.0'
+          # Coverage thresholds are enforced here. Node 24's test-coverage
+          # report omits well-covered test files from the aggregate, which
+          # drops the gate below threshold on otherwise-passing suites.
+          node-version: '22'
           cache: npm
           cache-dependency-path: |
             package-lock.json

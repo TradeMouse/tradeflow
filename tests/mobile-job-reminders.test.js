@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   buildUpcomingJobReminder,
   buildUnsentEstimateReminder,
+  createExpoNotificationClient,
   syncJobReminders
 } from "../apps/mobile/src/jobs/job-reminders.js";
 
@@ -53,6 +54,30 @@ test("buildUpcomingJobReminder skips jobs without a schedule date", () => {
   );
 });
 
+test("buildUpcomingJobReminder covers invalid inputs and ISO schedule dates", () => {
+  assert.equal(buildUpcomingJobReminder({ job: null, now: NOW }), null);
+  assert.equal(buildUpcomingJobReminder({ job: makeJob({ id: "" }), now: NOW }), null);
+  assert.equal(
+    buildUpcomingJobReminder({
+      job: makeJob({ scheduledFor: "2026-06-20", id: 42, customer: { name: 7 } }),
+      now: NOW
+    }),
+    null
+  );
+
+  const iso = buildUpcomingJobReminder({
+    job: makeJob({
+      id: 99,
+      scheduledFor: "2026-06-28T15:30:00.000Z",
+      customer: {}
+    }),
+    now: NOW
+  });
+  assert.ok(iso);
+  assert.equal(iso.identifier, "upcoming:99");
+  assert.match(iso.content.body, /Customer is scheduled/);
+});
+
 test("buildUnsentEstimateReminder requires ready_for_review older than 24h", () => {
   const aged = buildUnsentEstimateReminder({
     job: makeJob({
@@ -87,6 +112,40 @@ test("buildUnsentEstimateReminder requires ready_for_review older than 24h", () 
   assert.equal(wrongStatus, null);
 });
 
+test("buildUnsentEstimateReminder covers timestamp fallbacks and invalid jobs", () => {
+  assert.equal(buildUnsentEstimateReminder({ job: null }), null);
+  assert.equal(
+    buildUnsentEstimateReminder({
+      job: makeJob({ status: "ready_for_review", id: null, createdAt: "2026-06-20T00:00:00.000Z" })
+    }),
+    null
+  );
+  assert.equal(
+    buildUnsentEstimateReminder({
+      job: makeJob({
+        status: "ready_for_review",
+        createdAt: "not-a-date",
+        updatedAt: "",
+        readyForReviewAt: ""
+      }),
+      now: new Date("2026-06-24T12:00:00.000Z")
+    }),
+    null
+  );
+
+  const fromReadyAt = buildUnsentEstimateReminder({
+    job: makeJob({
+      status: "ready_for_review",
+      readyForReviewAt: "2026-06-22T12:00:00.000Z",
+      createdAt: "not-a-date",
+      customer: { name: "" }
+    }),
+    now: new Date("2026-06-24T12:00:00.000Z")
+  });
+  assert.ok(fromReadyAt);
+  assert.match(fromReadyAt.content.body, /Customer estimate/);
+});
+
 test("syncJobReminders cancels managed reminders and schedules desired ones", async () => {
   const canceled = [];
   const scheduled = [];
@@ -105,6 +164,12 @@ test("syncJobReminders cancels managed reminders and schedules desired ones", as
           identifier: "",
           content: {
             data: { kind: "unsent_estimate", jobId: "job-stale" }
+          }
+        },
+        {
+          identifier: "",
+          content: {
+            data: { kind: "upcoming_job", jobId: "job-old-upcoming" }
           }
         }
       ];
@@ -144,8 +209,14 @@ test("syncJobReminders cancels managed reminders and schedules desired ones", as
   });
 
   assert.equal(permissionCalls.length, 1);
-  assert.deepEqual(canceled.sort(), ["unsent:job-stale", "upcoming:old-job"].sort());
-  assert.deepEqual(result.canceled.sort(), ["unsent:job-stale", "upcoming:old-job"].sort());
+  assert.deepEqual(
+    canceled.sort(),
+    ["unsent:job-stale", "upcoming:job-old-upcoming", "upcoming:old-job"].sort()
+  );
+  assert.deepEqual(
+    result.canceled.sort(),
+    ["unsent:job-stale", "upcoming:job-old-upcoming", "upcoming:old-job"].sort()
+  );
   assert.deepEqual(scheduled.sort(), ["unsent:job-unsent", "upcoming:job-upcoming"].sort());
   assert.deepEqual(result.scheduled.sort(), ["unsent:job-unsent", "upcoming:job-upcoming"].sort());
   assert.equal(result.skipped, "");
@@ -168,4 +239,104 @@ test("syncJobReminders skips gracefully when permission is denied", async () => 
   assert.deepEqual(result.scheduled, []);
   assert.deepEqual(result.canceled, []);
   assert.equal(result.skipped, "permission_denied");
+});
+
+test("syncJobReminders handles missing clients, permission errors, and ios grants", async () => {
+  assert.deepEqual(await syncJobReminders({ jobs: [makeJob()], now: NOW }), {
+    scheduled: [],
+    canceled: [],
+    skipped: "missing_notification_client"
+  });
+
+  const permissionError = await syncJobReminders({
+    jobs: [makeJob()],
+    now: NOW,
+    notificationClient: {
+      async requestPermissionsAsync() {
+        throw new Error("permission boom");
+      }
+    }
+  });
+  assert.equal(permissionError.skipped, "permission_error");
+
+  const iosGranted = await syncJobReminders({
+    jobs: [
+      makeJob({
+        id: "job-ios",
+        scheduledFor: "2026-06-27"
+      })
+    ],
+    now: NOW,
+    notificationClient: {
+      async requestPermissionsAsync() {
+        return { ios: { status: 1 } };
+      },
+      async getAllScheduledNotificationsAsync() {
+        return null;
+      },
+      async scheduleNotificationAsync(request) {
+        return request.identifier;
+      }
+    }
+  });
+  assert.deepEqual(iosGranted.scheduled, ["upcoming:job-ios"]);
+  assert.equal(iosGranted.skipped, "");
+
+  const noScheduler = await syncJobReminders({
+    jobs: [makeJob({ id: "job-nosched", scheduledFor: "2026-06-27" })],
+    now: NOW,
+    notificationClient: {
+      async getAllScheduledNotificationsAsync() {
+        return [{ identifier: "upcoming:stale" }];
+      }
+    }
+  });
+  assert.deepEqual(noScheduler.scheduled, []);
+  assert.deepEqual(noScheduler.canceled, ["upcoming:stale"]);
+});
+
+test("createExpoNotificationClient wraps Notifications module safely", async () => {
+  assert.equal(createExpoNotificationClient(null), null);
+
+  const passthrough = createExpoNotificationClient({});
+  assert.deepEqual(await passthrough.requestPermissionsAsync(), {
+    granted: true,
+    status: "granted"
+  });
+  assert.deepEqual(await passthrough.getAllScheduledNotificationsAsync(), []);
+  assert.equal(await passthrough.cancelScheduledNotificationAsync("x"), undefined);
+  assert.equal(await passthrough.scheduleNotificationAsync({ identifier: "x" }), "");
+
+  const calls = [];
+  const wrapped = createExpoNotificationClient({
+    async requestPermissionsAsync() {
+      calls.push("perm");
+      return { granted: false, status: "denied" };
+    },
+    async getAllScheduledNotificationsAsync() {
+      calls.push("list");
+      return [{ identifier: "upcoming:a" }];
+    },
+    async cancelScheduledNotificationAsync(identifier) {
+      calls.push(`cancel:${identifier}`);
+    },
+    async scheduleNotificationAsync(request) {
+      calls.push(`schedule:${request.identifier}`);
+      return request.identifier;
+    }
+  });
+
+  assert.deepEqual(await wrapped.requestPermissionsAsync(), {
+    granted: false,
+    status: "denied"
+  });
+  assert.deepEqual(await wrapped.getAllScheduledNotificationsAsync(), [
+    { identifier: "upcoming:a" }
+  ]);
+  await wrapped.cancelScheduledNotificationAsync("upcoming:a");
+  assert.equal(
+    await wrapped.scheduleNotificationAsync({ identifier: "upcoming:b" }),
+    "upcoming:b"
+  );
+  assert.deepEqual(calls, ["perm", "list", "cancel:upcoming:a", "schedule:upcoming:b"]);
 });
