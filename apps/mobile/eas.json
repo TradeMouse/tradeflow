@@ -10,7 +10,8 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_TRADEFLOW_MANAGED_BASE_URL": "https://api.tradeflow-llc.com"
+        "EXPO_PUBLIC_TRADEFLOW_MANAGED_BASE_URL": "https://api.tradeflow-llc.com",
+        "EXPO_PUBLIC_SENTRY_ENVIRONMENT": "internal"
       }
     },
     "playInternal": {
@@ -18,7 +19,8 @@
         "buildType": "app-bundle"
       },
       "env": {
-        "EXPO_PUBLIC_TRADEFLOW_MANAGED_BASE_URL": "https://api.tradeflow-llc.com"
+        "EXPO_PUBLIC_TRADEFLOW_MANAGED_BASE_URL": "https://api.tradeflow-llc.com",
+        "EXPO_PUBLIC_SENTRY_ENVIRONMENT": "play-internal"
       }
     }
   },

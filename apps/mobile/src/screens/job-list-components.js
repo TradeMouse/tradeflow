@@ -229,6 +229,14 @@ function toReadableStatus(status) {
       return "Sent";
     case "customer_signed_off":
       return "Customer Signed Off";
+    case "scheduled":
+      return "Scheduled";
+    case "in_progress":
+      return "In Progress";
+    case "completed":
+      return "Completed";
+    case "needs_follow_up":
+      return "Needs Follow Up";
     default:
       return "In Progress";
   }

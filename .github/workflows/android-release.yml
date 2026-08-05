@@ -54,10 +54,34 @@ jobs:
           mkdir -p credentials
           printf '%s' "${GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_JSON}" > credentials/google-play-service-account.json
 
+      - name: Inject Sentry DSN into EAS build env
+        env:
+          EXPO_PUBLIC_SENTRY_DSN: ${{ secrets.EXPO_PUBLIC_SENTRY_DSN }}
+        run: |
+          if [ -z "${EXPO_PUBLIC_SENTRY_DSN}" ]; then
+            echo "EXPO_PUBLIC_SENTRY_DSN is not set; release builds will boot without crash reporting."
+            exit 0
+          fi
+
+          node <<'NODE'
+          const fs = require("fs");
+          const path = "eas.json";
+          const config = JSON.parse(fs.readFileSync(path, "utf8"));
+          const dsn = process.env.EXPO_PUBLIC_SENTRY_DSN;
+          for (const profileName of Object.keys(config.build || {})) {
+            const profile = config.build[profileName];
+            profile.env = profile.env || {};
+            profile.env.EXPO_PUBLIC_SENTRY_DSN = dsn;
+          }
+          fs.writeFileSync(path, `${JSON.stringify(config, null, 2)}\n`);
+          console.log("Injected EXPO_PUBLIC_SENTRY_DSN into eas.json build profiles.");
+          NODE
+
       - name: Build release artifact
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          EXPO_PUBLIC_SENTRY_DSN: ${{ secrets.EXPO_PUBLIC_SENTRY_DSN }}
           NODE_OPTIONS: --dns-result-order=ipv4first
         run: |
           if [ -z "${EXPO_TOKEN}" ]; then

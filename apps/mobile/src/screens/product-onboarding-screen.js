@@ -45,7 +45,7 @@ const ONBOARDING_STEPS = Object.freeze([
     key: "send",
     index: "04",
     title: "Send and track sign-off",
-    body: "Send the estimate, watch delivery status, and confirm when the customer approves."
+    body: "Send the estimate, watch delivery status, and confirm when the customer approves. If setup fails later, open Settings to re-enter your access code or reconnect to the managed backend."
   }
 ]);
 

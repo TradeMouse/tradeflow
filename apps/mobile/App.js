@@ -1,8 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Alert, BackHandler, Platform, SafeAreaView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Alert, BackHandler, Linking, Platform, SafeAreaView, StyleSheet, Text, View } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { createTradeflowClient } from "./src/api/tradeflow-client";
 import { buildQuickDraftJob } from "./src/jobs/create-job-draft";
+import {
+  createExpoNotificationClient,
+  syncJobReminders
+} from "./src/jobs/job-reminders";
 import { BackendConfigScreen } from "./src/screens/backend-config-screen";
 import { JobDetailScreen } from "./src/screens/job-detail-screen";
 import { JobListScreen } from "./src/screens/job-list-screen";
@@ -16,6 +20,17 @@ import { initializeCrashReporting } from "./src/telemetry/crash-reporting";
 import { logUiError, toUserFacingErrorMessage } from "./src/ui/user-facing-error";
 import { sanitizeString } from "./src/utils/sanitize.js";
 import { normalizeSessionAuth, sessionAuthEquals } from "./src/utils/session-auth.js";
+
+let notificationClientPromise = null;
+
+async function loadNotificationClient() {
+  if (!notificationClientPromise) {
+    notificationClientPromise = import("expo-notifications")
+      .then((module) => createExpoNotificationClient(module))
+      .catch(() => null);
+  }
+  return notificationClientPromise;
+}
 
 const SCREEN = Object.freeze({
   CONFIG: "config",
@@ -49,6 +64,7 @@ export default function App() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState("");
   const [approveLoading, setApproveLoading] = useState(false);
+  const [depositLoading, setDepositLoading] = useState(false);
   const [captureProcessing, setCaptureProcessing] = useState(false);
   const [captureStatusText, setCaptureStatusText] = useState("");
   const [captureResultText, setCaptureResultText] = useState("");
@@ -354,6 +370,21 @@ export default function App() {
     return () => clearTimeout(timeoutId);
   }, [client, flushOfflineQueue, offlineQueueContextSyncing, offlineQueueSnapshot]);
 
+  const syncLocalJobReminders = useCallback(async (jobsToSync) => {
+    try {
+      const notificationClient = await loadNotificationClient();
+      if (!notificationClient) {
+        return;
+      }
+      await syncJobReminders({
+        jobs: Array.isArray(jobsToSync) ? jobsToSync : [],
+        notificationClient
+      });
+    } catch (error) {
+      logUiError("job_reminders_sync", error);
+    }
+  }, []);
+
   const refreshJobs = useCallback(async () => {
     if (!client) {
       return;
@@ -370,6 +401,7 @@ export default function App() {
       }
       const sorted = data.slice().sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
       setJobs(sorted);
+      void syncLocalJobReminders(sorted);
     } catch (error) {
       if (isStaleLocalDeviceContext(requestContext)) {
         return;
@@ -380,7 +412,7 @@ export default function App() {
     } finally {
       setJobsLoading(false);
     }
-  }, [client, isStaleLocalDeviceContext, navigateTo]);
+  }, [client, isStaleLocalDeviceContext, navigateTo, syncLocalJobReminders]);
 
   useEffect(() => {
     if (!client) {
@@ -647,6 +679,52 @@ export default function App() {
       setApproveLoading(false);
     }
   }, [client, isStaleLocalDeviceContext, navigateTo, queueOperationFromFailure]);
+
+  const handleRequestDeposit = useCallback(async (job, amount) => {
+    if (!client || !job?.id) {
+      return;
+    }
+
+    const requestContext = localDeviceContextRef.current;
+    setDepositLoading(true);
+    setDetailError("");
+
+    try {
+      const payload = await client.createDepositCheckout(job.id, {
+        amount,
+        currency: "USD"
+      });
+      if (isStaleLocalDeviceContext(requestContext)) {
+        return;
+      }
+
+      const nextJob = payload?.job;
+      if (!nextJob) {
+        throw new Error("Missing job payload from deposit checkout.");
+      }
+
+      setSelectedJob(nextJob);
+      setJobs((previous) => previous.map((item) => (item.id === nextJob.id ? nextJob : item)));
+
+      const checkoutUrl = sanitizeString(payload?.deposit?.checkoutUrl || nextJob.depositCheckoutUrl, "");
+      if (checkoutUrl) {
+        await Linking.openURL(checkoutUrl);
+      }
+
+      Alert.alert("Deposit Requested", "Hosted checkout is ready for the customer.");
+    } catch (error) {
+      if (isStaleLocalDeviceContext(requestContext)) {
+        return;
+      }
+      logUiError("deposit_request", error);
+      const message = toUserFacingErrorMessage(error, { context: "deposit_request" });
+      setDetailError(message);
+      Alert.alert("Deposit", message);
+      maybeRedirectToConfigForSession(error, navigateTo);
+    } finally {
+      setDepositLoading(false);
+    }
+  }, [client, isStaleLocalDeviceContext, navigateTo]);
 
   const handleSaveJobChanges = useCallback(async (job) => {
     if (!client || !job?.id) {
@@ -1013,6 +1091,7 @@ export default function App() {
     ) : (
       <JobDetailScreen
         approving={approveLoading}
+        depositLoading={depositLoading}
         captureResultText={captureResultText}
         captureReviewState={captureReviewState}
         captureStatusText={captureStatusText}
@@ -1023,6 +1102,7 @@ export default function App() {
         mediaHeaders={buildMediaRequestHeaders(backendConfig)}
         onAddPhoto={handleAttachPhoto}
         onApprove={handleApproveAndSend}
+        onRequestDeposit={handleRequestDeposit}
         onBack={goBackWithinApp}
         onOpenConfig={() => navigateTo(SCREEN.CONFIG)}
         onClearCaptureReview={handleClearCaptureReview}

@@ -26,6 +26,7 @@ import {
   JobDetailCaptureSection,
   JobDetailConsentSection,
   JobDetailDeliverySection,
+  JobDetailDepositPanel,
   JobDetailHeroPanel,
   JobDetailStatusStack
 } from "./job-detail-components.js";
@@ -94,10 +95,28 @@ const JOB_DETAIL_SECTIONS = [
   }
 ];
 
+const OPERATIONAL_STATUS_OPTIONS = Object.freeze([
+  { value: "scheduled", label: "Scheduled" },
+  { value: "in_progress", label: "In Progress" },
+  { value: "completed", label: "Completed" },
+  { value: "needs_follow_up", label: "Needs Follow Up" }
+]);
+
+const OPERATIONAL_STATUS_CONTROL_STATUSES = new Set([
+  "ready_for_review",
+  "approved",
+  "customer_signed_off",
+  "scheduled",
+  "in_progress",
+  "completed",
+  "needs_follow_up"
+]);
+
 export function JobDetailScreen({
   jobs,
   job,
   approving,
+  depositLoading,
   errorText,
   queueStatus,
   retryingOfflineQueue,
@@ -106,6 +125,7 @@ export function JobDetailScreen({
   onBack,
   onRefresh,
   onApprove,
+  onRequestDeposit,
   onClearJobConflicts,
   onRetryOfflineQueue,
   onSaveJob,
@@ -129,6 +149,7 @@ export function JobDetailScreen({
   const [clearingJobConflicts, setClearingJobConflicts] = useState(false);
   const [activeSectionIndex, setActiveSectionIndex] = useState(0);
   const [pagerWidth, setPagerWidth] = useState(0);
+  const [depositAmountInput, setDepositAmountInput] = useState("");
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const pagerRef = useRef(null);
   const recordingStartedAtRef = useRef(0);
@@ -169,6 +190,17 @@ export function JobDetailScreen({
       : 0),
     [editableJob.lineItems]
   );
+
+  useEffect(() => {
+    const existingAmount = Number(safeJob.depositAmount);
+    if (Number.isFinite(existingAmount) && existingAmount > 0) {
+      setDepositAmountInput(String(existingAmount));
+      return;
+    }
+
+    const suggested = Math.round(Number(total || 0) * 0.3 * 100) / 100;
+    setDepositAmountInput(suggested > 0 ? String(suggested) : "");
+  }, [safeJob.id, safeJob.depositAmount, safeJob.depositStatus, total]);
 
   const latestPhoto = useMemo(() => {
     const photos = Array.isArray(safeJob.photos) ? safeJob.photos : [];
@@ -606,7 +638,7 @@ export function JobDetailScreen({
           customerTitle={editForm.customerName || (isPlaceholderCustomerName(safeJob.customer?.name) ? "New customer" : "Customer")}
           tradeTypeLabel={editableJob.tradeType || "General service"}
           scheduleLabel={scheduleSummary.label}
-          statusLabel={toReadableStatus(safeJob.status, safeJob.delivery, safeJob.smsConsent)}
+          statusLabel={toReadableStatus(editableJob.status || safeJob.status, safeJob.delivery, safeJob.smsConsent)}
           laborRateLabel={`Labor rate $${Number(editableJob.laborRate || 0).toFixed(2)}/hr`}
           onBack={onBack}
           onRefresh={onRefresh}
@@ -799,6 +831,42 @@ export function JobDetailScreen({
                   value={editForm.assignedTo}
                 />
 
+                {canShowOperationalStatusControls(editForm.status || safeJob.status) ? (
+                  <>
+                    <Text style={styles.inputLabel}>Job Status</Text>
+                    <Text style={styles.bodyTextMuted}>
+                      Move the job through dispatch once the estimate is ready or already in the field.
+                    </Text>
+                    <View style={styles.choiceRow}>
+                      {OPERATIONAL_STATUS_OPTIONS.map((option) => {
+                        const selected = (editForm.status || safeJob.status) === option.value;
+                        return (
+                          <Pressable
+                            key={option.value}
+                            accessibilityLabel={`Set job status to ${option.label}`}
+                            accessibilityRole="button"
+                            onPress={() => updateFormField("status", option.value)}
+                            style={({ pressed }) => [
+                              styles.choiceChip,
+                              selected && styles.choiceChipSelected,
+                              pressed && styles.buttonPressed
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.choiceChipText,
+                                selected && styles.choiceChipTextSelected
+                              ]}
+                            >
+                              {option.label}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </>
+                ) : null}
+
                 <Text style={styles.bodyTextMuted}>
                   Voice tip: say "schedule for 2026-06-30" or "assign to Mike" to update this section.
                 </Text>
@@ -930,6 +998,30 @@ export function JobDetailScreen({
 
             <View style={[styles.pagerPage, { width: resolvedPageWidth }]}>
               <JobDetailDeliverySection deliveryMetadata={deliveryMetadata} hasDeliveryMetadata={hasDeliveryMetadata} />
+              <JobDetailDepositPanel
+                canRequestDeposit={
+                  safeJob.status === "approved" || safeJob.status === "customer_signed_off"
+                }
+                depositAmount={depositAmountInput}
+                depositStatus={sanitizeString(safeJob.depositStatus, "") || "none"}
+                depositCheckoutUrl={sanitizeString(safeJob.depositCheckoutUrl, "")}
+                depositLoading={Boolean(depositLoading)}
+                onDepositAmountChange={setDepositAmountInput}
+                onRequestDepositPress={() => {
+                  if (typeof onRequestDeposit !== "function") {
+                    return;
+                  }
+                  const amount = Number(depositAmountInput);
+                  void onRequestDeposit(safeJob, Number.isFinite(amount) ? amount : undefined);
+                }}
+                onOpenCheckoutPress={() => {
+                  const checkoutUrl = sanitizeString(safeJob.depositCheckoutUrl, "");
+                  if (!checkoutUrl) {
+                    return;
+                  }
+                  void Linking.openURL(checkoutUrl);
+                }}
+              />
               <JobDetailActionPanel
                 savingJob={savingJob}
                 approving={approving}
@@ -1047,9 +1139,21 @@ export function toReadableStatus(status, delivery, smsConsent) {
       return hasSuccessfulDelivery({ delivery }) ? "Sent" : "Send Pending";
     case "customer_signed_off":
       return "Customer Signed Off";
+    case "scheduled":
+      return "Scheduled";
+    case "in_progress":
+      return "In Progress";
+    case "completed":
+      return "Completed";
+    case "needs_follow_up":
+      return "Needs Follow Up";
     default:
       return "In Progress";
   }
+}
+
+export function canShowOperationalStatusControls(status) {
+  return OPERATIONAL_STATUS_CONTROL_STATUSES.has(sanitizeString(status, ""));
 }
 
 export function toReadableDeliveryStatus(status) {
