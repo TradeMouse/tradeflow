@@ -17,6 +17,11 @@ test("privacy policy page is structurally valid and includes the compliant SMS d
     /We do not share, sell, or otherwise provide your mobile phone number or messaging consent information to any third parties or affiliates for marketing or promotional purposes\./
   );
   assert.match(privacyHtml, /The public SMS consent page is the opt-in surface for TradeFlow text updates\./);
+  assert.match(privacyHtml, /Text messaging is optional\./);
+  assert.match(
+    privacyHtml,
+    /Consent to receive texts is not required as a condition of purchase, receiving an estimate, completing a transaction, or obtaining service\./
+  );
   assert.match(privacyHtml, /Message frequency varies based on active jobs, scheduling changes, estimates, approvals, and support needs\./);
   assert.match(privacyHtml, /Message and data rates may apply\./);
   assert.match(privacyHtml, /You can reply STOP to opt out or HELP for help\./);
