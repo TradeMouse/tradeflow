@@ -68,6 +68,15 @@ Operator must confirm Console fields are complete (app access, data safety, cont
 
 Slice A–F reports under `docs/evidence/phase5/` cover create → voice → process → review → approve/send → delivery metadata for Android pilot scope. iOS remains deferred.
 
+## Live SMS readiness (parallel to R0)
+
+As of 2026-08-13:
+
+- A2P campaign registration: **approved** (operator).
+- Production `https://api.tradeflow-llc.com/health`: Twilio SMS **configured** (`deliveryReadiness.sms.provider=twilio`).
+- GitHub Pages consent/privacy/campaign-terms: voluntary (30923) language **live**.
+- Remaining SMS go-live steps (console attach, consent URL/redeploy, handset smoke): `docs/TWILIO_LIVE_SMS_GO_LIVE.md`.
+
 ## Go / No-Go posture after this pass
 
 Engineering plumbing for R0 is complete (Sentry DSN injection path, version alignment, first-upload doc reconciliation, evidence template).  
