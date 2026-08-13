@@ -15,6 +15,8 @@ This index keeps the active release docs easy to find while preserving historica
 - `docs/PHASE5_ANDROID_RELEASE_GO_NO_GO_CHECKLIST.md` - blunt Android release gate for deciding whether the app is ready for store closeout.
 - `docs/evidence/phase5/PHASE5_R0_RELEASE_CLOSEOUT_EVIDENCE.md` - R0 evidence index (suite, Sentry DSN wiring, EAS submit placeholders).
 - `docs/PHASE_R1_PILOT_STABILIZATION.md` - pilot metrics, recovery expectations, and R1 exit criteria.
+- `docs/TWILIO_CAMPAIGN_REGISTRATION.md` - paste-ready A2P 10DLC campaign registration copy.
+- `docs/TWILIO_LIVE_SMS_GO_LIVE.md` - post-approval live SMS wiring, backend checks, and handset smoke.
 - `docs/PHASE5_STORE_READINESS_DISCLOSURES.md` - Android permission/data disclosure package.
 - `docs/PHASE5_STORE_READINESS_STRATEGY.md` - Android release versioning, crash reporting, and rollout strategy.
 

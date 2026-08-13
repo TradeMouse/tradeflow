@@ -1,7 +1,9 @@
 # Phase R1 Pilot Stabilization Monitoring
 
-Updated: 2026-08-04  
+Updated: 2026-08-13  
 Scope: First Internal Testing / pilot cycle after R0 closeout evidence is attached.
+
+Live SMS: after campaign approval, complete `docs/TWILIO_LIVE_SMS_GO_LIVE.md` before treating Twilio send as pilot-ready.
 
 ## Goals
 
@@ -33,7 +35,7 @@ Pilots should be able to recover without Slack/dev help when:
 
 1. Access code fails — re-check org code; sign out/sign in from settings.
 2. Backend unreachable — confirm managed backend; only admins change advanced backend URL.
-3. Send fails — retry from job detail; if consent requested, complete SMS consent link first.
+3. Send fails — retry from job detail; if consent requested, complete the **optional** SMS consent link first (or use email). Declining texts must not block non-SMS estimate delivery.
 4. Offline conflict — use clear-conflict / retry actions on the affected job.
 
 Onboarding copy now points pilots at settings recovery when setup fails after the first job.

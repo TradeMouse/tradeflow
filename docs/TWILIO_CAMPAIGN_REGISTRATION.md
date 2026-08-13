@@ -79,3 +79,7 @@ If Twilio rejects with error `30923` ("consent cannot be a required condition fo
 - Keep the first SMS after consent, not before it.
 - State clearly that declining SMS still allows estimates and service via email, phone, or in person.
 - If a new phone number has never opted in, surface the consent page for optional text enrollment and use non-SMS channels when the customer declines.
+
+## After approval
+
+When the campaign is approved, follow `docs/TWILIO_LIVE_SMS_GO_LIVE.md` to attach the campaign to the production number, confirm backend Twilio readiness, redeploy or retarget consent URLs, and run the live handset smoke (consent → SMS → STOP/HELP) before enabling delivery strict mode.

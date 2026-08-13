@@ -46,7 +46,7 @@ Crash reporting, EAS/CI plumbing, first-upload prerequisite docs, version alignm
 - [x] Release tagging is in place for version + versionCode.
 - [x] Sensitive payload redaction is verified. _(Unit-covered in `tests/mobile-crash-reporting.test.js`.)_
 - [x] Required secrets are stored only in CI or secure environment variables.
-- [ ] Backend readiness and metrics checks are green. _(Confirm against live `https://api.tradeflow-llc.com` before promote.)_
+- [x] Backend readiness and metrics checks are green. _(Confirmed 2026-08-13: `https://api.tradeflow-llc.com/health` and `/health/ready` return ready; Twilio SMS configured. Complete live SMS smoke in `docs/TWILIO_LIVE_SMS_GO_LIVE.md` before enabling delivery strict mode.)_
 - [x] No unresolved security review blocker remains for release scope.
 
 ### Support and operations
