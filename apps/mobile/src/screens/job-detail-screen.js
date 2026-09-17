@@ -41,8 +41,7 @@ import {
   isJobSendRetryable,
   isPlaceholderCustomerName,
   prepareEstimateRevision
-} from "../jobs/job-editing";
-import { sanitizeString } from "../utils/sanitize.js";
+} from "../jobs/job-editing";import { sanitizeString } from "../utils/sanitize.js";
 import { buildDeliveryMetadataView } from "../ui/delivery-metadata.js";
 
 const COLORS = Object.freeze({
@@ -229,6 +228,8 @@ export function JobDetailScreen({
     ? prepareEstimateRevision(editableJob)
     : editableJob;
   const retryableSend = isJobSendRetryable(estimateActionJob);
+  const pendingConsentDelivery =
+    sanitizeString(estimateActionJob?.delivery?.status, "").toLowerCase() === "pending_consent";
   const canSend = canSendEstimate(estimateActionJob);
   const captureDisabled = approving || processingCapture || recordingBusy || captureBusy || savingJob;
   const deliveryMetadata = useMemo(
@@ -1028,6 +1029,7 @@ export function JobDetailScreen({
                 processingCapture={processingCapture}
                 canSend={canSend}
                 retryableSend={retryableSend}
+                pendingConsentDelivery={pendingConsentDelivery}
                 hasSuccessfulDelivery={successfulDelivery}
                 revisionCandidate={estimateRevisionCandidate}
                 hasRevisionChanges={hasRevisionChanges}

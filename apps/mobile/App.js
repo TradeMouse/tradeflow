@@ -633,7 +633,18 @@ export default function App() {
       setSelectedJob(payload.job);
       setJobs((previous) => previous.map((item) => (item.id === payload.job.id ? payload.job : item)));
       setCaptureReviewState(null);
-      Alert.alert("Job Sent", "Estimate sent and recorded.");
+      const deliveryStatus = sanitizeString(
+        payload?.delivery?.status || payload?.job?.delivery?.status,
+        ""
+      ).toLowerCase();
+      if (deliveryStatus === "pending_consent") {
+        Alert.alert(
+          "Consent Sent",
+          "Consent link sent. After the customer opts in, tap Queue Estimate to send the follow-up message."
+        );
+      } else {
+        Alert.alert("Job Sent", "Estimate sent and recorded.");
+      }
     } catch (error) {
       if (isStaleLocalDeviceContext(requestContext)) {
         return;

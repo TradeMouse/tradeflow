@@ -777,6 +777,7 @@ test("job detail subcomponents render the major delivery, consent, and action st
           processingCapture: false,
           canSend: false,
           retryableSend: true,
+          pendingConsentDelivery: false,
           hasSuccessfulDelivery: true,
           revisionCandidate: false,
           hasRevisionChanges: false,
@@ -789,7 +790,22 @@ test("job detail subcomponents render the major delivery, consent, and action st
           approving: false,
           processingCapture: false,
           canSend: true,
+          retryableSend: true,
+          pendingConsentDelivery: true,
+          hasSuccessfulDelivery: false,
+          revisionCandidate: false,
+          hasRevisionChanges: false,
+          needsSmsConsent: true,
+          onSavePress: () => {},
+          onApprovePress: () => {}
+        }),
+        React.createElement(JobDetailActionPanel, {
+          savingJob: false,
+          approving: false,
+          processingCapture: false,
+          canSend: true,
           retryableSend: false,
+          pendingConsentDelivery: false,
           hasSuccessfulDelivery: false,
           revisionCandidate: false,
           hasRevisionChanges: false,
@@ -833,10 +849,13 @@ test("job detail subcomponents render the major delivery, consent, and action st
     findTextNode(actionRenderer.root, "Send Consent Link");
     findTextNode(actionRenderer.root, "Send Revised Estimate");
     findTextNode(actionRenderer.root, "Retry Send");
+    findTextNode(actionRenderer.root, "Queue Estimate");
     findTextNode(actionRenderer.root, "Save Changes");
     findTextNode(actionRenderer.root, "Save Revised Estimate");
     findTextNode(actionRenderer.root, "Saving...");
     findTextNode(actionRenderer.root, "Send Estimate");
+    findTextNode(actionRenderer.root, "Consent link sent. After the customer opts in, tap Queue Estimate to send the follow-up message.");
+    findTextNode(actionRenderer.root, "Send did not complete. Fix customer contact details if needed, then retry.");
   } finally {
     heroRenderer.unmount();
     workflowRenderer.unmount();

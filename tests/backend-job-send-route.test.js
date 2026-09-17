@@ -598,3 +598,152 @@ test("job send marks consent-only sms deliveries as pending consent", async () =
   assert.equal(harness.sendCalls.length, 1);
   assert.equal(harness.sendCalls[0]?.smsConsentUrl, "https://app.tradeflow.test/sms-consent");
 });
+
+test("job send supersedes pending_consent after the sms recipient is approved", async () => {
+  const sendMetrics = [];
+  const priorDelivery = {
+    status: "pending_consent",
+    firstAttemptAt: "2026-07-14T19:00:00.000Z",
+    attempts: [
+      {
+        idempotencyKey: "route-email-fallback",
+        status: "pending_consent",
+        providerStatusCode: 200,
+        error: "",
+        lastError: "",
+        targets: [
+          {
+            channel: "sms",
+            recipient: "+15550005555",
+            status: "pending_consent"
+          }
+        ]
+      }
+    ]
+  };
+  const harness = createRouteHarness({
+    body: {
+      deliveries: [
+        { channel: "sms", recipient: "+15550005555" }
+      ],
+      message: "Estimate ready after consent"
+    },
+    job: buildApprovedJob({
+      customer: {
+        name: "Alex Rivera",
+        phone: "+15550005555",
+        email: "customer@example.com",
+        address: "10 Oak Street"
+      },
+      delivery: priorDelivery,
+      smsConsent: {
+        status: "requested",
+        requestedPhone: "+15550005555"
+      }
+    }),
+    smsConsentRegistry: {
+      async listByOrg() {
+        return {
+          approvals: [
+            {
+              requestedPhone: "+15550005555"
+            }
+          ]
+        };
+      }
+    },
+    observability: {
+      recordSendCall(metric) {
+        sendMetrics.push(metric);
+      },
+      log() {}
+    }
+  });
+
+  await harness.route.handleJobSendRequest(
+    harness.request,
+    {},
+    {
+      jobId: harness.job.id,
+      requestContext: {
+        requestId: "request-9"
+      }
+    }
+  );
+
+  assert.equal(harness.response?.status, 200);
+  assert.equal(harness.response?.body?.idempotency?.key, "route-email-fallback");
+  assert.equal(harness.response?.body?.idempotency?.replayed, false);
+  assert.equal(harness.response?.body?.delivery?.status, "sent");
+  assert.equal(harness.response?.body?.delivery?.attempts?.length, 1);
+  assert.equal(harness.response?.body?.delivery?.attempts?.[0]?.status, "sent");
+  assert.equal(harness.response?.body?.delivery?.targets?.[0]?.status, "sent");
+  assert.equal(harness.sendCalls.length, 1);
+  assert.equal(harness.sendCalls[0]?.channel, "sms");
+  assert.equal(harness.sendCalls[0]?.deliveryMode || "", "");
+  assert.equal(harness.sendCalls[0]?.customerSignOffUrl.includes("signoff"), true);
+  assert.deepEqual(sendMetrics, [{ success: true, replayed: false }]);
+});
+
+test("job send still replays pending_consent when the sms recipient is not approved yet", async () => {
+  const sendMetrics = [];
+  const priorDelivery = {
+    status: "pending_consent",
+    attempts: [
+      {
+        idempotencyKey: "route-email-fallback",
+        status: "pending_consent",
+        providerStatusCode: 200,
+        error: "",
+        lastError: "",
+        targets: [
+          {
+            channel: "sms",
+            recipient: "+15550006666",
+            status: "pending_consent"
+          }
+        ]
+      }
+    ]
+  };
+  const harness = createRouteHarness({
+    body: {
+      deliveries: [
+        { channel: "sms", recipient: "+15550006666" }
+      ],
+      message: "Estimate ready"
+    },
+    job: buildApprovedJob({
+      customer: {
+        name: "Alex Rivera",
+        phone: "+15550006666",
+        email: "customer@example.com",
+        address: "10 Oak Street"
+      },
+      delivery: priorDelivery
+    }),
+    observability: {
+      recordSendCall(metric) {
+        sendMetrics.push(metric);
+      },
+      log() {}
+    }
+  });
+
+  await harness.route.handleJobSendRequest(
+    harness.request,
+    {},
+    {
+      jobId: harness.job.id,
+      requestContext: {
+        requestId: "request-10"
+      }
+    }
+  );
+
+  assert.equal(harness.response?.status, 200);
+  assert.equal(harness.response?.body?.idempotency?.replayed, true);
+  assert.equal(harness.response?.body?.delivery?.status, "pending_consent");
+  assert.equal(harness.sendCalls.length, 0);
+  assert.deepEqual(sendMetrics, [{ success: true, replayed: true }]);
+});
