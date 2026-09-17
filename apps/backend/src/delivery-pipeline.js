@@ -62,7 +62,10 @@ export function createDeliveryPipeline({ env = process.env, fetchImpl = globalTh
     deliveryMode
   } = {}) {
     const normalizedChannel = (sanitizeString(channel, 64) || "").toLowerCase();
-    const normalizedRecipient = sanitizeString(recipient, 512);
+    const sanitizedRecipient = sanitizeString(recipient, 512);
+    const normalizedRecipient = normalizedChannel === "sms"
+      ? toE164SmsPhoneNumber(sanitizedRecipient) || sanitizedRecipient
+      : sanitizedRecipient;
     const normalizedMessage = resolveDeliveryMessage({
       channel: normalizedChannel,
       message,
@@ -664,6 +667,26 @@ function readBooleanFlag(value, fallback = false) {
   return ["1", "true", "yes", "on"].includes(normalized);
 }
 
+function toE164SmsPhoneNumber(value) {
+  const digits = sanitizeString(value, 128)?.replace(/\D+/g, "") || "";
+  if (!digits) {
+    return "";
+  }
+
+  if (digits.length === 10) {
+    return `+1${digits}`;
+  }
+
+  if (digits.length === 11 && digits.startsWith("1")) {
+    return `+${digits}`;
+  }
+
+  if (digits.length >= 8) {
+    return `+${digits}`;
+  }
+
+  return "";
+}
 
 function sanitizeString(value, maxLength) {
   if (typeof value === "string") {

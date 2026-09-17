@@ -122,6 +122,37 @@ test("delivery pipeline sends SMS through Twilio when configured", async () => {
   assert.equal(result.statusCode, 201);
 });
 
+test("delivery pipeline cleans formatted US phone numbers to E.164 before Twilio send", async () => {
+  const calls = [];
+  const pipeline = createDeliveryPipeline({
+    env: {
+      TRADEFLOW_SMS_TWILIO_ACCOUNT_SID: "AC1234567890",
+      TRADEFLOW_SMS_TWILIO_AUTH_TOKEN: "twilio-secret",
+      TRADEFLOW_SMS_TWILIO_FROM_NUMBER: "+15551234567"
+    },
+    fetchImpl: async (url, init) => {
+      calls.push({ url, init });
+      return makeJsonResponse(true, 201, {
+        sid: "SM9988776655",
+        status: "queued"
+      });
+    }
+  });
+
+  const result = await pipeline.send({
+    channel: "sms",
+    recipient: "(602) 210-0424",
+    message: "Estimate ready.",
+    idempotencyKey: "sms-key-format-clean",
+    job: { customer: { name: "Nicholas" }, tradeType: "plumbing" }
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(calls.length, 1);
+  const formBody = new URLSearchParams(String(calls[0].init.body));
+  assert.equal(formBody.get("To"), "+16022100424");
+});
+
 test("delivery pipeline sends SMS through Twilio API key auth when configured", async () => {
   const calls = [];
   const job = {

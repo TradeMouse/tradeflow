@@ -74,6 +74,64 @@ test("mobile client approveAndSend approves then calls send endpoint", async () 
   }
 });
 
+test("mobile client cleans formatted phone numbers before send", async () => {
+  const requests = [];
+  const job = makeJob("job-mobile-phone-clean", {
+    customer: {
+      name: "Nicholas",
+      phone: "(602) 210-0424",
+      email: "",
+      address: "10 Oak Street"
+    }
+  });
+  const approvedJob = {
+    ...job,
+    status: "approved",
+    customerMessage: "Estimate ready."
+  };
+
+  const client = createTradeflowClient({
+    baseUrl: "https://backend.test",
+    authToken: "token-mobile",
+    orgId: "org-mobile"
+  });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    requests.push({ url, init });
+    if (url.endsWith(`/api/jobs/${encodeURIComponent(job.id)}`)) {
+      return createJsonResponse(200, { job: approvedJob });
+    }
+
+    if (url.endsWith(`/api/jobs/${encodeURIComponent(job.id)}/send`)) {
+      return createJsonResponse(200, {
+        job: approvedJob,
+        delivery: {
+          channel: "sms",
+          recipient: "+16022100424",
+          status: "sent",
+          attemptCount: 1,
+          attempts: []
+        }
+      });
+    }
+
+    return createJsonResponse(404, { error: "Not found" });
+  };
+
+  try {
+    await client.approveAndSend(job, "Estimate ready.");
+    const sendRequest = requests.find((entry) =>
+      entry.url.endsWith(`/api/jobs/${encodeURIComponent(job.id)}/send`)
+    );
+    const sendBody = JSON.parse(sendRequest.init.body || "{}");
+    assert.equal(sendBody.recipient, "+16022100424");
+    assert.deepEqual(sendBody.deliveries, [{ channel: "sms", recipient: "+16022100424" }]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("mobile client exposes approvedJob when send endpoint fails", async () => {
   const job = makeJob("job-mobile-send-failure");
   const approvedJob = {
