@@ -961,7 +961,7 @@ function roundMoney(value) {
 function resolveDeliveryTargets(job) {
   const targets = [];
 
-  const phone = sanitizeString(job?.customer?.phone, "");
+  const phone = toE164SmsPhoneNumber(job?.customer?.phone);
   if (phone) {
     targets.push({ channel: "sms", recipient: phone });
   }
@@ -979,6 +979,27 @@ function resolveDeliveryTargets(job) {
   }
 
   return targets;
+}
+
+function toE164SmsPhoneNumber(value) {
+  const digits = sanitizeString(value, "")?.replace(/\D+/g, "") || "";
+  if (!digits) {
+    return "";
+  }
+
+  if (digits.length === 10) {
+    return `+1${digits}`;
+  }
+
+  if (digits.length === 11 && digits.startsWith("1")) {
+    return `+${digits}`;
+  }
+
+  if (digits.length >= 8) {
+    return `+${digits}`;
+  }
+
+  return "";
 }
 
 function buildSendIdempotencyKey(job, message, targets = []) {

@@ -143,12 +143,14 @@ export function createJobSendRouteSupport({
     const approvedSmsRecipients = await buildApprovedSmsRecipientSet(orgResolution.orgId);
     const targetPlans = deliveryTargets.map((target) => {
       const channel = sanitizeString(target?.channel, 64) || "";
-      const recipient = sanitizeString(target?.recipient, 512) || "";
-      const normalizedPhone = channel.toLowerCase() === "sms" ? normalizePhoneNumber(recipient) : "";
-      const requiresSmsConsent = channel.toLowerCase() === "sms" && normalizedPhone && !approvedSmsRecipients.has(normalizedPhone);
+      const rawRecipient = sanitizeString(target?.recipient, 512) || "";
+      const isSms = channel.toLowerCase() === "sms";
+      const recipient = isSms ? toE164SmsPhoneNumber(rawRecipient) || rawRecipient : rawRecipient;
+      const normalizedPhone = isSms ? normalizePhoneNumber(rawRecipient) : "";
+      const requiresSmsConsent = isSms && normalizedPhone && !approvedSmsRecipients.has(normalizedPhone);
 
       return {
-        target,
+        target: isSms ? { ...target, channel, recipient } : target,
         channel,
         recipient,
         normalizedPhone,
@@ -709,6 +711,27 @@ export function createJobSendRouteSupport({
     }
 
     return digits;
+  }
+
+  function toE164SmsPhoneNumber(value) {
+    const digits = sanitizeString(value, 128)?.replace(/\D+/g, "") || "";
+    if (!digits) {
+      return "";
+    }
+
+    if (digits.length === 10) {
+      return `+1${digits}`;
+    }
+
+    if (digits.length === 11 && digits.startsWith("1")) {
+      return `+${digits}`;
+    }
+
+    if (digits.length >= 8) {
+      return `+${digits}`;
+    }
+
+    return "";
   }
 
   return {
