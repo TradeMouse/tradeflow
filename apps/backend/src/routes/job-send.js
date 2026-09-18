@@ -111,8 +111,16 @@ export function createJobSendRouteSupport({
       ? normalizeDelivery(lookupResult.job.delivery)
       : lookupResult.job.delivery || null;
     const existingAttempts = Array.isArray(existingDelivery?.attempts) ? existingDelivery.attempts : [];
+    const approvedSmsRecipients = await buildApprovedSmsRecipientSet(orgResolution.orgId);
     const existingAttempt = findDeliveryAttemptByIdempotencyKey(existingAttempts, idempotencyKey);
-    if (existingAttempt) {
+    const supersedeConsentGatedAttempt = Boolean(
+      existingAttempt
+      && shouldSupersedeConsentGatedAttempt(existingAttempt, {
+        deliveryTargets,
+        approvedSmsRecipients
+      })
+    );
+    if (existingAttempt && !supersedeConsentGatedAttempt) {
       const replayStatus = resolveDeliveryAttemptResponseStatus(existingAttempt);
       observability.recordSendCall({ success: replayStatus < 400, replayed: true });
 
@@ -134,13 +142,15 @@ export function createJobSendRouteSupport({
       return;
     }
 
+    const retainedAttempts = supersedeConsentGatedAttempt
+      ? existingAttempts.filter((attempt) => sanitizeString(attempt?.idempotencyKey, 256) !== idempotencyKey)
+      : existingAttempts;
     const deliveryChannel = deliveryTargets.length === 1 ? deliveryTargets[0].channel : "multi";
     const requestOrigin = resolveRequestOrigin(request);
     const smsConsentPageUrl = buildSmsConsentPageUrl({
       requestOrigin,
       smsConsentPageBaseUrl
     });
-    const approvedSmsRecipients = await buildApprovedSmsRecipientSet(orgResolution.orgId);
     const targetPlans = deliveryTargets.map((target) => {
       const channel = sanitizeString(target?.channel, 64) || "";
       const rawRecipient = sanitizeString(target?.recipient, 512) || "";
@@ -219,7 +229,7 @@ export function createJobSendRouteSupport({
     const nextAttempt = {
       idempotencyKey,
       attemptId: createDeliveryAttemptId(jobId, idempotencyKey),
-      attemptNumber: existingAttempts.length + 1,
+      attemptNumber: retainedAttempts.length + 1,
       attemptedAt: now,
       channel: deliveryChannel,
       recipient: summarizeDeliveryRecipients(deliveryTargets),
@@ -240,7 +250,7 @@ export function createJobSendRouteSupport({
       message: deliveredMessage,
       status: attemptStatus,
       idempotencyKey,
-      attemptCount: existingAttempts.length + 1,
+      attemptCount: retainedAttempts.length + 1,
       firstAttemptAt: existingDelivery?.firstAttemptAt || now,
       lastAttemptAt: now,
       provider: summarizeDeliveryProvider(targetResults, attemptStatus),
@@ -251,7 +261,7 @@ export function createJobSendRouteSupport({
       lastError: providerError,
       targetCount: deliveryTargets.length,
       targets: targetResults,
-      attempts: [...existingAttempts, nextAttempt]
+      attempts: [...retainedAttempts, nextAttempt]
     };
     const nextCustomerSignOff = customerSignOffIssue
       ? publicCustomerSignOff.createCustomerSignOffRecord({
@@ -669,6 +679,37 @@ export function createJobSendRouteSupport({
     }
 
     return null;
+  }
+
+  function shouldSupersedeConsentGatedAttempt(attempt, { deliveryTargets, approvedSmsRecipients } = {}) {
+    const status = (sanitizeString(attempt?.status, 64) || "").toLowerCase();
+    if (status !== "pending_consent" && status !== "partial") {
+      return false;
+    }
+
+    const attemptTargets = Array.isArray(attempt?.targets) ? attempt.targets : [];
+    const hadPendingConsentSms = status === "pending_consent"
+      || attemptTargets.some((target) => {
+        const channel = (sanitizeString(target?.channel, 64) || "").toLowerCase();
+        const targetStatus = (sanitizeString(target?.status, 64) || "").toLowerCase();
+        return channel === "sms" && targetStatus === "pending_consent";
+      });
+    if (!hadPendingConsentSms) {
+      return false;
+    }
+
+    const smsTargets = (Array.isArray(deliveryTargets) ? deliveryTargets : []).filter((target) => {
+      return (sanitizeString(target?.channel, 64) || "").toLowerCase() === "sms";
+    });
+    if (smsTargets.length === 0) {
+      return false;
+    }
+
+    const approvedSet = approvedSmsRecipients instanceof Set ? approvedSmsRecipients : new Set();
+    return smsTargets.every((target) => {
+      const phone = normalizePhoneNumber(sanitizeString(target?.recipient, 512) || "");
+      return Boolean(phone && approvedSet.has(phone));
+    });
   }
 
   function resolveDeliveryAttemptResponseStatus(attempt) {

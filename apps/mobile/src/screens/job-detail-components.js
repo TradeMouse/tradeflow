@@ -450,6 +450,7 @@ export function JobDetailActionPanel({
   processingCapture,
   canSend,
   retryableSend,
+  pendingConsentDelivery,
   hasSuccessfulDelivery,
   revisionCandidate,
   hasRevisionChanges,
@@ -464,6 +465,8 @@ export function JobDetailActionPanel({
       : "Save Changes";
   const sendLabel = approving
     ? "Sending..."
+    : pendingConsentDelivery
+      ? "Queue Estimate"
     : retryableSend
       ? "Retry Send"
       : revisionCandidate
@@ -504,13 +507,19 @@ export function JobDetailActionPanel({
         </Pressable>
       </View>
 
-      {retryableSend ? (
+      {pendingConsentDelivery ? (
+        <Text style={styles.pendingNote}>
+          Consent link sent. After the customer opts in, tap Queue Estimate to send the follow-up message.
+        </Text>
+      ) : null}
+
+      {retryableSend && !pendingConsentDelivery ? (
         <Text style={styles.pendingNote}>
           Send did not complete. Fix customer contact details if needed, then retry.
         </Text>
       ) : null}
 
-      {needsSmsConsent ? (
+      {needsSmsConsent && !pendingConsentDelivery ? (
         <Text style={styles.pendingNote}>
           Send the consent link first. The estimate queues after approval.
         </Text>
