@@ -316,6 +316,58 @@ test("auth sign-in reuses active session for the same principal", async () => {
   }
 });
 
+test("auth sign-in rotates an already-expired access token instead of reissuing it", async () => {
+  const backend = await startBackend({
+    envOverrides: {
+      TRADEFLOW_AUTH_SESSION_TTL_SECONDS: "1",
+      TRADEFLOW_AUTH_REFRESH_TTL_SECONDS: "60"
+    }
+  });
+
+  try {
+    const payload = {
+      accessCode: "dev-local-token",
+      orgId: "org-demo"
+    };
+    const firstResponse = await fetch(`${backend.baseUrl}/api/auth/sign-in`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(payload)
+    });
+    assert.equal(firstResponse.status, 200);
+    const firstBody = await firstResponse.json();
+
+    await wait(1_150);
+
+    const secondResponse = await fetch(`${backend.baseUrl}/api/auth/sign-in`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(payload)
+    });
+    assert.equal(secondResponse.status, 200);
+    const secondBody = await secondResponse.json();
+
+    // The refresh token identifies the same session and stays put...
+    assert.equal(secondBody.session?.refreshToken, firstBody.session?.refreshToken);
+    // ...but the access token must be freshly minted and not the expired one.
+    assert.notEqual(secondBody.session?.accessToken, firstBody.session?.accessToken);
+    assert.ok(new Date(secondBody.session?.expiresAt).getTime() > Date.now());
+
+    const usableResponse = await fetch(`${backend.baseUrl}/api/jobs`, {
+      headers: sessionHeaders({
+        accessToken: secondBody.session.accessToken
+      })
+    });
+    assert.equal(usableResponse.status, 200);
+  } finally {
+    await backend.stop();
+  }
+});
+
 test("auth sign-in does not reuse sessions across colliding principal delimiters", async () => {
   const backend = await startBackend({
     envOverrides: {

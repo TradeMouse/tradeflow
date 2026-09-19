@@ -193,6 +193,19 @@ export function createSessionStore({ accessTtlMs, refreshTtlMs }) {
     const principalKey = getPrincipalSessionKey(principal);
     const existingSession = principalSessions.get(principalKey);
     if (existingSession && existingSession.refreshExpiresAtMs > now) {
+      if (existingSession.accessExpiresAtMs > now) {
+        return existingSession;
+      }
+
+      // The refresh session is still valid but the access token has expired.
+      // Rotate the access token in place instead of handing back a token that
+      // is already dead on arrival (previously caused a client that re-signs-in
+      // instead of refreshing to be locked out until the refresh token itself
+      // expired).
+      accessSessions.delete(existingSession.accessToken);
+      existingSession.accessToken = createSessionToken("sess_");
+      existingSession.accessExpiresAtMs = now + accessTtlMs;
+      accessSessions.set(existingSession.accessToken, existingSession);
       return existingSession;
     }
 
