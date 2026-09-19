@@ -125,6 +125,24 @@ const SENSITIVE_JOB_FIELDS = Object.freeze([
   "customer.email",
   "rawTranscript"
 ]);
+// Fields the server writes as a side effect of its own flows (send, consent
+// approval, sign-off, deposit checkout). A client PUT must never be able to
+// blank these by omission - they're always carried forward from the
+// existing stored record rather than trusted from the request body.
+const SERVER_OWNED_JOB_FIELDS = Object.freeze([
+  "customerSignOff",
+  "smsConsent",
+  "delivery",
+  "depositRequested",
+  "depositAmount",
+  "depositCurrency",
+  "depositStatus",
+  "depositProvider",
+  "depositSessionId",
+  "depositCheckoutUrl",
+  "depositRequestedAt",
+  "depositUpdatedAt"
+]);
 const ENCRYPTED_VALUE_PREFIX = "enc_v1:";
 const REDACTED_SENSITIVE_VALUE = "";
 const ALLOWED_STATUS = new Set([...STATUS_SEQUENCE, ...OPERATIONAL_STATUSES]);
@@ -749,8 +767,10 @@ const server = createServer(async (request, response) => {
           return;
         }
 
+        const existingResult = await getStore().findByOrgAndId(orgResolution.orgId, jobId);
         const result = await getStore().upsert(orgResolution.orgId, {
           ...payload,
+          ...preserveOmittedServerOwnedJobFields(payload, existingResult.job),
           id: jobId
         });
 
@@ -1789,6 +1809,25 @@ async function readOptionalJsonBody(request) {
   } catch {
     throw new Error("Request body must be valid JSON");
   }
+}
+
+function preserveOmittedServerOwnedJobFields(payload, existingJob) {
+  if (!existingJob || typeof existingJob !== "object") {
+    return {};
+  }
+
+  const hasPayload = payload && typeof payload === "object";
+  const preserved = {};
+  for (const field of SERVER_OWNED_JOB_FIELDS) {
+    // Only fill in a field the client's payload didn't mention at all - an
+    // explicit value (e.g. the mobile revision flow deliberately clearing
+    // delivery/customerSignOff to resend a job) is still honored.
+    if (!hasPayload || !Object.prototype.hasOwnProperty.call(payload, field)) {
+      preserved[field] = existingJob[field];
+    }
+  }
+
+  return preserved;
 }
 
 function normalizeJob(rawJob) {
