@@ -366,7 +366,7 @@ export function createJobSendRouteSupport({
 
     // Fallback key preserves idempotent behavior for duplicate request bodies even without an explicit key.
     return createHash("sha256")
-      .update(`${jobId}|${buildDeliveryTargetSignature(targets)}|${message}`, "utf8")
+      .update(`${jobId}|${buildSendTargetSignature(targets)}|${message}`, "utf8")
       .digest("hex")
       .slice(0, 48);
   }
