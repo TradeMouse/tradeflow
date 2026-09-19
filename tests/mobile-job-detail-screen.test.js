@@ -368,6 +368,111 @@ test("job detail screen renders safely when the selected job is missing", async 
   }
 });
 
+test("job detail screen keeps unsaved edits when a background job update lands mid-edit, but resyncs once switching jobs", async () => {
+  const dirtyEditJob = {
+    ...BASE_JOB,
+    customer: { ...BASE_JOB.customer, name: "Original Customer" }
+  };
+
+  let renderer;
+  try {
+    await act(async () => {
+      renderer = TestRenderer.create(
+        React.createElement(JobDetailScreen, createProps(dirtyEditJob))
+      );
+    });
+
+    assert.equal(findTextInputByPlaceholder(renderer.root, "Customer name").props.value, "Original Customer");
+
+    await act(async () => {
+      findTextInputByPlaceholder(renderer.root, "Customer name").props.onChangeText("Taylor In Progress");
+    });
+    assert.equal(findTextInputByPlaceholder(renderer.root, "Customer name").props.value, "Taylor In Progress");
+
+    // Simulate a background event (e.g. a queue flush completing, or a photo
+    // attach) handing back a *new* object for the same job while the user is
+    // still mid-edit. Previously this silently reset the whole form.
+    const backgroundRefreshedJob = {
+      ...dirtyEditJob,
+      customer: { ...dirtyEditJob.customer }
+    };
+    await act(async () => {
+      renderer.update(
+        React.createElement(JobDetailScreen, createProps(backgroundRefreshedJob))
+      );
+    });
+
+    assert.equal(findTextInputByPlaceholder(renderer.root, "Customer name").props.value, "Taylor In Progress");
+
+    // Switching to a genuinely different job must still discard the old,
+    // unsaved edits and load the new job's data.
+    const otherJob = {
+      ...dirtyEditJob,
+      id: "job-detail-2",
+      customer: { ...dirtyEditJob.customer, name: "Other Job Customer" }
+    };
+    await act(async () => {
+      renderer.update(
+        React.createElement(JobDetailScreen, createProps(otherJob))
+      );
+    });
+
+    assert.equal(findTextInputByPlaceholder(renderer.root, "Customer name").props.value, "Other Job Customer");
+  } finally {
+    if (renderer) {
+      await act(async () => {
+        renderer.unmount();
+      });
+    }
+  }
+});
+
+test("job detail screen resyncs the edit form after a save succeeds", async () => {
+  let renderer;
+  try {
+    await act(async () => {
+      renderer = TestRenderer.create(
+        React.createElement(JobDetailScreen, {
+          ...createProps(BASE_JOB),
+          onSaveJob: async () => true
+        })
+      );
+    });
+
+    await act(async () => {
+      findTextInputByPlaceholder(renderer.root, "Customer name").props.onChangeText("Saved Customer");
+    });
+
+    await act(async () => {
+      await findPressableForText(renderer.root, "Save Changes").props.onPress();
+    });
+
+    // After a successful save, a subsequent job update (e.g. the server's
+    // saved copy coming back through the normal refresh path) should be
+    // trusted again.
+    const savedJob = {
+      ...BASE_JOB,
+      customer: { ...BASE_JOB.customer, name: "Saved Customer" }
+    };
+    await act(async () => {
+      renderer.update(
+        React.createElement(JobDetailScreen, {
+          ...createProps(savedJob),
+          onSaveJob: async () => true
+        })
+      );
+    });
+
+    assert.equal(findTextInputByPlaceholder(renderer.root, "Customer name").props.value, "Saved Customer");
+  } finally {
+    if (renderer) {
+      await act(async () => {
+        renderer.unmount();
+      });
+    }
+  }
+});
+
 test("job detail screen helper utilities cover status, date, and media guards", () => {
   assert.equal(formatHistoryDate("invalid"), "Date unavailable");
   assert.match(formatHistoryDate("2026-01-05T00:00:00.000Z"), /2026/);

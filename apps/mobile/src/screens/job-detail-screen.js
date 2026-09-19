@@ -156,10 +156,27 @@ export function JobDetailScreen({
   const sectionPageCount = JOB_DETAIL_SECTIONS.length;
   const resolvedPageWidth = pagerWidth || Math.max(windowWidth - 32, 1);
   const safeJob = useMemo(() => (job && typeof job === "object" ? job : {}), [job]);
+  const hasUnsavedEditsRef = useRef(false);
 
   useEffect(() => {
+    // A background event (queue flush, photo attach, another save) can hand
+    // us a new job object at any time. Only resync the edit form from it when
+    // the tradesperson has no unsaved, in-progress edits -- otherwise a
+    // background refresh silently discards customer details, line items, or
+    // the customer message that haven't been saved yet.
+    if (hasUnsavedEditsRef.current) {
+      return;
+    }
+
     setEditForm(createEditableJobFormWithLineItemKeys(safeJob));
   }, [safeJob]);
+
+  useEffect(() => {
+    // Switching to a different job entirely should always discard whatever
+    // was being edited on the previous job.
+    hasUnsavedEditsRef.current = false;
+    setEditForm(createEditableJobFormWithLineItemKeys(safeJob));
+  }, [safeJob.id]);
 
   useEffect(() => {
     setActiveSectionIndex(0);
@@ -308,6 +325,7 @@ export function JobDetailScreen({
   }, [approving, captureStatusText, processingCapture, savingJob, workflowState]);
 
   function updateFormField(field, value) {
+    hasUnsavedEditsRef.current = true;
     setEditForm((current) => ({
       ...current,
       [field]: value
@@ -315,6 +333,7 @@ export function JobDetailScreen({
   }
 
   function updateLineItem(index, field, value) {
+    hasUnsavedEditsRef.current = true;
     setEditForm((current) => ({
       ...current,
       lineItems: current.lineItems.map((item, itemIndex) =>
@@ -324,6 +343,7 @@ export function JobDetailScreen({
   }
 
   function addLineItem() {
+    hasUnsavedEditsRef.current = true;
     setEditForm((current) => ({
       ...current,
       lineItems: [
@@ -334,6 +354,7 @@ export function JobDetailScreen({
   }
 
   function removeLineItem(index) {
+    hasUnsavedEditsRef.current = true;
     setEditForm((current) => ({
       ...current,
       lineItems: current.lineItems.filter((_, itemIndex) => itemIndex !== index)
@@ -420,11 +441,17 @@ export function JobDetailScreen({
       return;
     }
 
-    await onSaveJob(
+    const result = await onSaveJob(
       estimateRevisionCandidate && hasRevisionChanges
         ? estimateActionJob
         : editableJob
     );
+
+    if (result) {
+      // The edits just submitted are now the source of truth, so it's safe
+      // to resync the form the next time a job update comes back in.
+      hasUnsavedEditsRef.current = false;
+    }
   }
 
   async function handleClearConflicts() {
