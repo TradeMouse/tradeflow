@@ -192,6 +192,42 @@ test("phase 3 contract: strict mode surfaces Deepgram empty transcript responses
   );
 });
 
+test("phase 3 contract: Deepgram word-level responses reconstruct a transcript instead of failing empty", async () => {
+  const pipeline = createProviderPipeline({
+    env: {
+      TRADEFLOW_PROVIDER_STRICT_MODE: "true",
+      TRADEFLOW_DEEPGRAM_API_KEY: "deepgram-key"
+    },
+    fetchImpl: async () =>
+      createJsonResponse(200, {
+        results: {
+          channels: [
+            {
+              alternatives: [
+                {
+                  words: [
+                    { word: "replaced" },
+                    { word: "the" },
+                    { word: "valve" }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      })
+  });
+
+  const result = await pipeline.transcribe({
+    transcript: "fallback transcript should not be used",
+    audioBase64: Buffer.from("audio-bytes").toString("base64"),
+    mimeType: "audio/wav"
+  });
+
+  assert.equal(result.transcript, "replaced the valve");
+  assert.equal(result.meta.usedFallback, false);
+});
+
 test("phase 3 contract: wrapped extraction payloads are accepted from OpenAI content", async () => {
   const pipeline = createProviderPipeline({
     env: {

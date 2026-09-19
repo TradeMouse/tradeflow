@@ -705,7 +705,7 @@ function joinDeepgramWordTranscript(words) {
 
   const spokenWords = [];
   for (const word of words) {
-    const token = sanitizeString(word?.word, "");
+    const token = sanitizeString(word?.word, 256);
     if (token) {
       spokenWords.push(token);
     }
