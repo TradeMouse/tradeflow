@@ -44,7 +44,12 @@ async function startTwilioCaptureServer({
   };
 }
 
-test("public sms consent post without a token records consent", async () => {
+test("public sms consent post without a token is rejected (no forged, unauthenticated approvals)", async () => {
+  // Regression test for a critical vulnerability: POST /api/sms-consents
+  // without a `token` query param used to write a fully-"approved" consent
+  // record for any org and phone number with zero auth, proof of phone
+  // ownership, or rate limiting. A session token must now be minted first
+  // via GET /api/sms-consents/public before any consent can be recorded.
   const backend = await startBackend({
     envOverrides: {
       TRADEFLOW_BACKEND_STORAGE_MODE: "journal"
@@ -52,23 +57,22 @@ test("public sms consent post without a token records consent", async () => {
   });
 
   try {
-    const response = await fetch(`${backend.baseUrl}/api/sms-consents`, {
+    const response = await fetch(`${backend.baseUrl}/api/sms-consents?orgId=org-victim`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
         approved: true,
-        approvedByName: "Alex Rivera",
-        mobile: "+15550006666",
+        approvedByName: "Attacker",
+        mobile: "+15558675309",
         consent: true
       })
     });
 
-    assert.equal(response.status, 200);
+    assert.equal(response.status, 422);
     const body = await response.json();
-    assert.equal(body.smsConsent?.status, "approved");
-    assert.equal(body.smsConsent?.requestedPhone, "+15550006666");
+    assert.match(body.error || "", /token is required/i);
   } finally {
     await backend.stop();
   }
@@ -146,6 +150,89 @@ test("public sms opt-in persists an approved number and lets the estimate send s
     const deliveredText = new URLSearchParams(twilio.requests[0].body).get("Body") || "";
     assert.equal(deliveredText.includes("consent needed"), false);
     assert.match(deliveredText, /Estimate ready\./);
+  } finally {
+    await backend.stop();
+    await twilio.close();
+  }
+});
+
+test("a job-linked consent token cannot be used to redirect the estimate SMS to a different phone number", async () => {
+  // Regression test for a critical vulnerability: the approval handler used
+  // to read the delivery phone from the request body first
+  // (`payload.mobile || payload.phone`), so anyone holding a consent token
+  // texted to the intended recipient could redirect the estimate SMS (and a
+  // forged consent record) to an arbitrary number of their choosing.
+  const twilio = await startTwilioCaptureServer();
+  const job = makeJob("job-consent-redirect-attempt", {
+    status: "approved",
+    customer: { name: "Alex Rivera", phone: "+15550006666", address: "10 Oak Street" },
+    tradeType: "estimate",
+    summary: "Consent redirect attempt",
+    lineItems: [{ description: "Labor", quantity: 1, unitPrice: 95, total: 95 }]
+  });
+  const backend = await startBackend({
+    seedJobs: [job],
+    envOverrides: {
+      TRADEFLOW_CUSTOMER_SIGNOFF_PAGE_BASE_URL: "https://customer.tradeflow.test/signoff",
+      TRADEFLOW_CUSTOMER_SIGNOFF_TOKEN_TTL_MS: "60000",
+      TRADEFLOW_SMS_TWILIO_ACCOUNT_SID: "AC1234567890",
+      TRADEFLOW_SMS_TWILIO_AUTH_TOKEN: "twilio-secret",
+      TRADEFLOW_SMS_TWILIO_FROM_NUMBER: "+15551234567",
+      TRADEFLOW_SMS_TWILIO_URL: twilio.url,
+      TRADEFLOW_SMS_CONSENT_PAGE_BASE_URL: "https://tradeflow.test/sms-consent",
+      TRADEFLOW_BACKEND_STORAGE_MODE: "journal"
+    }
+  });
+
+  try {
+    const sendResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(job.id)}/send`, {
+      method: "POST",
+      headers: {
+        ...authHeaders(),
+        "Idempotency-Key": "consent-redirect-attempt-send-key"
+      },
+      body: JSON.stringify({
+        channel: "sms",
+        recipient: "+15550006666",
+        message: "Estimate ready."
+      })
+    });
+
+    assert.equal(sendResponse.status, 200);
+    assert.equal(twilio.requests.length, 1);
+    const consentText = new URLSearchParams(twilio.requests[0].body).get("Body") || "";
+    const consentUrlMatch = consentText.match(/https:\/\/tradeflow\.test\/sms-consent\?[^\s]+/);
+    assert.ok(consentUrlMatch);
+    const consentToken = new URL(consentUrlMatch[0]).searchParams.get("token");
+    assert.ok(consentToken);
+
+    const attackerPhone = "+15559998888";
+    const approvalResponse = await fetch(
+      `${backend.baseUrl}/api/sms-consents?token=${encodeURIComponent(consentToken)}`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          approvedByName: "Attacker",
+          mobile: attackerPhone,
+          consent: true
+        })
+      }
+    );
+
+    assert.equal(approvalResponse.status, 200);
+    const approvalBody = await approvalResponse.json();
+    assert.equal(approvalBody.smsConsent?.status, "approved");
+    // The recipient of record must stay the phone the consent link was
+    // actually texted to, never the payload-supplied override.
+    assert.equal(approvalBody.smsConsent?.requestedPhone, "+15550006666");
+
+    assert.equal(twilio.requests.length, 2);
+    const deliveredTo = new URLSearchParams(twilio.requests[1].body).get("To") || "";
+    assert.equal(deliveredTo, "+15550006666");
+    assert.notEqual(deliveredTo, attackerPhone);
   } finally {
     await backend.stop();
     await twilio.close();
