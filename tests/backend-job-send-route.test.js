@@ -536,12 +536,19 @@ test("job send replays an existing successful attempt without calling providers"
 });
 
 test("job send marks consent-only sms deliveries as pending consent", async () => {
+  const sendMetrics = [];
   const harness = createRouteHarness({
     body: {
       deliveries: [
         { channel: "sms", recipient: "+15550002222" }
       ],
       message: "Estimate ready"
+    },
+    observability: {
+      recordSendCall(metric) {
+        sendMetrics.push(metric);
+      },
+      log() {}
     },
     storeListJobs: [
       {
@@ -597,6 +604,8 @@ test("job send marks consent-only sms deliveries as pending consent", async () =
   assert.equal(harness.response?.body?.smsConsent?.status, "requested");
   assert.equal(harness.sendCalls.length, 1);
   assert.equal(harness.sendCalls[0]?.smsConsentUrl, "https://app.tradeflow.test/sms-consent");
+  // A first-contact consent request is healthy, expected behavior, not a send failure.
+  assert.deepEqual(sendMetrics, [{ success: true, replayed: false }]);
 });
 
 test("job send supersedes pending_consent after the sms recipient is approved", async () => {

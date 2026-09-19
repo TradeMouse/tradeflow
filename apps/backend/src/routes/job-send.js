@@ -309,7 +309,13 @@ export function createJobSendRouteSupport({
       return;
     }
 
-    observability.recordSendCall({ success: attemptStatus === "sent", replayed: false });
+    // "pending_consent" is the correct, expected outcome for a first-contact SMS to an
+    // unconsented number, not a delivery failure -- counting it as a failure permanently
+    // depresses the send-success SLO on ordinary new-customer acquisition.
+    observability.recordSendCall({
+      success: attemptStatus === "sent" || attemptStatus === "pending_consent",
+      replayed: false
+    });
 
     const responseJob = {
       ...saveResult.job,
