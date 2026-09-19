@@ -152,6 +152,7 @@ const transcriptPersistenceMode = readTranscriptPersistenceMode(process.env.TRAD
 const persistenceStrictMode = readBooleanFlag(process.env.TRADEFLOW_BACKEND_PERSISTENCE_STRICT_MODE);
 const customerSignOffPageBaseUrl = sanitizeString(process.env.TRADEFLOW_CUSTOMER_SIGNOFF_PAGE_BASE_URL, 2_000) || "";
 const smsConsentPageBaseUrl = sanitizeString(process.env.TRADEFLOW_SMS_CONSENT_PAGE_BASE_URL, 2_000) || "";
+const trustedRequestHosts = parseTrustedRequestHosts(process.env.TRADEFLOW_BACKEND_TRUSTED_REQUEST_HOSTS);
 const customerSignOffTokenTtlMs = readDurationMs(
   process.env.TRADEFLOW_CUSTOMER_SIGNOFF_TOKEN_TTL_MS,
   604_800_000,
@@ -2275,13 +2276,59 @@ function addDays(date, days) {
   return new Date(source.getFullYear(), source.getMonth(), source.getDate() + days);
 }
 
-function resolveRequestOrigin(request) {
-  const host = sanitizeString(request.headers?.host, 512) || "localhost";
-  const forwardedProto = sanitizeString(request.headers?.["x-forwarded-proto"], 32);
-  const protocol = sanitizeString(forwardedProto?.split(",")[0], 16)
-    || (request.socket?.encrypted ? "https" : "http");
+// `Host` (and, behind a proxy, `X-Forwarded-Proto`) are attacker-controlled on
+// any direct request -- nothing upstream of this process validates them.
+// Blindly trusting them here let a caller who could set those headers steer
+// the customer-facing sign-off/consent links (and the `api=` parameter those
+// links embed) to an arbitrary origin, stealing the sign-off token and the
+// consent flow along with it. Only a host that looks like a direct loopback
+// connection (the shape every current deployment and test harness uses) is
+// trusted by default; a real reverse-proxy deployment must explicitly
+// allowlist its public host(s) via TRADEFLOW_BACKEND_TRUSTED_REQUEST_HOSTS.
+const LOOPBACK_REQUEST_HOST_PATTERN = /^(localhost|127\.0\.0\.1|\[::1\]|::1)(:\d+)?$/i;
 
-  return `${protocol.toLowerCase()}://${host}`;
+function parseTrustedRequestHosts(raw) {
+  if (typeof raw !== "string" || !raw.trim()) {
+    return new Set();
+  }
+
+  return new Set(
+    raw
+      .split(",")
+      .map((entry) => entry.trim().toLowerCase())
+      .filter(Boolean)
+  );
+}
+
+function isTrustedRequestHost(host) {
+  if (!host) {
+    return false;
+  }
+
+  if (trustedRequestHosts.size > 0) {
+    return trustedRequestHosts.has(host);
+  }
+
+  return LOOPBACK_REQUEST_HOST_PATTERN.test(host);
+}
+
+function resolveRequestOrigin(request) {
+  const rawHost = sanitizeString(request.headers?.host, 512) || "";
+  const normalizedHost = rawHost.toLowerCase();
+  const forwardedProto = sanitizeString(request.headers?.["x-forwarded-proto"], 32);
+  const protocol = (
+    sanitizeString(forwardedProto?.split(",")[0], 16)
+    || (request.socket?.encrypted ? "https" : "http")
+  ).toLowerCase();
+
+  if (isTrustedRequestHost(normalizedHost)) {
+    return `${protocol}://${rawHost || "localhost"}`;
+  }
+
+  // Untrusted Host/X-Forwarded-Proto: fall back to a configured trusted host
+  // (or localhost) rather than reflecting the attacker-controlled value.
+  const fallbackHost = trustedRequestHosts.size > 0 ? [...trustedRequestHosts][0] : "localhost";
+  return `https://${fallbackHost}`;
 }
 
 function sanitizeStatus(value) {
