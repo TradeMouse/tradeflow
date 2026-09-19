@@ -278,6 +278,79 @@ test("backend config screen keeps advanced settings reachable after sign-in", as
   }
 });
 
+test("backend config screen lets a managed user save and continue right after sign-in from the main screen", async () => {
+  const savedConfigs = [];
+  const onSignIn = async () => ({
+    ok: true,
+    message: "Session sign-in succeeded. You can save and continue.",
+    sessionAuth: {
+      accessToken: "session-token"
+    }
+  });
+  const onSave = async (config) => {
+    savedConfigs.push(config);
+    return { ok: true };
+  };
+
+  let renderer;
+  try {
+    await act(async () => {
+      renderer = TestRenderer.create(
+        React.createElement(BackendConfigScreen, {
+          initialConfig: {
+            authToken: "invite-code-123",
+            baseUrl: "https://backend.test",
+            orgId: "org-test",
+            deploymentProfile: "managed-default",
+            sessionAuth: null
+          },
+          saving: false,
+          clearingWorkspace: false,
+          onSave,
+          // A managed user must be able to save without ever running this --
+          // it previously gated Save behind a control that only exists in
+          // the advanced settings section.
+          onValidateConnection: async () => ({ ok: true }),
+          onSignIn,
+          onSignOut: async () => ({ ok: true }),
+          onClearWorkspace: async () => ({ ok: true })
+        })
+      );
+    });
+
+    // Before sign-in, Save must still be disabled with a hint pointing at sign-in.
+    assert.equal(findPressableForText(renderer.root, "Save and Continue").props.disabled, true);
+    findTextNode(renderer.root, "Sign in before saving and continuing.");
+
+    await act(async () => {
+      await findPressableForText(renderer.root, "Join Workspace").props.onPress();
+    });
+
+    findTextNode(renderer.root, "Session status: Active");
+
+    // No detour through "Show advanced setup" / "Run Connection Check" needed.
+    assert.equal(
+      renderer.root.findAll((node) => node.type === Text && getTextContent(node) === "Run Connection Check before saving.").length,
+      0
+    );
+    assert.equal(findPressableForText(renderer.root, "Save and Continue").props.disabled, false);
+
+    await act(async () => {
+      findPressableForText(renderer.root, "Save and Continue").props.onPress();
+    });
+
+    assert.equal(savedConfigs.length, 1);
+    assert.equal(savedConfigs[0].deploymentProfile, "managed-default");
+    assert.equal(savedConfigs[0].sessionAuth?.accessToken, "session-token");
+  } finally {
+    if (renderer) {
+      await act(async () => {
+        renderer.unmount();
+      });
+    }
+  }
+});
+
 test("backend config screen keeps the advanced back button active while saving", async () => {
   let renderer;
   try {
@@ -688,7 +761,10 @@ test("backend config components render hero, session, pricing, and deployment st
     await act(async () => {
       managedRenderer = TestRenderer.create(
         React.createElement(BackendConfigDeploymentSection, {
-          deploymentProfile: "managed",
+          // The screen always normalizes to the canonical profile value before
+          // rendering this component (see storage/backend-config-policy.js);
+          // exercise that canonical value here rather than the legacy alias.
+          deploymentProfile: "managed-default",
           adminMode: false,
           showSaveButton: false,
           saving: false,
@@ -723,11 +799,16 @@ test("backend config components render hero, session, pricing, and deployment st
     findTextNode(managedRenderer.root, "Managed Workspace");
     findTextNode(managedRenderer.root, "Checking...");
     assert.equal(managedRenderer.root.findAll((node) => node.type === Pressable && getTextContent(node) === "Save and Continue").length, 0);
+    // A managed crew must not see the enterprise-custom endpoint editor, and
+    // the "Managed" profile button must read as already-selected/disabled.
+    assert.equal(managedRenderer.root.findAll((node) => getTextContent(node) === "Custom Server Address").length, 0);
+    assert.equal(findPressableForText(managedRenderer.root, "Managed").props.disabled, true);
 
     await act(async () => {
       customRenderer = TestRenderer.create(
         React.createElement(BackendConfigDeploymentSection, {
-          deploymentProfile: "enterprise_custom",
+          // Canonical value for the enterprise-custom profile (see note above).
+          deploymentProfile: "enterprise-custom",
           adminMode: false,
           showSaveButton: true,
           saving: false,

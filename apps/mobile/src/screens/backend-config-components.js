@@ -6,6 +6,10 @@ import {
   TextInput,
   View
 } from "react-native";
+import {
+  DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM,
+  DEPLOYMENT_PROFILE_MANAGED
+} from "../storage/backend-config-policy.js";
 
 const COLORS = Object.freeze({
   wash: "#eef3ef",
@@ -211,38 +215,38 @@ export function BackendConfigDeploymentSection({
       <Text style={styles.subLabel}>Deployment Profile</Text>
       <View style={styles.profileRow}>
         <Pressable
-          disabled={saving || deploymentProfile === "managed"}
+          disabled={saving || deploymentProfile === DEPLOYMENT_PROFILE_MANAGED}
           onPress={onSetManagedProfile}
           style={({ pressed }) => [
             styles.profileButton,
-            deploymentProfile === "managed" && styles.profileButtonActive,
-            (saving || deploymentProfile === "managed") && styles.buttonDisabled,
+            deploymentProfile === DEPLOYMENT_PROFILE_MANAGED && styles.profileButtonActive,
+            (saving || deploymentProfile === DEPLOYMENT_PROFILE_MANAGED) && styles.buttonDisabled,
             pressed && styles.buttonPressed
           ]}
         >
           <Text
             style={[
               styles.profileButtonText,
-              deploymentProfile === "managed" && styles.profileButtonTextActive
+              deploymentProfile === DEPLOYMENT_PROFILE_MANAGED && styles.profileButtonTextActive
             ]}
           >
             Managed
           </Text>
         </Pressable>
         <Pressable
-          disabled={saving || (!adminMode && deploymentProfile !== "enterprise_custom")}
+          disabled={saving || (!adminMode && deploymentProfile !== DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM)}
           onPress={onSetCustomProfile}
           style={({ pressed }) => [
             styles.profileButton,
-            deploymentProfile === "enterprise_custom" && styles.profileButtonActive,
-            (saving || (!adminMode && deploymentProfile !== "enterprise_custom")) && styles.buttonDisabled,
+            deploymentProfile === DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM && styles.profileButtonActive,
+            (saving || (!adminMode && deploymentProfile !== DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM)) && styles.buttonDisabled,
             pressed && styles.buttonPressed
           ]}
         >
           <Text
             style={[
               styles.profileButtonText,
-              deploymentProfile === "enterprise_custom" && styles.profileButtonTextActive
+              deploymentProfile === DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM && styles.profileButtonTextActive
             ]}
           >
             Enterprise Custom
@@ -250,7 +254,7 @@ export function BackendConfigDeploymentSection({
         </Pressable>
       </View>
       <Text style={styles.note}>
-        {deploymentProfile === "managed"
+        {deploymentProfile === DEPLOYMENT_PROFILE_MANAGED
           ? "Managed profile keeps server details controlled and simple for standard crews."
           : "Enterprise custom profile is intended for admin-managed deployments."}
       </Text>
@@ -270,7 +274,7 @@ export function BackendConfigDeploymentSection({
         </Text>
       </Pressable>
 
-      {deploymentProfile === "managed" ? (
+      {deploymentProfile === DEPLOYMENT_PROFILE_MANAGED ? (
         <View style={styles.readOnlyPanel}>
           <Text style={styles.readOnlyLabel}>Managed Server</Text>
           <Text style={styles.readOnlyValue}>{managedBaseUrl}</Text>
