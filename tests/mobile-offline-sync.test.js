@@ -481,6 +481,91 @@ test("offline queue flush is in-order and uses exponential backoff after transie
   assert.equal(thirdFlush.appliedJobs.length, 2);
 });
 
+test("offline queue does not drop a save enqueued while a flush is in flight", async () => {
+  const storage = createMemoryStorage();
+  const now = () => Date.parse("2026-05-24T00:00:00.000Z");
+  const queue = createOfflineOperationQueue({
+    storage,
+    storageKey: "sync-test-race",
+    now,
+    baseBackoffMs: 1000,
+    maxBackoffMs: 8000
+  });
+
+  await queue.enqueueSend(createJob("job-1"), "Send message");
+
+  let releaseSend;
+  const sendGate = new Promise((resolve) => {
+    releaseSend = resolve;
+  });
+
+  const flushPromise = queue.flush({
+    runSave: async () => ({ job: createJob("job-save-noop") }),
+    runSend: async ({ job }) => {
+      await sendGate;
+      return { job: createJob(job.id, { status: "sent" }) };
+    }
+  });
+
+  // While the flush's send handler is still in flight (network call not yet
+  // resolved), enqueue a second operation for a different job. This used to
+  // be silently discarded: flush() snapshotted `state.operations` up front
+  // and unconditionally overwrote `state` with its own stale copy once it
+  // finished, wiping out anything enqueued in the meantime -- even though
+  // the UI reports "Changes queued for retry" and treats the save as
+  // accepted.
+  const enqueuePromise = queue.enqueueSave(createJob("job-2"));
+
+  releaseSend();
+  const [flushResult] = await Promise.all([flushPromise, enqueuePromise]);
+
+  assert.equal(flushResult.attemptedCount, 1);
+
+  const snapshot = await queue.getSnapshot();
+  assert.deepEqual(snapshot.operations.map((operation) => operation.jobId), ["job-2"]);
+
+  const persistedOps = await readPersistedOperations(storage, "sync-test-race");
+  assert.deepEqual(persistedOps.map((operation) => operation.jobId), ["job-2"]);
+});
+
+test("offline queue does not execute a queued operation twice from overlapping flush calls", async () => {
+  const storage = createMemoryStorage();
+  const now = () => Date.parse("2026-05-24T00:00:00.000Z");
+  const queue = createOfflineOperationQueue({
+    storage,
+    storageKey: "sync-test-double-flush",
+    now,
+    baseBackoffMs: 1000,
+    maxBackoffMs: 8000
+  });
+
+  await queue.enqueueSend(createJob("job-1"), "Send message");
+
+  const sendCalls = [];
+  const runHandlers = {
+    runSave: async () => ({ job: createJob("job-save-noop") }),
+    runSend: async ({ job }) => {
+      sendCalls.push(job.id);
+      return { job: createJob(job.id, { status: "sent" }) };
+    }
+  };
+
+  // Simulates the auto-flush timer racing the manual "Retry Queue" action --
+  // previously both flush() calls read the same queue snapshot concurrently
+  // and each independently replayed the same send, so a customer could
+  // receive two texts for one queued action.
+  const [firstFlush, secondFlush] = await Promise.all([
+    queue.flush(runHandlers),
+    queue.flush(runHandlers)
+  ]);
+
+  assert.equal(sendCalls.length, 1);
+  assert.equal(firstFlush.attemptedCount + secondFlush.attemptedCount, 1);
+
+  const snapshot = await queue.getSnapshot();
+  assert.equal(snapshot.totalCount, 0);
+});
+
 test("offline queue classifies 409 as conflict and requires manual retry to replay", async () => {
   const storage = createMemoryStorage();
   let clock = Date.parse("2026-05-24T00:10:00.000Z");

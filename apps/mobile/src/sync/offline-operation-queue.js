@@ -58,6 +58,24 @@ export function createOfflineOperationQueue({
 
   let hydrated = false;
   let state = createEmptyState();
+  // All state-mutating work below (hydrate's initial load, enqueue, retry,
+  // clear, syncContext, flush) is serialized through this single-task chain.
+  // Previously enqueueOperation and flush both read-modified-wrote `state`
+  // independently with no lock: an enqueue landing while a flush was
+  // in-flight was silently discarded (flush's stale snapshot overwrote it on
+  // write-back), and two overlapping flushes could each replay the same
+  // operations against the same network handlers. Running every mutation
+  // through withExclusiveLock makes each one atomic relative to the others.
+  let lockChain = Promise.resolve();
+
+  function withExclusiveLock(task) {
+    const result = lockChain.then(task, task);
+    lockChain = result.then(
+      () => undefined,
+      () => undefined
+    );
+    return result;
+  }
 
   return {
     hydrate,
@@ -77,24 +95,30 @@ export function createOfflineOperationQueue({
       return buildSnapshot(state);
     }
 
-    const restored = await readState(storage, resolvedStorageKey);
-    state = restored.state;
-    const retention = pruneOperationsForRetention(state.operations, {
-      nowMs: toTimestampMs(resolvedNow()),
-      ttlMs: resolvedOperationTtlMs,
-      maxOperations: resolvedMaxOperations
+    return withExclusiveLock(async () => {
+      if (hydrated) {
+        return buildSnapshot(state);
+      }
+
+      const restored = await readState(storage, resolvedStorageKey);
+      state = restored.state;
+      const retention = pruneOperationsForRetention(state.operations, {
+        nowMs: toTimestampMs(resolvedNow()),
+        ttlMs: resolvedOperationTtlMs,
+        maxOperations: resolvedMaxOperations
+      });
+      if (retention.changed) {
+        state = {
+          ...state,
+          operations: retention.operations
+        };
+      }
+      if (restored.needsRewrite || retention.changed) {
+        await persistState(storage, resolvedStorageKey, state);
+      }
+      hydrated = true;
+      return buildSnapshot(state);
     });
-    if (retention.changed) {
-      state = {
-        ...state,
-        operations: retention.operations
-      };
-    }
-    if (restored.needsRewrite || retention.changed) {
-      await persistState(storage, resolvedStorageKey, state);
-    }
-    hydrated = true;
-    return buildSnapshot(state);
   }
 
   async function getSnapshot() {
@@ -128,87 +152,91 @@ export function createOfflineOperationQueue({
       throw new Error("Offline queue operations require a job with a valid id.");
     }
 
-    const timestampMs = toTimestampMs(resolvedNow());
-    const failure = error
-      ? classifyOfflineSyncError(error)
-      : {
-        type: FAILURE_TYPE.NONE,
-        code: FAILURE_CODE.NONE,
-        status: 0,
-        message: ""
+    return withExclusiveLock(async () => {
+      const timestampMs = toTimestampMs(resolvedNow());
+      const failure = error
+        ? classifyOfflineSyncError(error)
+        : {
+          type: FAILURE_TYPE.NONE,
+          code: FAILURE_CODE.NONE,
+          status: 0,
+          message: ""
+        };
+      const attemptCount = error ? 1 : 0;
+      const nextAttemptAtMs = failure.type === FAILURE_TYPE.TRANSIENT
+        ? timestampMs + computeBackoffDelayMs(attemptCount, resolvedBaseBackoffMs, resolvedMaxBackoffMs)
+        : timestampMs;
+
+      const operation = {
+        id: buildOperationId(kind, jobId, timestampMs),
+        kind,
+        jobId,
+        job: createPersistedJobSnapshot(job, jobId, timestampMs),
+        customerMessage: sanitizeString(customerMessage, ""),
+        status: failure.type === FAILURE_TYPE.CONFLICT || failure.type === FAILURE_TYPE.FATAL
+          ? OPERATION_STATUS.CONFLICT
+          : OPERATION_STATUS.PENDING,
+        attemptCount,
+        queuedAt: toIso(timestampMs),
+        nextAttemptAt: toIso(nextAttemptAtMs),
+        lastAttemptAt: error ? toIso(timestampMs) : "",
+        lastError: failure.message,
+        lastErrorCode: failure.code,
+        lastFailureType: failure.type,
+        lastStatus: failure.status
       };
-    const attemptCount = error ? 1 : 0;
-    const nextAttemptAtMs = failure.type === FAILURE_TYPE.TRANSIENT
-      ? timestampMs + computeBackoffDelayMs(attemptCount, resolvedBaseBackoffMs, resolvedMaxBackoffMs)
-      : timestampMs;
 
-    const operation = {
-      id: buildOperationId(kind, jobId, timestampMs),
-      kind,
-      jobId,
-      job: createPersistedJobSnapshot(job, jobId, timestampMs),
-      customerMessage: sanitizeString(customerMessage, ""),
-      status: failure.type === FAILURE_TYPE.CONFLICT || failure.type === FAILURE_TYPE.FATAL
-        ? OPERATION_STATUS.CONFLICT
-        : OPERATION_STATUS.PENDING,
-      attemptCount,
-      queuedAt: toIso(timestampMs),
-      nextAttemptAt: toIso(nextAttemptAtMs),
-      lastAttemptAt: error ? toIso(timestampMs) : "",
-      lastError: failure.message,
-      lastErrorCode: failure.code,
-      lastFailureType: failure.type,
-      lastStatus: failure.status
-    };
-
-    const nextState = {
-      ...state,
-      operations: [...state.operations, operation]
-    };
-    const retention = pruneOperationsForRetention(nextState.operations, {
-      nowMs: timestampMs,
-      ttlMs: resolvedOperationTtlMs,
-      maxOperations: resolvedMaxOperations
+      const nextState = {
+        ...state,
+        operations: [...state.operations, operation]
+      };
+      const retention = pruneOperationsForRetention(nextState.operations, {
+        nowMs: timestampMs,
+        ttlMs: resolvedOperationTtlMs,
+        maxOperations: resolvedMaxOperations
+      });
+      state = {
+        ...nextState,
+        operations: retention.operations
+      };
+      await persistState(storage, resolvedStorageKey, state);
+      return buildSnapshot(state);
     });
-    state = {
-      ...nextState,
-      operations: retention.operations
-    };
-    await persistState(storage, resolvedStorageKey, state);
-    return buildSnapshot(state);
   }
 
   async function retryNow({ jobId } = {}) {
     await hydrate();
 
-    const filterJobId = sanitizeString(jobId, "");
-    const timestamp = toIso(toTimestampMs(resolvedNow()));
-    let changed = false;
+    return withExclusiveLock(async () => {
+      const filterJobId = sanitizeString(jobId, "");
+      const timestamp = toIso(toTimestampMs(resolvedNow()));
+      let changed = false;
 
-    const nextOperations = state.operations.map((operation) => {
-      if (filterJobId && operation.jobId !== filterJobId) {
-        return operation;
+      const nextOperations = state.operations.map((operation) => {
+        if (filterJobId && operation.jobId !== filterJobId) {
+          return operation;
+        }
+
+        changed = true;
+        return {
+          ...operation,
+          status: OPERATION_STATUS.PENDING,
+          nextAttemptAt: timestamp,
+          lastError: operation.lastError,
+          lastFailureType: operation.lastFailureType
+        };
+      });
+
+      if (changed) {
+        state = {
+          ...state,
+          operations: nextOperations
+        };
+        await persistState(storage, resolvedStorageKey, state);
       }
 
-      changed = true;
-      return {
-        ...operation,
-        status: OPERATION_STATUS.PENDING,
-        nextAttemptAt: timestamp,
-        lastError: operation.lastError,
-        lastFailureType: operation.lastFailureType
-      };
+      return buildSnapshot(state);
     });
-
-    if (changed) {
-      state = {
-        ...state,
-        operations: nextOperations
-      };
-      await persistState(storage, resolvedStorageKey, state);
-    }
-
-    return buildSnapshot(state);
   }
 
   async function clearJobConflicts(jobId) {
@@ -238,31 +266,33 @@ export function createOfflineOperationQueue({
   async function syncContext(contextFingerprint) {
     await hydrate();
 
-    const nextContextFingerprint = normalizeContextFingerprint(contextFingerprint);
-    const currentContextFingerprint = normalizeContextFingerprint(state.contextFingerprint);
-    if (currentContextFingerprint === nextContextFingerprint) {
+    return withExclusiveLock(async () => {
+      const nextContextFingerprint = normalizeContextFingerprint(contextFingerprint);
+      const currentContextFingerprint = normalizeContextFingerprint(state.contextFingerprint);
+      if (currentContextFingerprint === nextContextFingerprint) {
+        const snapshot = buildSnapshot(state);
+        return {
+          ...snapshot,
+          removedCount: 0,
+          contextChanged: false
+        };
+      }
+
+      const removedCount = state.operations.length;
+      state = {
+        ...state,
+        contextFingerprint: nextContextFingerprint,
+        operations: []
+      };
+      await persistState(storage, resolvedStorageKey, state);
+
       const snapshot = buildSnapshot(state);
       return {
         ...snapshot,
-        removedCount: 0,
-        contextChanged: false
+        removedCount,
+        contextChanged: true
       };
-    }
-
-    const removedCount = state.operations.length;
-    state = {
-      ...state,
-      contextFingerprint: nextContextFingerprint,
-      operations: []
-    };
-    await persistState(storage, resolvedStorageKey, state);
-
-    const snapshot = buildSnapshot(state);
-    return {
-      ...snapshot,
-      removedCount,
-      contextChanged: true
-    };
+    });
   }
 
   async function clearConflicts(shouldRemoveOperation) {
@@ -272,30 +302,32 @@ export function createOfflineOperationQueue({
   async function clearOperations(shouldRemoveOperation) {
     await hydrate();
 
-    const nextOperations = [];
-    let removedCount = 0;
+    return withExclusiveLock(async () => {
+      const nextOperations = [];
+      let removedCount = 0;
 
-    for (const operation of state.operations) {
-      if (shouldRemoveOperation(operation)) {
-        removedCount += 1;
-        continue;
+      for (const operation of state.operations) {
+        if (shouldRemoveOperation(operation)) {
+          removedCount += 1;
+          continue;
+        }
+        nextOperations.push(operation);
       }
-      nextOperations.push(operation);
-    }
 
-    if (removedCount > 0) {
-      state = {
-        ...state,
-        operations: nextOperations
+      if (removedCount > 0) {
+        state = {
+          ...state,
+          operations: nextOperations
+        };
+        await persistState(storage, resolvedStorageKey, state);
+      }
+
+      const snapshot = buildSnapshot(state);
+      return {
+        ...snapshot,
+        removedCount
       };
-      await persistState(storage, resolvedStorageKey, state);
-    }
-
-    const snapshot = buildSnapshot(state);
-    return {
-      ...snapshot,
-      removedCount
-    };
+    });
   }
 
   async function flush({
@@ -309,6 +341,10 @@ export function createOfflineOperationQueue({
       throw new Error("Offline queue flush requires runSave and runSend handlers.");
     }
 
+    return withExclusiveLock(() => runFlush({ runSave, runSend, force }));
+  }
+
+  async function runFlush({ runSave, runSend, force }) {
     const handlers = {
       [OPERATION_KIND.SAVE]: runSave,
       [OPERATION_KIND.SEND]: runSend
