@@ -125,6 +125,24 @@ const SENSITIVE_JOB_FIELDS = Object.freeze([
   "customer.email",
   "rawTranscript"
 ]);
+// Fields the server writes as a side effect of its own flows (send, consent
+// approval, sign-off, deposit checkout). A client PUT must never be able to
+// blank these by omission - they're always carried forward from the
+// existing stored record rather than trusted from the request body.
+const SERVER_OWNED_JOB_FIELDS = Object.freeze([
+  "customerSignOff",
+  "smsConsent",
+  "delivery",
+  "depositRequested",
+  "depositAmount",
+  "depositCurrency",
+  "depositStatus",
+  "depositProvider",
+  "depositSessionId",
+  "depositCheckoutUrl",
+  "depositRequestedAt",
+  "depositUpdatedAt"
+]);
 const ENCRYPTED_VALUE_PREFIX = "enc_v1:";
 const REDACTED_SENSITIVE_VALUE = "";
 const ALLOWED_STATUS = new Set([...STATUS_SEQUENCE, ...OPERATIONAL_STATUSES]);
@@ -613,10 +631,11 @@ const server = createServer(async (request, response) => {
 
       if (request.method === "POST") {
         if (!token) {
-          await handlePublicSmsConsentPublicRequest(request, response, {
-            requestOrigin: resolveRequestOrigin(request),
-            orgId: sanitizeString(url.searchParams.get("orgId"), 128) || ""
-          });
+          // A session token must first be minted via GET /api/sms-consents/public
+          // (or issued alongside a job send). Accepting an org/consent write here
+          // with no token let any caller forge an approved consent record for an
+          // arbitrary org and phone number with no proof of ownership.
+          writeJson(response, 422, { error: "SMS consent token is required" });
           return;
         }
         await handlePublicSmsConsentApprovalRequest(request, response, {
@@ -748,8 +767,10 @@ const server = createServer(async (request, response) => {
           return;
         }
 
+        const existingResult = await getStore().findByOrgAndId(orgResolution.orgId, jobId);
         const result = await getStore().upsert(orgResolution.orgId, {
           ...payload,
+          ...preserveOmittedServerOwnedJobFields(payload, existingResult.job),
           id: jobId
         });
 
@@ -1790,6 +1811,25 @@ async function readOptionalJsonBody(request) {
   }
 }
 
+function preserveOmittedServerOwnedJobFields(payload, existingJob) {
+  if (!existingJob || typeof existingJob !== "object") {
+    return {};
+  }
+
+  const hasPayload = payload && typeof payload === "object";
+  const preserved = {};
+  for (const field of SERVER_OWNED_JOB_FIELDS) {
+    // Only fill in a field the client's payload didn't mention at all - an
+    // explicit value (e.g. the mobile revision flow deliberately clearing
+    // delivery/customerSignOff to resend a job) is still honored.
+    if (!hasPayload || !Object.prototype.hasOwnProperty.call(payload, field)) {
+      preserved[field] = existingJob[field];
+    }
+  }
+
+  return preserved;
+}
+
 function normalizeJob(rawJob) {
   if (!rawJob || typeof rawJob !== "object") {
     return null;
@@ -2244,16 +2284,6 @@ function resolveRequestOrigin(request) {
   return `${protocol.toLowerCase()}://${host}`;
 }
 
-function resolveDefaultSmsConsentOrgId() {
-  for (const principal of tokenMap.values()) {
-    if (principal?.orgId) {
-      return principal.orgId;
-    }
-  }
-
-  return "org-demo";
-}
-
 function sanitizeStatus(value) {
   if (typeof value !== "string") {
     return null;
@@ -2532,92 +2562,6 @@ async function handlePublicSmsConsentIssueRequest(response, { requestOrigin } = 
   });
 }
 
-async function handlePublicSmsConsentPublicRequest(request, response, { requestOrigin, orgId } = {}) {
-  let payload;
-  try {
-    payload = await readOptionalJsonBody(request);
-  } catch (error) {
-    writeJson(response, 400, { error: error.message });
-    return;
-  }
-
-  const normalizedOrgId =
-    sanitizeString(orgId, 128)
-    || sanitizeString(payload?.orgId, 128)
-    || publicSmsConsentOrgId
-    || resolveDefaultSmsConsentOrgId();
-  const approvedByName =
-    sanitizeString(payload?.approvedByName, 128)
-    || sanitizeString(payload?.name, 128)
-    || "Customer";
-  const approvalNote = sanitizeString(payload?.approvalNote, 2_000) || sanitizeString(payload?.note, 2_000) || "";
-  const requestedPhone =
-    sanitizeString(payload?.mobile, 128)
-    || sanitizeString(payload?.phone, 128)
-    || "";
-
-  if (!requestedPhone) {
-    writeJson(response, 422, { error: "SMS consent approval requires a mobile phone number" });
-    return;
-  }
-
-  const consentAccepted = payload?.consent === true
-    || payload?.consent === "true"
-    || payload?.approved === true
-    || payload?.approved === "true";
-  if (!consentAccepted) {
-    writeJson(response, 422, { error: "SMS consent approval requires explicit consent" });
-    return;
-  }
-
-  const now = new Date().toISOString();
-  const tokenHash = buildPublicSmsConsentApprovalTokenHash({
-    orgId: normalizedOrgId,
-    requestedPhone
-  });
-  const nextSmsConsent = {
-    tokenHash,
-    status: "approved",
-    issuedAt: now,
-    requestedAt: now,
-    approvedAt: now,
-    approvedByName,
-    approvalNote,
-    note: approvalNote,
-    updatedAt: now,
-    deliveryChannel: "sms",
-    requestedPhone
-  };
-
-  const registryResult = await smsConsentRegistry.upsertApproval(normalizedOrgId, {
-    tokenHash,
-    requestedPhone,
-    issuedAt: now,
-    requestedAt: now,
-    approvedAt: now,
-    approvedByName,
-    approvalNote,
-    note: approvalNote,
-    source: "public_page",
-    deliveryChannel: "sms",
-    reference: sanitizeString(payload?.reference, 80) || ""
-  });
-
-  if (!registryResult.ok) {
-    writeJson(response, registryResult.status, {
-      error: registryResult.error,
-      smsConsent: publicSmsConsent.buildPublicSmsConsentView(nextSmsConsent),
-      persistence: registryResult.persistence
-    });
-    return;
-  }
-
-  writeJson(response, 200, {
-    smsConsent: publicSmsConsent.buildPublicSmsConsentView(nextSmsConsent),
-    persistence: registryResult.persistence
-  });
-}
-
 async function handlePublicSmsConsentLookupRequest(response, { token } = {}) {
   const tokenHash = publicSmsConsent.hashSmsConsentToken(token);
   const lookupResult = await getStore().findBySmsConsentTokenHash(tokenHash);
@@ -2723,11 +2667,17 @@ async function handlePublicSmsConsentApprovalRequest(request, response, { token,
     || sanitizeString(activeConsent.approvedByName, 128)
     || "Customer";
   const approvalNote = sanitizeString(payload?.approvalNote, 2_000) || sanitizeString(payload?.note, 2_000) || "";
+  // The phone that was actually texted the consent link (or the job's own
+  // on-file customer phone) always wins over anything the caller submits in
+  // the approval body. Only a brand-new, not-yet-linked public opt-in
+  // session (no phone recorded yet) falls back to the submitted number.
+  // Otherwise, the token holder could redirect the estimate SMS to any
+  // number they choose.
   const requestedPhone =
-    sanitizeString(payload?.mobile, 128)
-    || sanitizeString(payload?.phone, 128)
-    || sanitizeString(activeConsent.requestedPhone, 128)
+    sanitizeString(activeConsent.requestedPhone, 128)
     || sanitizeString(lookupResult.job?.customer?.phone, 128)
+    || sanitizeString(payload?.mobile, 128)
+    || sanitizeString(payload?.phone, 128)
     || "";
   if (!requestedPhone) {
     writeJson(response, 422, { error: "SMS consent approval requires a mobile phone number" });
@@ -2954,12 +2904,6 @@ function buildSmsConsentApprovalIdempotencyKey({ tokenHash, requestedPhone } = {
     .update(`${sanitizeString(tokenHash, 128) || ""}|${sanitizeString(requestedPhone, 128) || ""}|sms-consent-approval`, "utf8")
     .digest("hex")
     .slice(0, 48);
-}
-
-function buildPublicSmsConsentApprovalTokenHash({ orgId, requestedPhone } = {}) {
-  return createHash("sha256")
-    .update(`${sanitizeString(orgId, 128) || ""}|${sanitizeString(requestedPhone, 128) || ""}|public-sms-consent`, "utf8")
-    .digest("hex");
 }
 
 function createDeliveryAttemptId(jobId, idempotencyKey) {

@@ -8,6 +8,12 @@ on:
     paths:
       - ".github/workflows/deploy-backend-gcp-vm.yml"
       - "apps/backend/**"
+      # The backend Dockerfile bakes apps/web/signoff.html, sms-consent.html,
+      # and apps/web/src into the image and serves them as the real
+      # customer-facing consent/sign-off pages. Without this path, a change
+      # to those pages (e.g. A2P 10DLC consent copy) does not trigger a
+      # deploy and production keeps serving stale, non-compliant HTML.
+      - "apps/web/**"
       - "packages/**"
       - "deploy/vps-caddy/**"
       - "package.json"

@@ -153,6 +153,31 @@ test("applyVoiceEditInstructions applies explicit spoken field updates without c
   assert.equal(updated.lineItems[1].total, 290);
 });
 
+test("applyVoiceEditInstructions preserves existing line-item money when fields are stored as numbers", () => {
+  // Regression test for a critical bug: normalizeLineItemsForSave read
+  // item.quantity/unitPrice through the mobile sanitizeString(value,
+  // fallback) contract, which returns the fallback for any non-string
+  // input. Backend jobs store these fields as numbers, so a voice capture
+  // on a real backend job silently zeroed every existing line-item price
+  // (unitPrice -> 0, total -> 0) and persisted the zeroed estimate with no
+  // warning to the contractor.
+  const numericLineItemJob = {
+    ...BASE_JOB,
+    lineItems: [
+      { description: "Initial site assessment", quantity: 1, unitPrice: 95, total: 95 },
+      { description: "Parts", quantity: 2, unitPrice: 42.5, total: 85 }
+    ]
+  };
+
+  const updated = applyVoiceEditInstructions(numericLineItemJob, "Change labor rate to 150.");
+
+  assert.equal(updated.laborRate, 150);
+  assert.deepEqual(updated.lineItems, [
+    { description: "Initial site assessment", quantity: 1, unitPrice: 95, total: 95 },
+    { description: "Parts", quantity: 2, unitPrice: 42.5, total: 85 }
+  ]);
+});
+
 test("summarizeVoiceEditChanges lists the fields changed by voice edits", () => {
   const updated = applyVoiceEditInstructions(
     BASE_JOB,

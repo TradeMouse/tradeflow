@@ -747,3 +747,37 @@ test("job send still replays pending_consent when the sms recipient is not appro
   assert.equal(harness.sendCalls.length, 0);
   assert.deepEqual(sendMetrics, [{ success: true, replayed: true }]);
 });
+
+test("job send succeeds when the Idempotency-Key header is omitted (fallback key derivation)", async () => {
+  // Regression test for a ReferenceError: the fallback key derivation used
+  // to call a function (`buildDeliveryTargetSignature`) that doesn't exist
+  // anywhere in this module, so any caller that omitted the header (a
+  // future integration, a manual API call, a retry that dropped the
+  // header) hit an uncaught exception that surfaced as a 500.
+  const harness = createRouteHarness({
+    headers: { "idempotency-key": undefined },
+    body: {
+      channel: "email",
+      recipient: "customer@example.com",
+      message: "Approved estimate attached."
+    }
+  });
+
+  await harness.route.handleJobSendRequest(
+    harness.request,
+    {},
+    {
+      jobId: harness.job.id,
+      requestContext: {
+        requestId: "request-no-idempotency-header"
+      }
+    }
+  );
+
+  assert.equal(harness.response?.status, 200);
+  assert.equal(typeof harness.response?.body?.idempotency?.key, "string");
+  assert.ok(harness.response?.body?.idempotency?.key.length > 0);
+  assert.equal(harness.response?.body?.idempotency?.replayed, false);
+  assert.equal(harness.response?.body?.delivery?.status, "sent");
+  assert.equal(harness.sendCalls.length, 1);
+});
