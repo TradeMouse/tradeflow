@@ -287,8 +287,8 @@ function normalizeLineItemsForSave(items) {
   const normalized = [];
   for (const item of items) {
     const description = sanitizeString(item?.description, "");
-    const quantityText = sanitizeString(item?.quantity, "");
-    const unitPriceText = sanitizeString(item?.unitPrice, "");
+    const quantityText = sanitizeNumericFieldInput(item?.quantity);
+    const unitPriceText = sanitizeNumericFieldInput(item?.unitPrice);
     if (!description && !quantityText && !unitPriceText) {
       continue;
     }
@@ -320,6 +320,19 @@ function toEditableNumber(value) {
     return "";
   }
   return String(Math.round(number * 100) / 100);
+}
+
+function sanitizeNumericFieldInput(value) {
+  // `sanitizeString`'s fallback-on-non-string contract silently turns numeric
+  // job fields (as stored by the backend) into "", which then falls through
+  // to the parse fallback below and zeroes out real money. Numbers must be
+  // stringified before going through it; only genuinely missing/invalid
+  // values should hit the fallback.
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return String(value);
+  }
+
+  return sanitizeString(value, "");
 }
 
 function parsePositiveQuantity(value, fallback) {
