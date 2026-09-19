@@ -199,7 +199,15 @@ export function BackendConfigScreen({
     return "";
   }, [bootstrapAccessCode, profileValidation.error, profileValidation.ok, sessionAuth]);
 
-  const requiresConnectionCheck = typeof onValidateConnection === "function";
+  // The managed profile is already connection-verified by a successful
+  // sign-in (see handleSignIn/canRunSignIn below); requiring a *separate*
+  // manual connection check for it was a dead end for new users, because the
+  // only "Run Connection Check" control lives in the advanced settings
+  // section, not on the main screen where sign-in happens. Only the
+  // enterprise-custom profile -- which has no built-in sign-in verification
+  // step -- still requires an explicit connection check before saving.
+  const requiresConnectionCheck = typeof onValidateConnection === "function"
+    && deploymentProfile !== DEPLOYMENT_PROFILE_MANAGED;
   const hasValidConnection = connectionStatus.state === "success" && connectionStatus.validatedKey === currentConfigKey;
   const hasSession = Boolean(resolveSessionToken(sessionAuth));
   const canRunConnectionCheck = !saving && !signingIn && !validationError && typeof onValidateConnection === "function";
