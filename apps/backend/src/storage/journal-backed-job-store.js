@@ -1,4 +1,4 @@
-import { appendFile, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
 const DEFAULT_COMPACTION_MAX_OPS = 500;
@@ -194,11 +194,11 @@ export class JournalBackedJobStore {
     }
 
     if (this.#strictPersistenceMode) {
-      return this.#runStrictDelete(deletion);
+      return this.#runStrictDelete(normalizedOrgId, deletion);
     }
 
     this.#records = deletion.remainingRecords;
-    const persistence = await this.#rewriteLoadedRecordsForPolicy(this.#records);
+    const persistence = await this.#appendDeleteOperation(normalizedOrgId, this.#records);
 
     return {
       ok: true,
@@ -312,12 +312,12 @@ export class JournalBackedJobStore {
     return operation;
   }
 
-  async #runStrictDelete(deletion) {
+  async #runStrictDelete(orgId, deletion) {
     const operation = this.#strictWriteQueue.then(async () => {
       const candidateRecords = deletion.remainingRecords instanceof Map
         ? new Map(deletion.remainingRecords)
         : new Map();
-      const persistence = await this.#rewriteLoadedRecordsForPolicy(candidateRecords);
+      const persistence = await this.#appendDeleteOperation(orgId, candidateRecords);
       if (!persistence.persisted) {
         return {
           ok: false,
@@ -470,6 +470,20 @@ export class JournalBackedJobStore {
         }
 
         const parsed = this.#helpers.tryParseJson(line);
+
+        if (isWalDeleteEntry(parsed)) {
+          for (const [key, record] of records.entries()) {
+            if (record.orgId === parsed.orgId) {
+              records.delete(key);
+            }
+          }
+
+          validLines.push(line);
+          walOps += 1;
+          walBytes += Buffer.byteLength(`${line}\n`, "utf8");
+          continue;
+        }
+
         if (!isWalUpsertEntry(parsed)) {
           hasTailCorruption = true;
           break;
@@ -630,7 +644,7 @@ export class JournalBackedJobStore {
     this.#writeQueue = this.#writeQueue.then(async () => {
       try {
         await mkdir(dirname(this.#walFilePath), { recursive: true });
-        await appendFile(this.#walFilePath, line, "utf8");
+        await appendFile(this.#walFilePath, line, { encoding: "utf8", mode: 0o600 });
       } catch {
         return this.#createPersistenceStatus({
           attempted: true,
@@ -645,6 +659,63 @@ export class JournalBackedJobStore {
       if (this.#shouldCheckpoint()) {
         const checkpointSource = recordsForCheckpoint instanceof Map ? recordsForCheckpoint : this.#records;
         await this.#checkpointFromQueue(checkpointSource);
+      }
+
+      return this.#createPersistenceStatus({
+        attempted: true,
+        persisted: true,
+        reason: "durable"
+      });
+    });
+
+    const status = await this.#writeQueue;
+    this.#lastPersistence = status;
+    return this.#clone(status);
+  }
+
+  async #appendDeleteOperation(orgId, recordsForCheckpoint) {
+    // Deletes must be journaled just like upserts. Previously a delete only
+    // rewrote the snapshot and then truncated the WAL as two separate atomic
+    // writes; a crash between those two writes left WAL upsert entries for
+    // the deleted org that would replay on the next startup and resurrect
+    // jobs a purge had already reported as removed.
+    const walEntry = {
+      version: 1,
+      type: "delete",
+      timestamp: new Date().toISOString(),
+      orgId
+    };
+    const line = `${JSON.stringify(walEntry)}\n`;
+
+    this.#writeQueue = this.#writeQueue.then(async () => {
+      try {
+        await mkdir(dirname(this.#walFilePath), { recursive: true });
+        await appendFile(this.#walFilePath, line, { encoding: "utf8", mode: 0o600 });
+      } catch {
+        return this.#createPersistenceStatus({
+          attempted: true,
+          persisted: false,
+          reason: "file_write_failed"
+        });
+      }
+
+      this.#walOpsSinceCheckpoint += 1;
+      this.#walBytesSinceCheckpoint += Buffer.byteLength(line, "utf8");
+
+      // Unlike ordinary upserts (checkpointed only once the compaction
+      // threshold is reached), a delete is checkpointed immediately so the
+      // on-disk snapshot reflects the purge right away. The WAL entry
+      // appended above already makes the delete crash-safe even if the
+      // process dies before this checkpoint completes: replay applies the
+      // "delete" entry against whatever snapshot exists on the next start.
+      const checkpointSource = recordsForCheckpoint instanceof Map ? recordsForCheckpoint : this.#records;
+      const checkpointed = await this.#checkpointFromQueue(checkpointSource);
+      if (!checkpointed) {
+        return this.#createPersistenceStatus({
+          attempted: true,
+          persisted: false,
+          reason: "file_write_failed"
+        });
       }
 
       return this.#createPersistenceStatus({
@@ -688,7 +759,10 @@ export class JournalBackedJobStore {
     const temporaryPath = this.#helpers.buildTemporaryStorePath(filePath);
     try {
       await mkdir(dirname(filePath), { recursive: true });
-      await writeFile(temporaryPath, body, "utf8");
+      // Preserve an existing restrictive mode, or default new snapshot/WAL
+      // files to 0600 so job data isn't left world-readable in journal mode.
+      const targetFileMode = await readJournalStoreFileMode(filePath);
+      await writeFile(temporaryPath, body, { encoding: "utf8", mode: targetFileMode });
       await rename(temporaryPath, filePath);
       return true;
     } catch {
@@ -702,6 +776,18 @@ export class JournalBackedJobStore {
   }
 }
 
+async function readJournalStoreFileMode(filePath) {
+  try {
+    const existing = await stat(filePath);
+    return existing.mode & 0o777;
+  } catch (error) {
+    if (error && typeof error === "object" && error.code === "ENOENT") {
+      return 0o600;
+    }
+    throw error;
+  }
+}
+
 function isWalUpsertEntry(value) {
   return Boolean(
     value
@@ -709,6 +795,16 @@ function isWalUpsertEntry(value) {
     && value.type === "upsert"
     && value.record
     && typeof value.record === "object"
+  );
+}
+
+function isWalDeleteEntry(value) {
+  return Boolean(
+    value
+    && typeof value === "object"
+    && value.type === "delete"
+    && typeof value.orgId === "string"
+    && value.orgId.trim().length > 0
   );
 }
 
