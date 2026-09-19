@@ -69,6 +69,12 @@ const LOG_EVENT_FIELD_ALLOWLIST = Object.freeze({
     "jobId",
     "reason",
     "statusCode"
+  ]),
+  public_route_rate_limited: Object.freeze([
+    "requestId",
+    "method",
+    "route",
+    "path"
   ])
 });
 

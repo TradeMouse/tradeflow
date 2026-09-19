@@ -222,6 +222,21 @@ const providerRequestLimiter = createProviderRequestLimiter({
     max: 86_400_000
   })
 });
+// The public sign-off/consent surface (no auth required by design) had no
+// abuse control at all: every token lookup scans every record of every org,
+// and the unauthenticated consent-issue/approve routes rewrite the whole
+// registry file per request -- a cheap CPU/disk amplification vector with
+// no cost to the caller. Rate-limit it per client address.
+const publicRequestLimiter = createProviderRequestLimiter({
+  maxRequests: readProviderRateLimit(process.env.TRADEFLOW_PUBLIC_RATE_LIMIT_REQUESTS, 30, {
+    min: 1,
+    max: 10_000
+  }),
+  windowMs: readProviderRateLimit(process.env.TRADEFLOW_PUBLIC_RATE_LIMIT_WINDOW_MS, 60_000, {
+    min: 1_000,
+    max: 86_400_000
+  })
+});
 const observability = createBackendObservability({
   logLevel: process.env.TRADEFLOW_BACKEND_LOG_LEVEL || process.env.TRADEFLOW_LOG_LEVEL || "info"
 });
@@ -342,6 +357,20 @@ const server = createServer(async (request, response) => {
       response.writeHead(204);
       response.end();
       return;
+    }
+
+    if (isPublicUnauthenticatedRoute(url.pathname)) {
+      const clientKey = resolvePublicRateLimitClientKey(request);
+      if (!publicRequestLimiter.allow({ orgId: clientKey, capability: "public" })) {
+        observability.log("warn", "public_route_rate_limited", {
+          requestId: requestContext.requestId,
+          method: request.method,
+          route: requestContext.route,
+          path: url.pathname
+        });
+        writeJson(response, 429, { error: "Too many requests" });
+        return;
+      }
     }
 
     if (request.method === "GET" && url.pathname === "/health/ready") {
@@ -2399,6 +2428,16 @@ function readProviderRateLimit(value, fallback, { min, max } = {}) {
   }
 
   return parsed;
+}
+
+const PUBLIC_UNAUTHENTICATED_ROUTE_PATTERN = /^\/api\/(customer-signoffs(\/approve)?|public\/customer-signoffs\/[^/]+(\/approve)?|sms-consents(\/public|\/approve)?)$/;
+
+function isPublicUnauthenticatedRoute(pathname) {
+  return PUBLIC_UNAUTHENTICATED_ROUTE_PATTERN.test(sanitizeString(pathname, 2_000) || "");
+}
+
+function resolvePublicRateLimitClientKey(request) {
+  return sanitizeString(request.socket?.remoteAddress, 128) || "unknown";
 }
 
 function createProviderRequestLimiter({ maxRequests, windowMs }) {

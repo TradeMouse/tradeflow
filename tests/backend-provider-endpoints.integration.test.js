@@ -1285,6 +1285,34 @@ test("send endpoint trusts an explicitly allowlisted Host for the sign-off link 
   }
 });
 
+test("public unauthenticated routes are rate limited per client", async () => {
+  const backend = await startBackend({
+    envOverrides: {
+      TRADEFLOW_PUBLIC_RATE_LIMIT_REQUESTS: "3",
+      TRADEFLOW_PUBLIC_RATE_LIMIT_WINDOW_MS: "60000"
+    }
+  });
+
+  try {
+    const statuses = [];
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const response = await fetch(`${backend.baseUrl}/api/sms-consents?token=missing-token`);
+      statuses.push(response.status);
+    }
+
+    // The first 3 requests reach the real handler (and 404, since the token
+    // doesn't exist); the rest are rejected before ever touching the store.
+    assert.deepEqual(statuses, [404, 404, 404, 429, 429]);
+
+    // A completely different, authenticated route is unaffected by the
+    // public-route limiter.
+    const healthResponse = await fetch(`${backend.baseUrl}/health`);
+    assert.equal(healthResponse.status, 200);
+  } finally {
+    await backend.stop();
+  }
+});
+
 test("sms consent page is served by backend", async () => {
   const backend = await startBackend();
 
