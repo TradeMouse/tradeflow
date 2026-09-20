@@ -17,6 +17,7 @@ export function createJobDepositRouteSupport({
   roundMoney,
   resolveRequestOrigin,
   createCheckoutSession,
+  verifyCheckoutSessionStatus = verifyStripeCheckoutSessionStatus,
   now = () => new Date(),
   tokenMap,
   sessionStore
@@ -232,6 +233,36 @@ export function createJobDepositRouteSupport({
       return;
     }
 
+    // Marking a deposit "paid" is the one transition with real fraud/
+    // revenue-leakage exposure -- anyone with API access could otherwise
+    // mark a deposit paid with no money ever moving. When the deposit was
+    // opened against a real (non-simulated) Stripe checkout session, verify
+    // the claimed outcome against Stripe's own record of that session
+    // instead of trusting the request body. "failed"/"canceled" carry no
+    // such exposure (they unlock nothing) and remain client-driven, matching
+    // the existing behavior for those transitions.
+    if (nextStatus === "paid" && currentDeposit.depositProvider === "stripe") {
+      let verification;
+      try {
+        verification = await verifyCheckoutSessionStatus({
+          sessionId: currentDeposit.depositSessionId
+        });
+      } catch (error) {
+        writeJson(response, 502, {
+          error: sanitizeString(error?.message, 512) || "Unable to verify deposit payment with Stripe"
+        });
+        return;
+      }
+
+      if (!verification?.paid) {
+        writeJson(response, 409, {
+          error: "Stripe reports this checkout session has not been paid; refusing to mark the deposit paid",
+          persistence: lookupResult.persistence
+        });
+        return;
+      }
+    }
+
     const timestamp = toIsoTimestamp(now());
     const nextJob = {
       ...job,
@@ -241,6 +272,14 @@ export function createJobDepositRouteSupport({
     };
 
     const upsertResult = await getStore().upsert(orgResolution.orgId, nextJob);
+    if (!upsertResult?.ok) {
+      writeJson(response, upsertResult?.status || 503, {
+        error: upsertResult?.error || "Failed to persist deposit status",
+        persistence: upsertResult?.persistence
+      });
+      return;
+    }
+
     writeJson(response, 200, {
       job: upsertResult.job || nextJob,
       deposit: {
@@ -383,6 +422,49 @@ export async function createDepositCheckoutSession({
     provider: "stripe",
     sessionId,
     checkoutUrl
+  };
+}
+
+export async function verifyStripeCheckoutSessionStatus({
+  sessionId,
+  stripeSecretKey = process.env.TRADEFLOW_STRIPE_SECRET_KEY || "",
+  stripeApiBaseUrl = process.env.TRADEFLOW_STRIPE_API_BASE_URL || "https://api.stripe.com/v1",
+  fetchImpl = globalThis.fetch
+} = {}) {
+  const key = String(stripeSecretKey || "").trim();
+  const normalizedSessionId = sanitizeText(sessionId, 256);
+  if (!key || !normalizedSessionId) {
+    return { paid: false, status: "", paymentStatus: "" };
+  }
+
+  if (typeof fetchImpl !== "function") {
+    throw new Error("Fetch is unavailable for Stripe checkout verification");
+  }
+
+  const response = await fetchImpl(
+    `${String(stripeApiBaseUrl).replace(/\/$/, "")}/checkout/sessions/${encodeURIComponent(normalizedSessionId)}`,
+    {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${key}`
+      }
+    }
+  );
+
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(
+      sanitizeText(payload?.error?.message, 512) || `Stripe checkout session lookup failed (${response.status})`
+    );
+  }
+
+  const status = sanitizeText(payload?.status, 32);
+  const paymentStatus = sanitizeText(payload?.payment_status, 32);
+
+  return {
+    paid: status === "complete" && (paymentStatus === "paid" || paymentStatus === "no_payment_required"),
+    status,
+    paymentStatus
   };
 }
 
