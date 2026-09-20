@@ -588,7 +588,9 @@ function resolveProviderUrlPolicy(currentEnv) {
     // (false) -- this script re-implements the URL policy to preflight it
     // without making real provider calls, and a default that disagrees with
     // the runtime means this dry run's verdict can differ from actual
-    // request-time behavior.
+    // request-time behavior. (Previously defaulted to true here, so an
+    // operator who simply left the var unset saw this preflight check fail
+    // even though the real backend resolves the safer `false` by default.)
     allowLocalhostHttp: parseBooleanEnv(currentEnv.TRADEFLOW_PROVIDER_ALLOW_LOCALHOST_HTTP, false),
     allowedHosts: hostAllowlist.allowedHosts,
     invalidHostEntries: hostAllowlist.invalidEntries

@@ -825,7 +825,13 @@ function normalizeUrlPolicy(policy) {
   const source = policy && typeof policy === "object" ? policy : DEFAULT_PROVIDER_URL_POLICY;
   return {
     strictMode: source.strictMode !== false,
-    allowLocalhostHttp: source.allowLocalhostHttp !== false,
+    // Default to the safer value (false) when the field is simply omitted, rather
+    // than silently flipping an unset value to true. resolveProviderUrlPolicy
+    // already resolves an explicit boolean from env, so this fallback previously
+    // only mattered for callers that construct a partial policy object — but it
+    // meant the *effective* default depended on which entry point built the
+    // policy, contradicting both README.md and .env.example's stated default.
+    allowLocalhostHttp: Boolean(source.allowLocalhostHttp),
     allowedHosts: source.allowedHosts instanceof Set ? source.allowedHosts : new Set()
   };
 }
