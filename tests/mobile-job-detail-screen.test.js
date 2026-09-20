@@ -557,6 +557,70 @@ test("job detail screen helper utilities cover status, date, and media guards", 
   );
 });
 
+test("job detail screen prompts to send a consent link for an unconsented phone number", async () => {
+  const jobNeedingConsent = {
+    ...BASE_JOB,
+    id: "job-needs-consent",
+    status: "ready_for_review",
+    customer: {
+      name: "Consent Customer",
+      phone: "555-0123",
+      email: "consent@example.com",
+      address: "1 Consent Way"
+    }
+  };
+
+  let renderer;
+  try {
+    await act(async () => {
+      renderer = TestRenderer.create(
+        React.createElement(JobDetailScreen, createProps(jobNeedingConsent))
+      );
+    });
+
+    // Regression check for the needsSmsConsent bug: it used to read
+    // editableJob.customerPhone (a path that never exists — buildEditableJobUpdate
+    // always nests phone under customer.phone), so this hint never rendered for
+    // any job regardless of whether the customer had a phone number on file.
+    findTextNode(renderer.root, "Send Consent Link");
+  } finally {
+    if (renderer) {
+      await act(async () => {
+        renderer.unmount();
+      });
+    }
+  }
+});
+
+test("job detail screen does not prompt for consent when the customer has no phone number", async () => {
+  const jobWithoutPhone = {
+    ...BASE_JOB,
+    id: "job-without-phone",
+    status: "ready_for_review"
+  };
+
+  let renderer;
+  try {
+    await act(async () => {
+      renderer = TestRenderer.create(
+        React.createElement(JobDetailScreen, createProps(jobWithoutPhone))
+      );
+    });
+
+    findTextNode(renderer.root, "Send Estimate");
+    const consentLinkMatches = renderer.root.findAll(
+      (node) => node.type === Text && getTextContent(node) === "Send Consent Link"
+    );
+    assert.equal(consentLinkMatches.length, 0);
+  } finally {
+    if (renderer) {
+      await act(async () => {
+        renderer.unmount();
+      });
+    }
+  }
+});
+
 test("job detail dispatch chips update operational status through save path", async () => {
   const savedJobs = [];
   const readyJob = {

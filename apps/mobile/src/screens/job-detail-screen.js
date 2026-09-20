@@ -254,7 +254,7 @@ export function JobDetailScreen({
     [safeJob.customerSignOff, safeJob.delivery, safeJob.smsConsent]
   );
   const needsSmsConsent = Boolean(
-    sanitizeString(editableJob.customerPhone, "")
+    sanitizeString(editableJob.customer?.phone, "")
     && sanitizeString(safeJob.smsConsent?.status, "") !== "approved"
   );
   const customerHistoryEntries = useMemo(

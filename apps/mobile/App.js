@@ -148,7 +148,10 @@ export default function App() {
       return true;
     }
 
-    return true;
+    // Returning true here tells the hardwareBackPress handler the press was
+    // handled, which on the root screen means Android back does nothing instead
+    // of backgrounding the app. Return false so the OS default takes over.
+    return false;
   }, []);
 
   const isStaleLocalDeviceContext = useCallback((contextFingerprint) => (
