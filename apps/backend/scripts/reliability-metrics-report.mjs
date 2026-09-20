@@ -107,11 +107,15 @@ const report = {
       }
     : null,
   kpis: {
-    transcriptionFallbackRate: toSafePercent(fallbackRatePercent(transcription)),
-    transcriptionFailureRate: toSafePercent(ratePercent(transcription.failure, transcription.total, 0)),
-    extractionFailureRate: toSafePercent(ratePercent(extraction.failure, extraction.total, 0)),
-    sendSuccessRate: toSafePercent(sendSuccessRatePercent(send)),
-    http5xxRate: toSafePercent(ratePercent(http.serverErrors, http.total, 0))
+    transcriptionFallbackRate: toSafePercent(transcription.present ? fallbackRatePercent(transcription) : Number.NaN),
+    transcriptionFailureRate: toSafePercent(
+      transcription.present ? ratePercent(transcription.failure, transcription.total, 0) : Number.NaN
+    ),
+    extractionFailureRate: toSafePercent(
+      extraction.present ? ratePercent(extraction.failure, extraction.total, 0) : Number.NaN
+    ),
+    sendSuccessRate: toSafePercent(send.present ? sendSuccessRatePercent(send) : Number.NaN),
+    http5xxRate: toSafePercent(http.present ? ratePercent(http.serverErrors, http.total, 0) : Number.NaN)
   },
   checks,
   metrics: {
@@ -305,10 +309,16 @@ function summarizeEndpointResponse(response) {
 }
 
 function buildChecks({ transcription, extraction, send, http, thresholds }) {
+  // A missing bucket is "unavailable", not "healthy" -- computing a rate
+  // from an absent bucket's zero-valued fields previously reported 0%
+  // failure / 100% send success from *no data at all*, which could let this
+  // report exit OK in exactly the situation where reliability-metrics-gate.mjs
+  // (which treats a missing bucket as NaN and fails closed) would fail. Mirror
+  // the gate's fail-closed handling here so the two scripts agree.
   const checks = [
     buildMaxCheck({
       label: "Transcription fallback rate",
-      actual: fallbackRatePercent(transcription),
+      actual: transcription.present ? fallbackRatePercent(transcription) : Number.NaN,
       max: thresholds.transcriptionFallbackRateMax,
       detail: transcription.present
         ? `fallback=${transcription.fallback}, total=${transcription.total}`
@@ -317,7 +327,9 @@ function buildChecks({ transcription, extraction, send, http, thresholds }) {
     }),
     buildMaxCheck({
       label: "Transcription failure rate",
-      actual: ratePercent(transcription.failure, transcription.total, 0),
+      actual: transcription.present
+        ? ratePercent(transcription.failure, transcription.total, 0)
+        : Number.NaN,
       max: thresholds.transcriptionFailureRateMax,
       detail: transcription.present
         ? `failure=${transcription.failure}, total=${transcription.total}`
@@ -326,7 +338,7 @@ function buildChecks({ transcription, extraction, send, http, thresholds }) {
     }),
     buildMaxCheck({
       label: "Extraction failure rate",
-      actual: ratePercent(extraction.failure, extraction.total, 0),
+      actual: extraction.present ? ratePercent(extraction.failure, extraction.total, 0) : Number.NaN,
       max: thresholds.extractionFailureRateMax,
       detail: extraction.present
         ? `failure=${extraction.failure}, total=${extraction.total}`
@@ -335,7 +347,7 @@ function buildChecks({ transcription, extraction, send, http, thresholds }) {
     }),
     buildMinCheck({
       label: "Send success rate",
-      actual: sendSuccessRatePercent(send),
+      actual: send.present ? sendSuccessRatePercent(send) : Number.NaN,
       min: thresholds.sendSuccessRateMin,
       detail: send.present
         ? `success=${send.success}, total=${send.total}`
@@ -348,7 +360,7 @@ function buildChecks({ transcription, extraction, send, http, thresholds }) {
     checks.push(
       buildMaxCheck({
         label: "HTTP 5xx rate",
-        actual: ratePercent(http.serverErrors, http.total, 0),
+        actual: http.present ? ratePercent(http.serverErrors, http.total, 0) : Number.NaN,
         max: thresholds.http5xxRateMax,
         detail: http.present
           ? `5xx=${http.serverErrors}, total=${http.total}`

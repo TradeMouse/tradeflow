@@ -102,6 +102,46 @@ test("reliability metrics report exits 1 when fail-on-breach is enabled and thre
   }
 });
 
+test("reliability metrics report treats a missing metrics bucket as unavailable, not healthy", async () => {
+  // Regression test: previously an absent bucket computed 0% failure /
+  // 100% send success from *no data at all*, so this report could exit 0
+  // in exactly the situation reliability-metrics-gate.mjs (which treats a
+  // missing bucket as NaN and fails closed) would exit 1.
+  const outputDir = await mkdtemp(join(tmpdir(), "tradeflow-metrics-report-missing-"));
+  const missingBucketsPayload = buildPassingPayload();
+  missingBucketsPayload.metrics.metrics = {
+    // provider/send/http are entirely absent from the snapshot.
+  };
+  const server = await startMetricsServer(missingBucketsPayload);
+
+  try {
+    const result = await runReportScript({
+      metricsUrl: server.metricsUrl,
+      outputDirectory: outputDir,
+      extraEnv: {
+        TRADEFLOW_METRICS_REPORT_FAIL_ON_BREACH: "true"
+      }
+    });
+
+    assert.equal(result.exitCode, 1, formatFailure("expected missing-data to fail closed", result));
+    assert.match(result.output, /Summary status:\s+BREACH/i, formatFailure("expected BREACH summary", result));
+
+    const entries = await readdir(outputDir);
+    const jsonFiles = entries.filter((entry) => entry.endsWith(".json"));
+    assert.equal(jsonFiles.length, 1, `expected one json report artifact in ${outputDir}`);
+    const payload = JSON.parse(await readFile(join(outputDir, jsonFiles[0]), "utf8"));
+
+    assert.equal(payload.summary.status, "BREACH");
+    assert.equal(payload.kpis.sendSuccessRate, null);
+    assert.equal(payload.kpis.transcriptionFailureRate, null);
+    for (const check of payload.checks.filter((entry) => entry.required)) {
+      assert.equal(check.status, "FAIL", formatFailure(`expected ${check.label} to fail on missing data`, result));
+    }
+  } finally {
+    await server.close();
+  }
+});
+
 function buildPassingPayload() {
   return {
     health: {

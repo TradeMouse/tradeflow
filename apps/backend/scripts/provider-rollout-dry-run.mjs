@@ -584,7 +584,12 @@ function resolveProviderUrlPolicy(currentEnv) {
   const hostAllowlist = parseHostAllowlist(currentEnv.TRADEFLOW_PROVIDER_ALLOWED_HOSTS);
   return {
     strictMode: parseBooleanEnv(currentEnv.TRADEFLOW_PROVIDER_URL_STRICT_MODE, true),
-    allowLocalhostHttp: parseBooleanEnv(currentEnv.TRADEFLOW_PROVIDER_ALLOW_LOCALHOST_HTTP, true),
+    // Must match provider-pipeline.js's resolveProviderUrlPolicy default
+    // (false) -- this script re-implements the URL policy to preflight it
+    // without making real provider calls, and a default that disagrees with
+    // the runtime means this dry run's verdict can differ from actual
+    // request-time behavior.
+    allowLocalhostHttp: parseBooleanEnv(currentEnv.TRADEFLOW_PROVIDER_ALLOW_LOCALHOST_HTTP, false),
     allowedHosts: hostAllowlist.allowedHosts,
     invalidHostEntries: hostAllowlist.invalidEntries
   };
@@ -650,7 +655,11 @@ function sanitizeUrl(value, urlPolicy) {
   try {
     const parsed = new URL(trimmed);
     const strictMode = urlPolicy?.strictMode !== false;
-    const allowLocalhostHttp = urlPolicy?.allowLocalhostHttp !== false;
+    // Matches resolveProviderUrlPolicy's real boolean above; urlPolicy is
+    // always built by that function in this script, so this simply avoids a
+    // second, independent place where an omitted field would silently flip
+    // to "allowed".
+    const allowLocalhostHttp = Boolean(urlPolicy?.allowLocalhostHttp);
     const allowedHosts = urlPolicy?.allowedHosts instanceof Set ? urlPolicy.allowedHosts : new Set();
 
     if (!strictMode) {
@@ -664,6 +673,14 @@ function sanitizeUrl(value, urlPolicy) {
 
     if (protocol !== "https:" && !localhostHttpAllowed) {
       return "";
+    }
+
+    // Matches provider-pipeline.js's runtime check: this preflight
+    // previously had no private-IP check at all, so it could report a
+    // private-network provider URL as acceptable when the runtime would
+    // actually reject it (or vice versa for the localhost-http exception).
+    if (isPrivateOrLocalAddress(hostname)) {
+      return localhostHttpAllowed ? parsed.toString() : "";
     }
 
     if (parsed.username || parsed.password) {
@@ -682,6 +699,52 @@ function sanitizeUrl(value, urlPolicy) {
 
 function isLocalDevHost(hostname) {
   return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1";
+}
+
+function isPrivateOrLocalAddress(hostname) {
+  if (isLocalDevHost(hostname)) {
+    return true;
+  }
+
+  if (isPrivateIpv4(hostname)) {
+    return true;
+  }
+
+  if (isPrivateIpv6(hostname)) {
+    return true;
+  }
+
+  return false;
+}
+
+function isPrivateIpv4(hostname) {
+  const parts = hostname.split(".");
+  if (parts.length !== 4) {
+    return false;
+  }
+
+  const octets = parts.map((part) => Number(part));
+  if (octets.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) {
+    return false;
+  }
+
+  const [a, b] = octets;
+  return a === 10
+    || a === 127
+    || (a === 169 && b === 254)
+    || (a === 172 && b >= 16 && b <= 31)
+    || (a === 192 && b === 168);
+}
+
+function isPrivateIpv6(hostname) {
+  const normalized = hostname.toLowerCase();
+  return normalized === "::1"
+    || normalized.startsWith("fc")
+    || normalized.startsWith("fd")
+    || normalized.startsWith("fe8")
+    || normalized.startsWith("fe9")
+    || normalized.startsWith("fea")
+    || normalized.startsWith("feb");
 }
 
 function parseBooleanEnv(value, defaultValue) {

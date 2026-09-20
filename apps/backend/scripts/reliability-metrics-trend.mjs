@@ -20,50 +20,57 @@ if (config.errors.length > 0) {
   process.exit();
 }
 
-const resolvedFiles = await resolveReportFiles(config);
-if (!resolvedFiles.ok) {
+// Insufficient data (no history yet, an unreadable/unparseable report, or a
+// report missing KPI values) previously always exited 0, even when the
+// operator explicitly set FAIL_ON_REGRESSION=true to enforce this check.
+// "We couldn't determine whether a regression occurred" is not the same as
+// "no regression occurred" -- when enforcement was explicitly requested,
+// failing to determine the answer must fail closed, the same way the
+// reliability gate treats missing metrics data as a failure rather than a
+// pass.
+function exitWithInsufficientData(reason, { latestPath = "", previousPath = "" } = {}) {
   printInsufficientDataSummary({
-    reason: resolvedFiles.reason,
-    latestPath: resolvedFiles.latestPath || "",
-    previousPath: resolvedFiles.previousPath || "",
+    reason,
+    latestPath,
+    previousPath,
     tolerancePercent: config.regressionTolerancePercent
   });
-  process.exitCode = 0;
+  process.exitCode = config.failOnRegression ? 1 : 0;
   process.exit();
+}
+
+const resolvedFiles = await resolveReportFiles(config);
+if (!resolvedFiles.ok) {
+  exitWithInsufficientData(resolvedFiles.reason, {
+    latestPath: resolvedFiles.latestPath || "",
+    previousPath: resolvedFiles.previousPath || ""
+  });
 }
 
 const latestReport = await loadReport(resolvedFiles.latestPath);
 const previousReport = await loadReport(resolvedFiles.previousPath);
 
 if (!latestReport.ok || !previousReport.ok) {
-  printInsufficientDataSummary({
-    reason: [
+  exitWithInsufficientData(
+    [
       latestReport.ok ? "" : `latest report error: ${latestReport.error}`,
       previousReport.ok ? "" : `previous report error: ${previousReport.error}`
     ].filter(Boolean).join("; "),
-    latestPath: resolvedFiles.latestPath,
-    previousPath: resolvedFiles.previousPath,
-    tolerancePercent: config.regressionTolerancePercent
-  });
-  process.exitCode = 0;
-  process.exit();
+    { latestPath: resolvedFiles.latestPath, previousPath: resolvedFiles.previousPath }
+  );
 }
 
 const latestKpis = extractKpis(latestReport.value);
 const previousKpis = extractKpis(previousReport.value);
 
 if (!latestKpis.ok || !previousKpis.ok) {
-  printInsufficientDataSummary({
-    reason: [
+  exitWithInsufficientData(
+    [
       latestKpis.ok ? "" : `latest report missing KPI values: ${latestKpis.missing.join(", ")}`,
       previousKpis.ok ? "" : `previous report missing KPI values: ${previousKpis.missing.join(", ")}`
     ].filter(Boolean).join("; "),
-    latestPath: resolvedFiles.latestPath,
-    previousPath: resolvedFiles.previousPath,
-    tolerancePercent: config.regressionTolerancePercent
-  });
-  process.exitCode = 0;
-  process.exit();
+    { latestPath: resolvedFiles.latestPath, previousPath: resolvedFiles.previousPath }
+  );
 }
 
 const deltas = computeDeltas(previousKpis.values, latestKpis.values);
@@ -77,7 +84,7 @@ printTrendSummary({
   deltas
 });
 
-if (config.failOnRegression && status === "REGRESSION") {
+if (config.failOnRegression && (status === "REGRESSION" || status === "INSUFFICIENT_DATA")) {
   process.exitCode = 1;
 }
 
