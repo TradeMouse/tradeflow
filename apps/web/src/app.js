@@ -68,6 +68,12 @@ form.addEventListener("submit", async (event) => {
     applyPersistenceStatus(processed.persistence);
 
     renderDraft(processed);
+  } catch (error) {
+    // Previously this had no catch: any rejection became an unhandled promise
+    // rejection, the button silently re-enabled via finally, and nothing told
+    // the user their draft failed to generate.
+    console.error("Failed to generate job draft", error);
+    pipelineStatus.textContent = sanitizeString(error?.message).slice(0, 200) || "Something went wrong generating this draft.";
   } finally {
     void refreshPersistenceWarning();
     setBusy(false);

@@ -50,6 +50,12 @@ function resolveDocumentFile(pathname) {
     case "/privacy":
     case "/privacy.html":
       return "privacy.html";
+    case "/campaign-terms":
+    case "/campaign-terms.html":
+      return "campaign-terms.html";
+    case "/data-retention":
+    case "/data-retention.html":
+      return "data-retention.html";
     case "/sms-consent":
     case "/sms-consent.html":
       return "sms-consent.html";
