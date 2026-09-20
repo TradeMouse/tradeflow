@@ -74,6 +74,63 @@ test("reliability metrics trend exits 1 on regression when fail-on-regression is
   assert.match(result.output, /Status:\s+REGRESSION/i, formatFailure("expected REGRESSION status", result));
 });
 
+test("reliability metrics trend exits 0 on insufficient data when fail-on-regression is disabled (default)", async () => {
+  const reportsDir = await mkdtemp(join(tmpdir(), "tradeflow-metrics-trend-insufficient-default-"));
+  await writeReport(reportsDir, "reliability-report-20260527-010000Z.json", {
+    sendSuccessRate: 99.2,
+    transcriptionFallbackRate: 10,
+    transcriptionFailureRate: 2,
+    extractionFailureRate: 1.5,
+    http5xxRate: 0.1
+  });
+
+  const result = await runTrendScript({
+    env: { TRADEFLOW_METRICS_TREND_DIR: reportsDir }
+  });
+
+  assert.equal(result.exitCode, 0, formatFailure("expected default (best-effort) mode to exit 0", result));
+  assert.match(result.output, /Status:\s+INSUFFICIENT_DATA/i, formatFailure("expected INSUFFICIENT_DATA status", result));
+});
+
+test("reliability metrics trend fails closed on insufficient data when fail-on-regression is enabled", async () => {
+  // Regression test: this used to always exit 0 on insufficient data, even
+  // when the operator explicitly asked for enforcement -- "we couldn't tell
+  // whether a regression happened" silently passed as if it hadn't.
+  const reportsDir = await mkdtemp(join(tmpdir(), "tradeflow-metrics-trend-insufficient-enforced-"));
+  await writeReport(reportsDir, "reliability-report-20260527-010000Z.json", {
+    sendSuccessRate: 99.2,
+    transcriptionFallbackRate: 10,
+    transcriptionFailureRate: 2,
+    extractionFailureRate: 1.5,
+    http5xxRate: 0.1
+  });
+
+  const onlyOneReport = await runTrendScript({
+    env: {
+      TRADEFLOW_METRICS_TREND_DIR: reportsDir,
+      TRADEFLOW_METRICS_TREND_FAIL_ON_REGRESSION: "true"
+    }
+  });
+  assert.equal(onlyOneReport.exitCode, 1, formatFailure("expected enforced mode to fail closed with only one report", onlyOneReport));
+  assert.match(onlyOneReport.output, /Status:\s+INSUFFICIENT_DATA/i, formatFailure("expected INSUFFICIENT_DATA status", onlyOneReport));
+
+  const missingKpisPath = await writeReport(reportsDir, "reliability-report-20260527-020000Z.json", {
+    sendSuccessRate: 99.1
+    // Other KPIs are missing entirely.
+  });
+  const previousPath = join(reportsDir, "reliability-report-20260527-010000Z.json");
+
+  const missingKpis = await runTrendScript({
+    env: {
+      TRADEFLOW_METRICS_TREND_LATEST_FILE: missingKpisPath,
+      TRADEFLOW_METRICS_TREND_PREVIOUS_FILE: previousPath,
+      TRADEFLOW_METRICS_TREND_FAIL_ON_REGRESSION: "true"
+    }
+  });
+  assert.equal(missingKpis.exitCode, 1, formatFailure("expected enforced mode to fail closed on missing KPIs", missingKpis));
+  assert.match(missingKpis.output, /Status:\s+INSUFFICIENT_DATA/i, formatFailure("expected INSUFFICIENT_DATA status", missingKpis));
+});
+
 async function writeReport(directory, fileName, kpis) {
   const path = join(directory, fileName);
   const payload = {

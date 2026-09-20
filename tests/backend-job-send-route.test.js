@@ -536,12 +536,19 @@ test("job send replays an existing successful attempt without calling providers"
 });
 
 test("job send marks consent-only sms deliveries as pending consent", async () => {
+  const sendMetrics = [];
   const harness = createRouteHarness({
     body: {
       deliveries: [
         { channel: "sms", recipient: "+15550002222" }
       ],
       message: "Estimate ready"
+    },
+    observability: {
+      recordSendCall(metric) {
+        sendMetrics.push(metric);
+      },
+      log() {}
     },
     storeListJobs: [
       {
@@ -597,6 +604,8 @@ test("job send marks consent-only sms deliveries as pending consent", async () =
   assert.equal(harness.response?.body?.smsConsent?.status, "requested");
   assert.equal(harness.sendCalls.length, 1);
   assert.equal(harness.sendCalls[0]?.smsConsentUrl, "https://app.tradeflow.test/sms-consent");
+  // A first-contact consent request is healthy, expected behavior, not a send failure.
+  assert.deepEqual(sendMetrics, [{ success: true, replayed: false }]);
 });
 
 test("job send supersedes pending_consent after the sms recipient is approved", async () => {
@@ -780,4 +789,141 @@ test("job send succeeds when the Idempotency-Key header is omitted (fallback key
   assert.equal(harness.response?.body?.idempotency?.replayed, false);
   assert.equal(harness.response?.body?.delivery?.status, "sent");
   assert.equal(harness.sendCalls.length, 1);
+});
+
+test("job send serializes concurrent requests for the same job so no attempt is lost to a last-write-wins race", async () => {
+  const jobsById = new Map();
+  jobsById.set("job-concurrent-1", buildApprovedJob({ id: "job-concurrent-1", delivery: null }));
+  const observedSendKeys = [];
+
+  const sanitizeString = (value, maxLength) => {
+    if (typeof value === "string") {
+      return value.trim().slice(0, maxLength);
+    }
+    if (typeof value === "number" && Number.isFinite(value)) {
+      return String(value).slice(0, maxLength);
+    }
+    return null;
+  };
+
+  const route = createJobSendRouteSupport({
+    authenticate: () => ({ ok: true, principal: { orgId: "org-demo", userId: "user-dev" } }),
+    resolveRequestOrg: () => ({ ok: true, orgId: "org-demo" }),
+    readJsonBody: async (request) => request.__body,
+    writeJson: (response, status, body) => {
+      response.status = status;
+      response.body = body;
+    },
+    getStore: () => ({
+      async findByOrgAndId(orgId, jobId) {
+        return {
+          job: jobsById.get(jobId) || null,
+          persistence: { persisted: true, degraded: false }
+        };
+      },
+      async upsert(orgId, nextJob) {
+        // A tiny delay simulates real disk/network I/O, so without the
+        // per-job send lock, two concurrent requests would both read the job
+        // before either writes it back.
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        jobsById.set(nextJob.id, nextJob);
+        return { ok: true, job: nextJob, persistence: { persisted: true, degraded: false } };
+      },
+      async listByOrg() {
+        return { jobs: [] };
+      }
+    }),
+    sanitizeString,
+    sanitizePositiveInteger: (value) => {
+      const number = Number(value);
+      return Number.isInteger(number) && number > 0 ? number : null;
+    },
+    resolveRequestOrigin: () => "https://app.tradeflow.test",
+    publicCustomerSignOff: {
+      createCustomerSignOffIssue: () => ({
+        tokenHash: "signoff-hash",
+        issuedAt: "2026-07-14T20:00:00.000Z",
+        expiresAt: "2026-07-14T21:00:00.000Z",
+        signOffUrl: "https://customer.tradeflow.test/signoff?token=signoff-token"
+      }),
+      createCustomerSignOffRecord: () => ({ status: "pending" }),
+      normalizeCustomerSignOff: () => null
+    },
+    publicSmsConsent: {
+      normalizeSmsConsent: (value) => value || null,
+      createSmsConsentIssue: () => ({}),
+      createSmsConsentRecord: () => ({}),
+      buildPublicSmsConsentView: (value) => value,
+      buildSmsConsentRequestMessage: () => ""
+    },
+    smsConsentRegistry: {
+      async listByOrg() {
+        return { approvals: [] };
+      }
+    },
+    deliveryPipeline: {
+      async send(request) {
+        observedSendKeys.push(request.idempotencyKey);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return {
+          ok: true,
+          provider: "email",
+          channel: request.channel,
+          statusCode: 200,
+          providerStatus: "sent",
+          providerMessageId: `msg-${request.idempotencyKey}`
+        };
+      }
+    },
+    observability: { recordSendCall() {}, log() {} },
+    sanitizeProviderMetricReason: (value) => value,
+    normalizeDelivery: (value) => value,
+    smsConsentPageBaseUrl: "https://tradeflow.test/sms-consent",
+    persistenceStrictMode: false,
+    tokenMap: new Map(),
+    sessionStore: {
+      resolveAccessToken: () => ({ ok: true, principal: { orgId: "org-demo" } })
+    }
+  });
+
+  function buildConcurrentRequest(idempotencyKey) {
+    return {
+      method: "POST",
+      headers: {
+        authorization: "Bearer dev-local-token",
+        "x-tradeflow-org": "org-demo",
+        "idempotency-key": idempotencyKey
+      },
+      __body: { channel: "email", recipient: "customer@example.com", message: "Estimate ready" }
+    };
+  }
+
+  const responseA = {};
+  const responseB = {};
+
+  await Promise.all([
+    route.handleJobSendRequest(buildConcurrentRequest("key-a"), responseA, {
+      jobId: "job-concurrent-1",
+      requestContext: { requestId: "request-a" }
+    }),
+    route.handleJobSendRequest(buildConcurrentRequest("key-b"), responseB, {
+      jobId: "job-concurrent-1",
+      requestContext: { requestId: "request-b" }
+    })
+  ]);
+
+  assert.equal(responseA.status, 200);
+  assert.equal(responseB.status, 200);
+  assert.equal(observedSendKeys.length, 2);
+
+  const finalJob = jobsById.get("job-concurrent-1");
+  const attemptKeys = (finalJob.delivery?.attempts || [])
+    .map((attempt) => attempt.idempotencyKey)
+    .sort();
+  // Both concurrent sends' attempt records -- and the sign-off token hash
+  // minted for each -- must survive; previously the second write silently
+  // discarded the first attempt (last-write-wins with no lock across the
+  // request).
+  assert.deepEqual(attemptKeys, ["key-a", "key-b"]);
+  assert.equal(finalJob.delivery.attempts.length, 2);
 });

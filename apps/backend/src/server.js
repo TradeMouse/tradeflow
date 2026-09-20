@@ -152,6 +152,7 @@ const transcriptPersistenceMode = readTranscriptPersistenceMode(process.env.TRAD
 const persistenceStrictMode = readBooleanFlag(process.env.TRADEFLOW_BACKEND_PERSISTENCE_STRICT_MODE);
 const customerSignOffPageBaseUrl = sanitizeString(process.env.TRADEFLOW_CUSTOMER_SIGNOFF_PAGE_BASE_URL, 2_000) || "";
 const smsConsentPageBaseUrl = sanitizeString(process.env.TRADEFLOW_SMS_CONSENT_PAGE_BASE_URL, 2_000) || "";
+const trustedRequestHosts = parseTrustedRequestHosts(process.env.TRADEFLOW_BACKEND_TRUSTED_REQUEST_HOSTS);
 const customerSignOffTokenTtlMs = readDurationMs(
   process.env.TRADEFLOW_CUSTOMER_SIGNOFF_TOKEN_TTL_MS,
   604_800_000,
@@ -217,6 +218,21 @@ const providerRequestLimiter = createProviderRequestLimiter({
     max: 10_000
   }),
   windowMs: readProviderRateLimit(process.env.TRADEFLOW_PROVIDER_RATE_LIMIT_WINDOW_MS, 60_000, {
+    min: 1_000,
+    max: 86_400_000
+  })
+});
+// The public sign-off/consent surface (no auth required by design) had no
+// abuse control at all: every token lookup scans every record of every org,
+// and the unauthenticated consent-issue/approve routes rewrite the whole
+// registry file per request -- a cheap CPU/disk amplification vector with
+// no cost to the caller. Rate-limit it per client address.
+const publicRequestLimiter = createProviderRequestLimiter({
+  maxRequests: readProviderRateLimit(process.env.TRADEFLOW_PUBLIC_RATE_LIMIT_REQUESTS, 30, {
+    min: 1,
+    max: 10_000
+  }),
+  windowMs: readProviderRateLimit(process.env.TRADEFLOW_PUBLIC_RATE_LIMIT_WINDOW_MS, 60_000, {
     min: 1_000,
     max: 86_400_000
   })
@@ -341,6 +357,20 @@ const server = createServer(async (request, response) => {
       response.writeHead(204);
       response.end();
       return;
+    }
+
+    if (isPublicUnauthenticatedRoute(url.pathname)) {
+      const clientKey = resolvePublicRateLimitClientKey(request);
+      if (!publicRequestLimiter.allow({ orgId: clientKey, capability: "public" })) {
+        observability.log("warn", "public_route_rate_limited", {
+          requestId: requestContext.requestId,
+          method: request.method,
+          route: requestContext.route,
+          path: url.pathname
+        });
+        writeJson(response, 429, { error: "Too many requests" });
+        return;
+      }
     }
 
     if (request.method === "GET" && url.pathname === "/health/ready") {
@@ -2275,13 +2305,59 @@ function addDays(date, days) {
   return new Date(source.getFullYear(), source.getMonth(), source.getDate() + days);
 }
 
-function resolveRequestOrigin(request) {
-  const host = sanitizeString(request.headers?.host, 512) || "localhost";
-  const forwardedProto = sanitizeString(request.headers?.["x-forwarded-proto"], 32);
-  const protocol = sanitizeString(forwardedProto?.split(",")[0], 16)
-    || (request.socket?.encrypted ? "https" : "http");
+// `Host` (and, behind a proxy, `X-Forwarded-Proto`) are attacker-controlled on
+// any direct request -- nothing upstream of this process validates them.
+// Blindly trusting them here let a caller who could set those headers steer
+// the customer-facing sign-off/consent links (and the `api=` parameter those
+// links embed) to an arbitrary origin, stealing the sign-off token and the
+// consent flow along with it. Only a host that looks like a direct loopback
+// connection (the shape every current deployment and test harness uses) is
+// trusted by default; a real reverse-proxy deployment must explicitly
+// allowlist its public host(s) via TRADEFLOW_BACKEND_TRUSTED_REQUEST_HOSTS.
+const LOOPBACK_REQUEST_HOST_PATTERN = /^(localhost|127\.0\.0\.1|\[::1\]|::1)(:\d+)?$/i;
 
-  return `${protocol.toLowerCase()}://${host}`;
+function parseTrustedRequestHosts(raw) {
+  if (typeof raw !== "string" || !raw.trim()) {
+    return new Set();
+  }
+
+  return new Set(
+    raw
+      .split(",")
+      .map((entry) => entry.trim().toLowerCase())
+      .filter(Boolean)
+  );
+}
+
+function isTrustedRequestHost(host) {
+  if (!host) {
+    return false;
+  }
+
+  if (trustedRequestHosts.size > 0) {
+    return trustedRequestHosts.has(host);
+  }
+
+  return LOOPBACK_REQUEST_HOST_PATTERN.test(host);
+}
+
+function resolveRequestOrigin(request) {
+  const rawHost = sanitizeString(request.headers?.host, 512) || "";
+  const normalizedHost = rawHost.toLowerCase();
+  const forwardedProto = sanitizeString(request.headers?.["x-forwarded-proto"], 32);
+  const protocol = (
+    sanitizeString(forwardedProto?.split(",")[0], 16)
+    || (request.socket?.encrypted ? "https" : "http")
+  ).toLowerCase();
+
+  if (isTrustedRequestHost(normalizedHost)) {
+    return `${protocol}://${rawHost || "localhost"}`;
+  }
+
+  // Untrusted Host/X-Forwarded-Proto: fall back to a configured trusted host
+  // (or localhost) rather than reflecting the attacker-controlled value.
+  const fallbackHost = trustedRequestHosts.size > 0 ? [...trustedRequestHosts][0] : "localhost";
+  return `https://${fallbackHost}`;
 }
 
 function sanitizeStatus(value) {
@@ -2352,6 +2428,16 @@ function readProviderRateLimit(value, fallback, { min, max } = {}) {
   }
 
   return parsed;
+}
+
+const PUBLIC_UNAUTHENTICATED_ROUTE_PATTERN = /^\/api\/(customer-signoffs(\/approve)?|public\/customer-signoffs\/[^/]+(\/approve)?|sms-consents(\/public|\/approve)?)$/;
+
+function isPublicUnauthenticatedRoute(pathname) {
+  return PUBLIC_UNAUTHENTICATED_ROUTE_PATTERN.test(sanitizeString(pathname, 2_000) || "");
+}
+
+function resolvePublicRateLimitClientKey(request) {
+  return sanitizeString(request.socket?.remoteAddress, 128) || "unknown";
 }
 
 function createProviderRequestLimiter({ maxRequests, windowMs }) {

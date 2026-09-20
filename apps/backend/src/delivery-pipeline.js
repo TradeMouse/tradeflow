@@ -332,6 +332,11 @@ function createResendEmailClient({ fetchImpl, apiKey, fromAddress, url, timeoutM
             Authorization: `Bearer ${normalizedApiKey}`,
             "Content-Type": "application/json",
             Accept: "application/json",
+            // Resend's API honors this header for real, provider-side
+            // idempotency (unlike Twilio's Messages API, which has no such
+            // mechanism) -- a retried request with the same key returns the
+            // original send's result instead of delivering a duplicate email.
+            "Idempotency-Key": sanitizeString(idempotencyKey, 256),
             "X-Tradeflow-Idempotency-Key": sanitizeString(idempotencyKey, 256)
           },
           body: JSON.stringify(payload)

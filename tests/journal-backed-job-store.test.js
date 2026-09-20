@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { JournalBackedJobStore } from "../apps/backend/src/storage/journal-backed-job-store.js";
@@ -226,6 +226,78 @@ test("journal store deletes all jobs for an org and rewrites the snapshot", asyn
     persisted.jobs.map((entry) => entry.job.id),
     ["job-delete-b"]
   );
+});
+
+test("journal store journals deletes so a crash between the WAL write and the checkpoint cannot resurrect purged jobs", async () => {
+  // Simulates the exact crash window the delete-journaling bug left open:
+  // the delete's WAL entry was durably appended, but the process died
+  // before the checkpoint step rewrote the snapshot and reset the WAL. The
+  // on-disk snapshot still has the old (pre-delete) job, and the WAL still
+  // has both the original "upsert" entry for that job *and* the newly
+  // appended "delete" entry after it.
+  const survivorJob = makeJob("job-survivor");
+  const purgedJob = makeJob("job-purged");
+
+  const fixture = await createStoreFixture({
+    snapshot: {
+      version: 1,
+      jobs: [
+        { orgId: "org-demo", job: purgedJob, updatedAt: "2026-05-14T00:00:00.000Z" },
+        { orgId: "org-other", job: survivorJob, updatedAt: "2026-05-14T00:00:00.000Z" }
+      ]
+    },
+    walEntries: [
+      makeWalUpsertEntry(purgedJob, { orgId: "org-demo" }),
+      {
+        version: 1,
+        type: "delete",
+        timestamp: "2026-05-14T00:05:00.000Z",
+        orgId: "org-demo"
+      }
+    ]
+  });
+
+  const purgedResult = await fixture.store.listByOrg("org-demo");
+  const survivorResult = await fixture.store.listByOrg("org-other");
+
+  assert.deepEqual(purgedResult.jobs, []);
+  assert.deepEqual(survivorResult.jobs.map((job) => job.id), [survivorJob.id]);
+});
+
+test("journal store checkpoints a delete immediately, and a later upsert can legitimately recreate a job in the purged org", async () => {
+  const fixture = await createStoreFixture({});
+
+  const jobBeforePurge = makeJob("job-before-purge");
+  await fixture.store.upsert("org-demo", jobBeforePurge);
+
+  const purgeResult = await fixture.store.deleteByOrg("org-demo");
+  assert.equal(purgeResult.ok, true);
+  assert.equal(purgeResult.deletedCount, 1);
+
+  const persistedAfterPurge = JSON.parse(await readFile(fixture.dataFile, "utf8"));
+  assert.deepEqual(persistedAfterPurge.jobs, []);
+
+  const walAfterPurge = await readFile(fixture.walFilePath, "utf8");
+  assert.equal(walAfterPurge, "");
+
+  const recreatedJob = makeJob("job-recreated", { status: "draft" });
+  const upsertResult = await fixture.store.upsert("org-demo", recreatedJob);
+  assert.equal(upsertResult.ok, true);
+
+  const listing = await fixture.store.listByOrg("org-demo");
+  assert.deepEqual(listing.jobs.map((job) => job.id), [recreatedJob.id]);
+});
+
+test("journal store creates snapshot and WAL files with owner-only permissions", async () => {
+  const fixture = await createStoreFixture({});
+
+  await fixture.store.upsert("org-demo", makeJob("job-perm-check"));
+  await fixture.store.deleteByOrg("org-demo");
+
+  const snapshotStat = await stat(fixture.dataFile);
+  const walStat = await stat(fixture.walFilePath);
+  assert.equal(snapshotStat.mode & 0o777, 0o600);
+  assert.equal(walStat.mode & 0o777, 0o600);
 });
 
 test("journal store loads snapshot records and resolves token lookups", async () => {

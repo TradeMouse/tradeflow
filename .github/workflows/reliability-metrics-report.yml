@@ -51,6 +51,28 @@ jobs:
           fi
           exit 0
 
+      # reliability-metrics-gate.mjs is the script that actually enforces the
+      # SLO thresholds and exits 1 on breach -- previously nothing in CI ever
+      # invoked it, so there was no automated SLO enforcement at all, only
+      # the best-effort report above. Run it here as a non-blocking signal
+      # first (continue-on-error, surfaced as a workflow warning annotation)
+      # rather than immediately paging on a check with no track record yet.
+      - name: Run reliability metrics gate (non-blocking signal)
+        continue-on-error: true
+        env:
+          TRADEFLOW_METRICS_GATE_URL: ${{ vars.TRADEFLOW_METRICS_REPORT_URL }}
+          TRADEFLOW_METRICS_GATE_ORG_ID: ${{ vars.TRADEFLOW_METRICS_REPORT_ORG_ID }}
+          TRADEFLOW_METRICS_GATE_TOKEN: ${{ secrets.TRADEFLOW_METRICS_GATE_TOKEN }}
+        shell: bash
+        run: |
+          set +e
+          npm run reliability:metrics-gate
+          gate_exit_code=$?
+          if [ "$gate_exit_code" -ne 0 ]; then
+            echo "::warning::Reliability SLO gate reported a breach (exit ${gate_exit_code}); see the step log above for which threshold(s) failed."
+          fi
+          exit 0
+
       - name: Upload reliability report artifacts
         if: ${{ always() }}
         uses: actions/upload-artifact@v4

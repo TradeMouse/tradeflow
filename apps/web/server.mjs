@@ -102,6 +102,24 @@ const server = createServer(async (request, response) => {
   try {
     const url = new URL(request.url || "/", `http://localhost:${port}`);
 
+    if (url.pathname === "/api/sms-consents/public" && request.method === "GET") {
+      // The consent page's bootstrap flow (no ?token in the URL) mints a
+      // session by GETing {api}/public before it can ever submit anything.
+      // This route used to be missing entirely -- the request 404'd through
+      // the static-file fallback, so the compliance-critical consent page
+      // had no working local path on the bundled demo server at all.
+      const token = `demo-public-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      response.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+      response.end(JSON.stringify({
+        ok: true,
+        token,
+        smsConsent: {
+          status: "requested"
+        }
+      }));
+      return;
+    }
+
     if (url.pathname === "/api/sms-consents" && request.method === "GET") {
       response.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
       response.end(JSON.stringify({

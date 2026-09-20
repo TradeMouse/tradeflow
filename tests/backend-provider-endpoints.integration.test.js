@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
+import { createServer, request as httpRequest } from "node:http";
 import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,6 +23,41 @@ function extractSmsConsentToken(consentUrl) {
 function extractFirstHttpUrl(text) {
   const match = String(text || "").match(/https?:\/\/[^\s]+/);
   return match ? new URL(match[0]) : null;
+}
+
+// Global `fetch` (undici) treats `Host` as a forbidden header and silently
+// forces it to match the actual TCP connection, so it cannot be used to
+// reproduce a spoofed-Host attack. node:http's low-level client has no such
+// restriction and sends whatever header value is given.
+function fetchWithRawHeaders(url, { method = "GET", headers = {}, body } = {}) {
+  return new Promise((resolve, reject) => {
+    const target = new URL(url);
+    const request = httpRequest(
+      {
+        hostname: target.hostname,
+        port: target.port,
+        path: `${target.pathname}${target.search}`,
+        method,
+        headers
+      },
+      (response) => {
+        const chunks = [];
+        response.on("data", (chunk) => chunks.push(chunk));
+        response.on("end", () => {
+          resolve({
+            status: response.statusCode,
+            headers: response.headers,
+            text: Buffer.concat(chunks).toString("utf8")
+          });
+        });
+      }
+    );
+    request.on("error", reject);
+    if (body) {
+      request.write(body);
+    }
+    request.end();
+  });
 }
 
 function makeSentDelivery(recipient = "+15550006666") {
@@ -311,6 +346,58 @@ test("auth sign-in reuses active session for the same principal", async () => {
 
     assert.equal(secondBody.session?.accessToken, firstBody.session?.accessToken);
     assert.equal(secondBody.session?.refreshToken, firstBody.session?.refreshToken);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("auth sign-in rotates an already-expired access token instead of reissuing it", async () => {
+  const backend = await startBackend({
+    envOverrides: {
+      TRADEFLOW_AUTH_SESSION_TTL_SECONDS: "1",
+      TRADEFLOW_AUTH_REFRESH_TTL_SECONDS: "60"
+    }
+  });
+
+  try {
+    const payload = {
+      accessCode: "dev-local-token",
+      orgId: "org-demo"
+    };
+    const firstResponse = await fetch(`${backend.baseUrl}/api/auth/sign-in`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(payload)
+    });
+    assert.equal(firstResponse.status, 200);
+    const firstBody = await firstResponse.json();
+
+    await wait(1_150);
+
+    const secondResponse = await fetch(`${backend.baseUrl}/api/auth/sign-in`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(payload)
+    });
+    assert.equal(secondResponse.status, 200);
+    const secondBody = await secondResponse.json();
+
+    // The refresh token identifies the same session and stays put...
+    assert.equal(secondBody.session?.refreshToken, firstBody.session?.refreshToken);
+    // ...but the access token must be freshly minted and not the expired one.
+    assert.notEqual(secondBody.session?.accessToken, firstBody.session?.accessToken);
+    assert.ok(new Date(secondBody.session?.expiresAt).getTime() > Date.now());
+
+    const usableResponse = await fetch(`${backend.baseUrl}/api/jobs`, {
+      headers: sessionHeaders({
+        accessToken: secondBody.session.accessToken
+      })
+    });
+    assert.equal(usableResponse.status, 200);
   } finally {
     await backend.stop();
   }
@@ -1105,6 +1192,122 @@ test("approved sms consent falls back to the public signoff page route when no e
     assert.equal(scriptResponse.status, 200);
     assert.match(scriptResponse.headers.get("content-type") || "", /javascript/);
     assert.match(await scriptResponse.text(), /api\/customer-signoffs/);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("send endpoint does not let a spoofed Host/X-Forwarded-Proto header steer the customer-facing sign-off link", async () => {
+  const job = makeJob("job-send-spoofed-host", {
+    status: "approved",
+    customer: { name: "Alex Rivera", phone: "555-0101", address: "10 Oak Street" },
+    tradeType: "estimate",
+    summary: "Completed faucet repair",
+    lineItems: [{ description: "Labor", quantity: 1, unitPrice: 95, total: 95 }]
+  });
+  const backend = await startBackend({ seedJobs: [job] });
+
+  try {
+    const payload = JSON.stringify({
+      channel: "email",
+      recipient: "customer@example.com",
+      message: ""
+    });
+    const response = await fetchWithRawHeaders(
+      `${backend.baseUrl}/api/jobs/${encodeURIComponent(job.id)}/send`,
+      {
+        method: "POST",
+        headers: {
+          ...authHeaders(),
+          "Content-Length": Buffer.byteLength(payload),
+          "Idempotency-Key": "spoofed-host-send-key",
+          Host: "evil.example",
+          "X-Forwarded-Proto": "https"
+        },
+        body: payload
+      }
+    );
+
+    assert.equal(response.status, 200);
+    const body = JSON.parse(response.text);
+    const signOffUrl = body.job?.customerSignOff?.signOffUrl || "";
+    assert.ok(signOffUrl, "Expected a sign-off url to be minted");
+    assert.equal(signOffUrl.includes("evil.example"), false);
+    assert.match(signOffUrl, /^https:\/\/localhost\/signoff\?token=/);
+    assert.equal(new URL(signOffUrl).searchParams.get("api"), "https://localhost/api/customer-signoffs");
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("send endpoint trusts an explicitly allowlisted Host for the sign-off link origin", async () => {
+  const job = makeJob("job-send-trusted-host", {
+    status: "approved",
+    customer: { name: "Alex Rivera", phone: "555-0101", address: "10 Oak Street" },
+    tradeType: "estimate",
+    summary: "Completed faucet repair",
+    lineItems: [{ description: "Labor", quantity: 1, unitPrice: 95, total: 95 }]
+  });
+  const backend = await startBackend({
+    seedJobs: [job],
+    envOverrides: {
+      TRADEFLOW_BACKEND_TRUSTED_REQUEST_HOSTS: "www.tradeflow-llc.com"
+    }
+  });
+
+  try {
+    const payload = JSON.stringify({
+      channel: "email",
+      recipient: "customer@example.com",
+      message: ""
+    });
+    const response = await fetchWithRawHeaders(
+      `${backend.baseUrl}/api/jobs/${encodeURIComponent(job.id)}/send`,
+      {
+        method: "POST",
+        headers: {
+          ...authHeaders(),
+          "Content-Length": Buffer.byteLength(payload),
+          "Idempotency-Key": "trusted-host-send-key",
+          Host: "www.tradeflow-llc.com",
+          "X-Forwarded-Proto": "https"
+        },
+        body: payload
+      }
+    );
+
+    assert.equal(response.status, 200);
+    const body = JSON.parse(response.text);
+    const signOffUrl = body.job?.customerSignOff?.signOffUrl || "";
+    assert.match(signOffUrl, /^https:\/\/www\.tradeflow-llc\.com\/signoff\?token=/);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("public unauthenticated routes are rate limited per client", async () => {
+  const backend = await startBackend({
+    envOverrides: {
+      TRADEFLOW_PUBLIC_RATE_LIMIT_REQUESTS: "3",
+      TRADEFLOW_PUBLIC_RATE_LIMIT_WINDOW_MS: "60000"
+    }
+  });
+
+  try {
+    const statuses = [];
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const response = await fetch(`${backend.baseUrl}/api/sms-consents?token=missing-token`);
+      statuses.push(response.status);
+    }
+
+    // The first 3 requests reach the real handler (and 404, since the token
+    // doesn't exist); the rest are rejected before ever touching the store.
+    assert.deepEqual(statuses, [404, 404, 404, 429, 429]);
+
+    // A completely different, authenticated route is unaffected by the
+    // public-route limiter.
+    const healthResponse = await fetch(`${backend.baseUrl}/health`);
+    assert.equal(healthResponse.status, 200);
   } finally {
     await backend.stop();
   }

@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
 const DEFAULT_PERSISTENCE = Object.freeze({
@@ -355,7 +355,11 @@ async function writeAtomicFile(filePath, body) {
   const temporaryPath = buildTemporaryStorePath(filePath);
   try {
     await mkdir(dirname(filePath), { recursive: true });
-    await writeFile(temporaryPath, body, "utf8");
+    // This file carries the same category of PII (phone numbers, approver
+    // names) as the jobs snapshot, so it must not be left world-readable --
+    // preserve an existing restrictive mode, or default to 0600 for a new file.
+    const targetFileMode = await readStoreFileMode(filePath);
+    await writeFile(temporaryPath, body, { encoding: "utf8", mode: targetFileMode });
     await rename(temporaryPath, filePath);
     return true;
   } catch {
@@ -365,6 +369,18 @@ async function writeAtomicFile(filePath, body) {
       // Ignore cleanup failure; original write error already handled.
     }
     return false;
+  }
+}
+
+async function readStoreFileMode(filePath) {
+  try {
+    const existing = await stat(filePath);
+    return existing.mode & 0o777;
+  } catch (error) {
+    if (error && typeof error === "object" && error.code === "ENOENT") {
+      return 0o600;
+    }
+    throw error;
   }
 }
 

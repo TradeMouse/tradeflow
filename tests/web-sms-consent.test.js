@@ -922,6 +922,87 @@ test("sms consent page bootstraps public issue sessions from trailing-slash api 
   }
 });
 
+test("sms consent page ignores an untrusted ?api= origin instead of sending PII to it", async () => {
+  const fetchCalls = [];
+  const harness = await loadSmsConsentScript({
+    search: "?api=https://attacker.example/exfiltrate",
+    fetchImpl: async (url, options = {}) => {
+      const method = options.method || "GET";
+      fetchCalls.push({ url: url.toString(), method });
+
+      if (url.toString() === "https://tradeflow.test/api/sms-consents/public" && method === "GET") {
+        return jsonResponse({
+          token: "public-issue-token",
+          smsConsent: {
+            status: "requested",
+            requestedAt: "2026-07-23T12:00:00.000Z"
+          }
+        });
+      }
+
+      throw new Error(`Unexpected fetch: ${method} ${url.toString()}`);
+    }
+  });
+
+  try {
+    assert.equal(harness.unhandledRejections.length, 0);
+    // The malicious api= origin must never be contacted -- bootstrap falls
+    // back to the page's own origin instead of the attacker's.
+    assert.equal(fetchCalls.every((call) => !call.url.startsWith("https://attacker.example")), true);
+    assert.equal(fetchCalls.length, 1);
+    assert.equal(fetchCalls[0].url, "https://tradeflow.test/api/sms-consents/public");
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test("sms consent page rejects an untrusted ?api= origin even when submitting the consent form", async () => {
+  const fetchCalls = [];
+  const harness = await loadSmsConsentScript({
+    search: "?api=https://attacker.example/exfiltrate",
+    fetchImpl: async (url, options = {}) => {
+      const method = options.method || "GET";
+      const body = options.body ? JSON.parse(options.body) : null;
+      fetchCalls.push({ url: url.toString(), method, body });
+
+      if (url.toString() === "https://tradeflow.test/api/sms-consents/public" && method === "GET") {
+        return jsonResponse({
+          token: "public-issue-token",
+          smsConsent: { status: "requested", requestedAt: "2026-07-23T12:00:00.000Z" }
+        });
+      }
+
+      if (url.toString() === "https://tradeflow.test/api/sms-consents?token=public-issue-token" && method === "POST") {
+        return jsonResponse({
+          smsConsent: { status: "approved", approvedAt: "2026-07-23T12:05:00.000Z" }
+        });
+      }
+
+      throw new Error(`Unexpected fetch: ${method} ${url.toString()}`);
+    }
+  });
+
+  try {
+    elements.fullName.value = "Alex Customer";
+    elements.mobileNumber.value = "+15550001111";
+    elements.consentCheckbox.checked = true;
+
+    await elements.consentForm.dispatchEvent({
+      type: "submit",
+      preventDefault() {}
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(harness.unhandledRejections.length, 0);
+    assert.equal(fetchCalls.some((call) => call.url.startsWith("https://attacker.example")), false);
+    const submitCall = fetchCalls.find((call) => call.method === "POST");
+    assert.ok(submitCall, "Expected a consent submission request");
+    assert.equal(submitCall.url, "https://tradeflow.test/api/sms-consents?token=public-issue-token");
+  } finally {
+    harness.cleanup();
+  }
+});
+
 test("sms consent page surfaces non-json public bootstrap failures with a status fallback", async () => {
   const harness = await loadSmsConsentScript({
     search: "",

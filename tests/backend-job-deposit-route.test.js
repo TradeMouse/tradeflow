@@ -4,7 +4,8 @@ import test from "node:test";
 import {
   createDepositCheckoutSession,
   createJobDepositRouteSupport,
-  normalizeDepositMetadata
+  normalizeDepositMetadata,
+  verifyStripeCheckoutSessionStatus
 } from "../apps/backend/src/routes/job-deposit.js";
 
 function buildApprovedJob(overrides = {}) {
@@ -94,6 +95,7 @@ function createRouteHarness(options = {}) {
       ? () => "https://backend.tradeflow.test"
       : options.resolveRequestOrigin,
     createCheckoutSession: options.createCheckoutSession,
+    verifyCheckoutSessionStatus: options.verifyCheckoutSessionStatus,
     now: options.now || (() => new Date("2026-06-24T15:00:00.000Z")),
     tokenMap: new Map(),
     sessionStore: null
@@ -325,6 +327,139 @@ test("deposit status helper moves pending to paid", async () => {
   assert.equal(harness.getUpsertedJob().depositUpdatedAt, "2026-06-24T15:00:00.000Z");
 });
 
+test("deposit status helper refuses to mark a real Stripe deposit paid when Stripe reports it unpaid", async () => {
+  const verifyCalls = [];
+  const harness = createRouteHarness({
+    job: buildApprovedJob({
+      depositRequested: true,
+      depositAmount: 60,
+      depositCurrency: "USD",
+      depositStatus: "pending",
+      depositProvider: "stripe",
+      depositSessionId: "cs_test_unpaid_session",
+      depositCheckoutUrl: "https://checkout.stripe.com/pay/cs_test_unpaid_session"
+    }),
+    body: { status: "paid" },
+    verifyCheckoutSessionStatus: async ({ sessionId }) => {
+      verifyCalls.push(sessionId);
+      return { paid: false, status: "open", paymentStatus: "unpaid" };
+    }
+  });
+
+  await harness.route.handleJobDepositStatusRequest({ method: "POST" }, {}, { jobId: "job-deposit-1" });
+  const response = harness.getResponse();
+
+  assert.deepEqual(verifyCalls, ["cs_test_unpaid_session"]);
+  assert.equal(response.status, 409);
+  assert.match(response.body.error, /has not been paid/i);
+  // The deposit must stay pending -- no upsert should have happened.
+  assert.equal(harness.getUpsertedJob(), null);
+});
+
+test("deposit status helper marks a real Stripe deposit paid once Stripe confirms it", async () => {
+  const verifyCalls = [];
+  const harness = createRouteHarness({
+    job: buildApprovedJob({
+      depositRequested: true,
+      depositAmount: 60,
+      depositCurrency: "USD",
+      depositStatus: "pending",
+      depositProvider: "stripe",
+      depositSessionId: "cs_test_paid_session",
+      depositCheckoutUrl: "https://checkout.stripe.com/pay/cs_test_paid_session"
+    }),
+    body: { status: "paid" },
+    verifyCheckoutSessionStatus: async ({ sessionId }) => {
+      verifyCalls.push(sessionId);
+      return { paid: true, status: "complete", paymentStatus: "paid" };
+    }
+  });
+
+  await harness.route.handleJobDepositStatusRequest({ method: "POST" }, {}, { jobId: "job-deposit-1" });
+  const response = harness.getResponse();
+
+  assert.deepEqual(verifyCalls, ["cs_test_paid_session"]);
+  assert.equal(response.status, 200);
+  assert.equal(response.body.deposit.status, "paid");
+  assert.equal(harness.getUpsertedJob().depositStatus, "paid");
+});
+
+test("deposit status helper surfaces a 502 when Stripe verification itself fails", async () => {
+  const harness = createRouteHarness({
+    job: buildApprovedJob({
+      depositStatus: "pending",
+      depositProvider: "stripe",
+      depositSessionId: "cs_test_error_session"
+    }),
+    body: { status: "paid" },
+    verifyCheckoutSessionStatus: async () => {
+      throw new Error("Stripe checkout session lookup failed (500)");
+    }
+  });
+
+  await harness.route.handleJobDepositStatusRequest({ method: "POST" }, {}, { jobId: "job-deposit-1" });
+  const response = harness.getResponse();
+  assert.equal(response.status, 502);
+  assert.match(response.body.error, /Stripe checkout session lookup failed/);
+  assert.equal(harness.getUpsertedJob(), null);
+});
+
+test("deposit status helper does not call Stripe verification for failed/canceled or simulated deposits", async () => {
+  const verifyCalls = [];
+  const verifyCheckoutSessionStatus = async ({ sessionId }) => {
+    verifyCalls.push(sessionId);
+    return { paid: true, status: "complete", paymentStatus: "paid" };
+  };
+
+  const failedOnStripe = createRouteHarness({
+    job: buildApprovedJob({
+      depositStatus: "pending",
+      depositProvider: "stripe",
+      depositSessionId: "cs_test_failed_session"
+    }),
+    body: { status: "failed" },
+    verifyCheckoutSessionStatus
+  });
+  await failedOnStripe.route.handleJobDepositStatusRequest({ method: "POST" }, {}, { jobId: "job-deposit-1" });
+  assert.equal(failedOnStripe.getResponse().status, 200);
+
+  const paidOnSimulated = createRouteHarness({
+    job: buildApprovedJob({
+      depositStatus: "pending",
+      depositProvider: "simulated",
+      depositSessionId: "sim_dep_job-deposit-1_1"
+    }),
+    body: { status: "paid" },
+    verifyCheckoutSessionStatus
+  });
+  await paidOnSimulated.route.handleJobDepositStatusRequest({ method: "POST" }, {}, { jobId: "job-deposit-1" });
+  assert.equal(paidOnSimulated.getResponse().status, 200);
+
+  assert.deepEqual(verifyCalls, []);
+});
+
+test("deposit status helper surfaces persistence failures instead of always responding 200", async () => {
+  const harness = createRouteHarness({
+    job: buildApprovedJob({
+      depositStatus: "pending",
+      depositProvider: "simulated",
+      depositSessionId: "sim_dep_job-deposit-1_1"
+    }),
+    body: { status: "failed" },
+    upsert: async () => ({
+      ok: false,
+      status: 409,
+      error: "Invalid status transition",
+      persistence: { persisted: true, degraded: false }
+    })
+  });
+
+  await harness.route.handleJobDepositStatusRequest({ method: "POST" }, {}, { jobId: "job-deposit-1" });
+  const response = harness.getResponse();
+  assert.equal(response.status, 409);
+  assert.equal(response.body.error, "Invalid status transition");
+});
+
 test("deposit status helper rejects auth, method, body, and status validation errors", async () => {
   const unauthorized = createRouteHarness({
     auth: { ok: false, status: 401, error: "Unauthorized" },
@@ -441,6 +576,62 @@ test("createDepositCheckoutSession uses Stripe fetch when secret key is present"
   assert.equal(calls[0].init.headers.Authorization, "Bearer sk_test_123");
 });
 
+test("createDepositCheckoutSession sends a real Stripe Idempotency-Key header", async () => {
+  const calls = [];
+  const explicitKey = await createDepositCheckoutSession({
+    job: buildApprovedJob(),
+    orgId: "org-demo",
+    amount: 50,
+    currency: "USD",
+    origin: "https://backend.tradeflow.test",
+    idempotencyKey: "explicit-key-123",
+    stripeSecretKey: "sk_test_123",
+    fetchImpl: async (url, init) => {
+      calls.push(init.headers["Idempotency-Key"]);
+      return {
+        ok: true,
+        async json() {
+          return { id: "cs_test_1", url: "https://checkout.stripe.com/c/pay/cs_test_1" };
+        }
+      };
+    }
+  });
+  assert.equal(explicitKey.sessionId, "cs_test_1");
+  assert.equal(calls[0], "explicit-key-123");
+
+  // Without an explicit key, two requests for the same job/amount/currency
+  // derive the same key (so an accidental retry dedupes at Stripe), while a
+  // different amount derives a different key.
+  const deriveKeyFor = async (amount) => {
+    let capturedKey = "";
+    await createDepositCheckoutSession({
+      job: buildApprovedJob(),
+      orgId: "org-demo",
+      amount,
+      currency: "USD",
+      origin: "https://backend.tradeflow.test",
+      stripeSecretKey: "sk_test_123",
+      fetchImpl: async (url, init) => {
+        capturedKey = init.headers["Idempotency-Key"];
+        return {
+          ok: true,
+          async json() {
+            return { id: "cs_test_2", url: "https://checkout.stripe.com/c/pay/cs_test_2" };
+          }
+        };
+      }
+    });
+    return capturedKey;
+  };
+
+  const keyA1 = await deriveKeyFor(50);
+  const keyA2 = await deriveKeyFor(50);
+  const keyB = await deriveKeyFor(75);
+  assert.ok(keyA1);
+  assert.equal(keyA1, keyA2);
+  assert.notEqual(keyA1, keyB);
+});
+
 test("createDepositCheckoutSession falls back to simulated checkout and rejects Stripe errors", async () => {
   const simulated = await createDepositCheckoutSession({
     job: buildApprovedJob(),
@@ -502,5 +693,59 @@ test("createDepositCheckoutSession falls back to simulated checkout and rejects 
       })
     }),
     /missing session url/
+  );
+});
+
+test("verifyStripeCheckoutSessionStatus reports paid only when Stripe confirms both status and payment_status", async () => {
+  const paid = await verifyStripeCheckoutSessionStatus({
+    sessionId: "cs_test_1",
+    stripeSecretKey: "sk_test_123",
+    fetchImpl: async (url, init) => {
+      assert.match(url, /checkout\/sessions\/cs_test_1$/);
+      assert.equal(init.headers.Authorization, "Bearer sk_test_123");
+      return {
+        ok: true,
+        async json() {
+          return { status: "complete", payment_status: "paid" };
+        }
+      };
+    }
+  });
+  assert.equal(paid.paid, true);
+
+  const stillOpen = await verifyStripeCheckoutSessionStatus({
+    sessionId: "cs_test_2",
+    stripeSecretKey: "sk_test_123",
+    fetchImpl: async () => ({
+      ok: true,
+      async json() {
+        return { status: "open", payment_status: "unpaid" };
+      }
+    })
+  });
+  assert.equal(stillOpen.paid, false);
+
+  const noSecret = await verifyStripeCheckoutSessionStatus({
+    sessionId: "cs_test_3",
+    stripeSecretKey: "",
+    fetchImpl: async () => {
+      throw new Error("fetch should not be called without a secret key");
+    }
+  });
+  assert.equal(noSecret.paid, false);
+
+  await assert.rejects(
+    () => verifyStripeCheckoutSessionStatus({
+      sessionId: "cs_test_4",
+      stripeSecretKey: "sk_test_123",
+      fetchImpl: async () => ({
+        ok: false,
+        status: 404,
+        async json() {
+          return { error: { message: "No such checkout session" } };
+        }
+      })
+    }),
+    /No such checkout session/
   );
 });

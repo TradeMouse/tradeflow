@@ -334,6 +334,11 @@ test("delivery pipeline sends email through Resend when configured", async () =>
   assert.equal(calls[0].init.method, "POST");
   assert.equal(calls[0].init.headers.Authorization, "Bearer re_abc123");
   assert.equal(calls[0].init.headers["Content-Type"], "application/json");
+  // Resend's API honors this header for real provider-side idempotency
+  // (unlike Twilio's Messages API, which has no equivalent) -- a retried
+  // send with the same key returns the original result instead of
+  // delivering a duplicate email.
+  assert.equal(calls[0].init.headers["Idempotency-Key"], "email-key-1");
   assert.equal(calls[0].init.headers["X-Tradeflow-Idempotency-Key"], "email-key-1");
 
   const body = JSON.parse(calls[0].init.body);

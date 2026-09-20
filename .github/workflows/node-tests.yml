@@ -21,9 +21,11 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          # Coverage thresholds are enforced here. Node 24's test-coverage
-          # report omits well-covered test files from the aggregate, which
-          # drops the gate below threshold on otherwise-passing suites.
+          # Coverage thresholds are enforced here (scripts/ci/run-test-coverage.mjs
+          # explicitly excludes tests/** from the aggregate, so this pin is no
+          # longer load-bearing for the gate's pass/fail outcome -- kept for now
+          # since no job in this workflow exercises Node 24, which is what
+          # production actually runs).
           node-version: '22'
           cache: npm
           cache-dependency-path: |

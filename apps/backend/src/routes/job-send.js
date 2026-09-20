@@ -1,5 +1,32 @@
 ﻿import { createHash } from "node:crypto";
 
+// The send flow is a read-check-send-write sequence (load the job, check the
+// attempt list, call the delivery provider, write the whole job back) with
+// no lock across the request. Two concurrent sends for the same job could
+// both pass the idempotency check, both reach the provider, and then race on
+// the final `upsert` -- last write wins, so one attempt's record (and the
+// sign-off token hash minted for it) is silently lost. This per-(org, job)
+// lock serializes the whole sequence so a second concurrent send always
+// observes the first send's already-recorded attempt instead of duplicating
+// it.
+const jobSendLocksByKey = new Map();
+
+function withJobSendLock(lockKey, task) {
+  const previousTail = jobSendLocksByKey.get(lockKey) || Promise.resolve();
+  const settled = previousTail.then(task, task);
+  const tail = settled.then(
+    () => undefined,
+    () => undefined
+  );
+  jobSendLocksByKey.set(lockKey, tail);
+  tail.finally(() => {
+    if (jobSendLocksByKey.get(lockKey) === tail) {
+      jobSendLocksByKey.delete(lockKey);
+    }
+  });
+  return settled;
+}
+
 export function createJobSendRouteSupport({
   authenticate,
   resolveRequestOrg,
@@ -68,6 +95,31 @@ export function createJobSendRouteSupport({
       return;
     }
 
+    const lockKey = `${orgResolution.orgId}::${jobId}`;
+    return withJobSendLock(lockKey, () =>
+      runLockedJobSendRequest({
+        request,
+        response,
+        jobId,
+        requestContext,
+        orgResolution,
+        payload,
+        message,
+        deliveryTargets
+      })
+    );
+  }
+
+  async function runLockedJobSendRequest({
+    request,
+    response,
+    jobId,
+    requestContext,
+    orgResolution,
+    payload,
+    message,
+    deliveryTargets
+  }) {
     const lookupResult = await getStore().findByOrgAndId(orgResolution.orgId, jobId);
     if (!lookupResult.job) {
       writeJson(response, 404, {
@@ -309,7 +361,13 @@ export function createJobSendRouteSupport({
       return;
     }
 
-    observability.recordSendCall({ success: attemptStatus === "sent", replayed: false });
+    // "pending_consent" is the correct, expected outcome for a first-contact SMS to an
+    // unconsented number, not a delivery failure -- counting it as a failure permanently
+    // depresses the send-success SLO on ordinary new-customer acquisition.
+    observability.recordSendCall({
+      success: attemptStatus === "sent" || attemptStatus === "pending_consent",
+      replayed: false
+    });
 
     const responseJob = {
       ...saveResult.job,
