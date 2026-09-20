@@ -1,4 +1,5 @@
 ﻿import { createHash } from "node:crypto";
+import { decodeRouteParam } from "../utils/route-params.js";
 
 // The send flow is a read-check-send-write sequence (load the job, check the
 // attempt list, call the delivery provider, write the whole job back) with
@@ -55,7 +56,7 @@ export function createJobSendRouteSupport({
     }
 
     return {
-      jobId: decodeURIComponent(match[1])
+      jobId: decodeRouteParam(match[1])
     };
   }
 

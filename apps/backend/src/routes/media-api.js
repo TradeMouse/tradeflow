@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { resolve, sep } from "node:path";
+import { decodeRouteParam } from "../utils/route-params.js";
 
 export function createMediaApiRouteSupport({
   authenticate,
@@ -25,8 +26,8 @@ export function createMediaApiRouteSupport({
       return null;
     }
 
-    const orgId = sanitizeOrgId(decodeURIComponent(match[1]));
-    const mediaFileName = sanitizeMediaFileName(decodeURIComponent(match[2]));
+    const orgId = sanitizeOrgId(decodeRouteParam(match[1]));
+    const mediaFileName = sanitizeMediaFileName(decodeRouteParam(match[2]));
     if (!orgId || !mediaFileName) {
       return null;
     }
@@ -200,7 +201,8 @@ export function createMediaApiRouteSupport({
 
     response.writeHead(200, {
       "Content-Type": mediaMimeTypeFromFileName(mediaFileName),
-      "Cache-Control": "private, max-age=86400"
+      "Cache-Control": "private, max-age=86400",
+      "X-Content-Type-Options": "nosniff"
     });
     response.end(content);
   }
@@ -262,6 +264,13 @@ export function createMediaApiRouteSupport({
       };
     }
 
+    if (!matchesMediaMagicBytes(content, mimeType)) {
+      return {
+        ok: false,
+        error: "Media upload content does not match the declared mimeType"
+      };
+    }
+
     const maxUploadSize = sanitizePositiveInteger(mediaUploadByteLimit) || 8_000_000;
     if (content.length > maxUploadSize) {
       return {
@@ -318,6 +327,40 @@ export function createMediaApiRouteSupport({
     }
 
     return mediaExtensionForMimeType(normalized) ? normalized : null;
+  }
+
+  function matchesMediaMagicBytes(content, mimeType) {
+    // MIME-only validation trusts a client-declared string; check the actual file
+    // signature too so an uploaded payload can't masquerade as a different image
+    // type than its bytes represent.
+    if (!Buffer.isBuffer(content)) {
+      return false;
+    }
+
+    switch (mimeType) {
+      case "image/jpeg":
+        return content.length >= 3 && content[0] === 0xff && content[1] === 0xd8 && content[2] === 0xff;
+      case "image/png":
+        return (
+          content.length >= 8
+          && content[0] === 0x89
+          && content[1] === 0x50
+          && content[2] === 0x4e
+          && content[3] === 0x47
+          && content[4] === 0x0d
+          && content[5] === 0x0a
+          && content[6] === 0x1a
+          && content[7] === 0x0a
+        );
+      case "image/webp":
+        return (
+          content.length >= 12
+          && content.toString("ascii", 0, 4) === "RIFF"
+          && content.toString("ascii", 8, 12) === "WEBP"
+        );
+      default:
+        return false;
+    }
   }
 
   function mediaExtensionForMimeType(mimeType) {

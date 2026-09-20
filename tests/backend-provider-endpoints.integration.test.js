@@ -12,6 +12,12 @@ import {
 } from "./helpers/encryption-test-helpers.js";
 import { makeBackendJob as makeJob, makeCustomerSignOff, makeWalUpsertEntry } from "./helpers/job-fixtures.js";
 
+// The media upload route validates file signatures against the declared mimeType
+// (magic-byte check), so fixtures need real-looking headers instead of arbitrary text.
+function buildFakeJpegBase64(text) {
+  return Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.from(text, "utf8")]).toString("base64");
+}
+
 function extractCustomerSignOffToken(signOffUrl) {
   return new URL(signOffUrl).searchParams.get("token");
 }
@@ -569,7 +575,7 @@ test("media upload endpoint persists media and returns backend reference URL", a
       method: "POST",
       headers: authHeaders(),
       body: JSON.stringify({
-        imageBase64: "aGVsbG8=",
+        imageBase64: buildFakeJpegBase64("hello"),
         mimeType: "image/jpeg",
         fileName: "capture.jpg",
         width: 640,
@@ -583,7 +589,7 @@ test("media upload endpoint persists media and returns backend reference URL", a
     assert.equal(uploadBody.media?.orgId, "org-demo");
     assert.equal(uploadBody.media?.mimeType, "image/jpeg");
     assert.equal(uploadBody.media?.fileName, "capture.jpg");
-    assert.equal(uploadBody.media?.bytes, 5);
+    assert.equal(uploadBody.media?.bytes, 8);
     assert.equal(uploadBody.media?.width, 640);
     assert.equal(uploadBody.media?.height, 480);
     assert.match(uploadBody.media?.url, /^http:\/\/127\.0\.0\.1:\d+\/api\/media\/org-demo\/[a-z0-9]+\.jpg$/i);
@@ -599,8 +605,62 @@ test("media upload endpoint persists media and returns backend reference URL", a
     });
     assert.equal(mediaResponse.status, 200);
     assert.equal(mediaResponse.headers.get("content-type"), "image/jpeg");
+    assert.equal(mediaResponse.headers.get("x-content-type-options"), "nosniff");
     const mediaBuffer = Buffer.from(await mediaResponse.arrayBuffer());
-    assert.equal(mediaBuffer.toString("utf8"), "hello");
+    assert.equal(mediaBuffer.subarray(3).toString("utf8"), "hello");
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("CORS preflight advertises DELETE alongside the other supported methods", async () => {
+  const backend = await startBackend();
+
+  try {
+    const response = await fetch(`${backend.baseUrl}/api/orgs/data`, {
+      method: "OPTIONS"
+    });
+    assert.equal(response.status, 204);
+    assert.equal(
+      response.headers.get("access-control-allow-methods"),
+      "GET, PUT, POST, DELETE, OPTIONS"
+    );
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("malformed percent-encoding in a path segment returns 400, not 500", async () => {
+  const backend = await startBackend();
+
+  try {
+    const jobLookup = await fetch(`${backend.baseUrl}/api/jobs/%ZZ`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(jobLookup.status, 400);
+    const jobLookupBody = await jobLookup.json();
+    assert.match(jobLookupBody.error, /malformed/i);
+
+    const jobSend = await fetch(`${backend.baseUrl}/api/jobs/%ZZ/send`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ channel: "sms", recipient: "+15550001111", message: "hi" })
+    });
+    assert.equal(jobSend.status, 400);
+
+    const jobDeposit = await fetch(`${backend.baseUrl}/api/jobs/%ZZ/deposit`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({})
+    });
+    assert.equal(jobDeposit.status, 400);
+
+    const mediaRead = await fetch(`${backend.baseUrl}/api/media/org-demo/%ZZ`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(mediaRead.status, 400);
   } finally {
     await backend.stop();
   }
@@ -616,7 +676,7 @@ test("org data purge endpoint clears current org jobs and media", async () => {
       method: "POST",
       headers: authHeaders(),
       body: JSON.stringify({
-        imageBase64: Buffer.from("purge me", "utf8").toString("base64"),
+        imageBase64: buildFakeJpegBase64("purge me"),
         mimeType: "image/jpeg",
         fileName: "purge.jpg",
         width: 320,
@@ -665,7 +725,7 @@ test("org data retention endpoint clears current org jobs and media", async () =
       method: "POST",
       headers: authHeaders(),
       body: JSON.stringify({
-        imageBase64: Buffer.from("retention me", "utf8").toString("base64"),
+        imageBase64: buildFakeJpegBase64("retention me"),
         mimeType: "image/jpeg",
         fileName: "retention.jpg",
         width: 320,

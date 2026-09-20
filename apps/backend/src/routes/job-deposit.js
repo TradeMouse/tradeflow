@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { decodeRouteParam } from "../utils/route-params.js";
 
 const DEPOSIT_STATUSES = new Set(["none", "pending", "paid", "failed", "canceled"]);
 const DEPOSIT_STATUS_TRANSITIONS = new Set([
@@ -31,7 +32,7 @@ export function createJobDepositRouteSupport({
     }
 
     return {
-      jobId: decodeURIComponent(match[1])
+      jobId: decodeRouteParam(match[1])
     };
   }
 
@@ -42,7 +43,7 @@ export function createJobDepositRouteSupport({
     }
 
     return {
-      jobId: decodeURIComponent(match[1])
+      jobId: decodeRouteParam(match[1])
     };
   }
 

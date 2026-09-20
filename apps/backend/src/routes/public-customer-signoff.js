@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { decodeRouteParam } from "../utils/route-params.js";
 
 export function createPublicCustomerSignOffSupport({
   getStore,
@@ -15,7 +16,7 @@ export function createPublicCustomerSignOffSupport({
     if (approveMatch) {
       return {
         action: "approve",
-        token: sanitizeString(decodeURIComponent(approveMatch[1]), 256) || ""
+        token: sanitizeString(decodeRouteParam(approveMatch[1]), 256) || ""
       };
     }
 
@@ -23,7 +24,7 @@ export function createPublicCustomerSignOffSupport({
     if (lookupMatch) {
       return {
         action: "lookup",
-        token: sanitizeString(decodeURIComponent(lookupMatch[1]), 256) || ""
+        token: sanitizeString(decodeRouteParam(lookupMatch[1]), 256) || ""
       };
     }
 
