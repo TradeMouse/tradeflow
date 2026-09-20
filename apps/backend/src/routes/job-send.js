@@ -28,6 +28,13 @@ function withJobSendLock(lockKey, task) {
   return settled;
 }
 
+// Caps how many delivery attempts are retained on a job record. Without a cap, a
+// chatty job's attempts array — and the full-record rewrite that goes with every
+// send — grows without bound. attemptNumber/attemptCount stay monotonic so the
+// audit story doesn't silently renumber; only the oldest raw attempt objects age
+// out of storage.
+const MAX_RETAINED_DELIVERY_ATTEMPTS = 20;
+
 export function createJobSendRouteSupport({
   authenticate,
   resolveRequestOrg,
@@ -210,7 +217,10 @@ export function createJobSendRouteSupport({
       const isSms = channel.toLowerCase() === "sms";
       const recipient = isSms ? toE164SmsPhoneNumber(rawRecipient) || rawRecipient : rawRecipient;
       const normalizedPhone = isSms ? normalizePhoneNumber(rawRecipient) : "";
-      const requiresSmsConsent = isSms && normalizedPhone && !approvedSmsRecipients.has(normalizedPhone);
+      // An SMS target with no extractable digits (e.g. a typo'd recipient) must not
+      // silently skip the consent gate just because normalizedPhone is falsy — it
+      // needs consent exactly like any other unapproved number, not a free pass.
+      const requiresSmsConsent = isSms && !(normalizedPhone && approvedSmsRecipients.has(normalizedPhone));
 
       return {
         target: isSms ? { ...target, channel, recipient } : target,
@@ -314,7 +324,7 @@ export function createJobSendRouteSupport({
       lastError: providerError,
       targetCount: deliveryTargets.length,
       targets: targetResults,
-      attempts: [...retainedAttempts, nextAttempt]
+      attempts: capRetainedDeliveryAttempts([...retainedAttempts, nextAttempt])
     };
     const nextCustomerSignOff = customerSignOffIssue
       ? publicCustomerSignOff.createCustomerSignOffRecord({
@@ -654,6 +664,14 @@ export function createJobSendRouteSupport({
       .map((item) => sanitizeString(item?.recipient, 512))
       .filter(Boolean)
       .join(", ");
+  }
+
+  function capRetainedDeliveryAttempts(attempts) {
+    if (!Array.isArray(attempts) || attempts.length <= MAX_RETAINED_DELIVERY_ATTEMPTS) {
+      return attempts;
+    }
+
+    return attempts.slice(attempts.length - MAX_RETAINED_DELIVERY_ATTEMPTS);
   }
 
   function buildTargetSendIdempotencyKey(baseIdempotencyKey, target) {

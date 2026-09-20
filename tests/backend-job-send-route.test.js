@@ -608,6 +608,40 @@ test("job send marks consent-only sms deliveries as pending consent", async () =
   assert.deepEqual(sendMetrics, [{ success: true, replayed: false }]);
 });
 
+test("job send still gates consent for an sms recipient with no extractable digits", async () => {
+  // Regression check: requiresSmsConsent used to be
+  // `isSms && normalizedPhone && !approved`, which is falsy (and therefore skips
+  // consent entirely) whenever normalizedPhone is "" — exactly what happens for a
+  // typo'd or garbage recipient string. The gate must require consent for any
+  // unapproved sms target, not just ones that happen to normalize to a phone.
+  const harness = createRouteHarness({
+    body: {
+      deliveries: [
+        { channel: "sms", recipient: "not-a-number" }
+      ],
+      message: "Estimate ready"
+    }
+  });
+
+  await harness.route.handleJobSendRequest(
+    harness.request,
+    {},
+    {
+      jobId: harness.job.id,
+      requestContext: {
+        requestId: "request-7c"
+      }
+    }
+  );
+
+  assert.equal(harness.response?.status, 200);
+  assert.equal(harness.response?.body?.delivery?.status, "pending_consent");
+  assert.equal(harness.response?.body?.delivery?.targets?.[0]?.status, "pending_consent");
+  assert.equal(harness.response?.body?.smsConsent?.status, "requested");
+  assert.equal(harness.sendCalls.length, 1);
+  assert.equal(harness.sendCalls[0]?.deliveryMode, "sms_consent_request");
+});
+
 test("job send supersedes pending_consent after the sms recipient is approved", async () => {
   const sendMetrics = [];
   const priorDelivery = {
@@ -926,4 +960,53 @@ test("job send serializes concurrent requests for the same job so no attempt is 
   // request).
   assert.deepEqual(attemptKeys, ["key-a", "key-b"]);
   assert.equal(finalJob.delivery.attempts.length, 2);
+});
+
+test("job send caps retained delivery attempts instead of growing the array without bound", async () => {
+  const priorAttempts = Array.from({ length: 20 }, (_, index) => ({
+    idempotencyKey: `prior-attempt-${index}`,
+    attemptNumber: index + 1,
+    status: "sent",
+    targets: []
+  }));
+  const harness = createRouteHarness({
+    // Use email (not sms) so consent gating never enters into it — this test is
+    // only about attempt-array capping.
+    body: {
+      deliveries: [{ channel: "email", recipient: "customer@example.com" }],
+      message: "Another update"
+    },
+    job: buildApprovedJob({
+      delivery: {
+        status: "sent",
+        attemptCount: priorAttempts.length,
+        firstAttemptAt: "2026-07-01T00:00:00.000Z",
+        attempts: priorAttempts
+      }
+    }),
+    headers: {
+      "idempotency-key": "the-21st-attempt"
+    }
+  });
+
+  await harness.route.handleJobSendRequest(
+    harness.request,
+    {},
+    {
+      jobId: harness.job.id,
+      requestContext: {
+        requestId: "request-11"
+      }
+    }
+  );
+
+  assert.equal(harness.response?.status, 200);
+  const delivery = harness.response?.body?.delivery;
+  // 20 prior attempts plus this new one is 21 — the oldest one drops off so
+  // storage doesn't grow without bound, but the running count/number stay
+  // monotonic so the audit trail's numbering doesn't appear to reset.
+  assert.equal(delivery?.attempts?.length, 20);
+  assert.equal(delivery?.attempts?.[0]?.idempotencyKey, "prior-attempt-1");
+  assert.equal(delivery?.attempts?.at(-1)?.idempotencyKey, "the-21st-attempt");
+  assert.equal(delivery?.attemptCount, 21);
 });
