@@ -122,7 +122,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node-version: ['20', '22']
+        # Production (apps/backend/Dockerfile) runs Node 24, but until this change
+        # no CI job exercised that version at all — only 20/22 were covered here,
+        # and quality-gates is deliberately pinned to 22 to avoid Node 24's
+        # test-coverage aggregation quirk (see the comment on that job). Smoke
+        # coverage on 24 at least gives a real signal on the runtime version that
+        # actually serves traffic.
+        node-version: ['20', '22', '24']
     steps:
       - name: Checkout
         uses: actions/checkout@v4

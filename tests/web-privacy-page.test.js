@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 const testDirectory = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(testDirectory, "..");
 const privacyHtml = readFileSync(path.join(repoRoot, "apps/web/privacy.html"), "utf8");
+const cnameHost = readFileSync(path.join(repoRoot, "apps/web/CNAME"), "utf8").trim();
 
 test("privacy policy page is structurally valid and includes the compliant SMS disclosures", () => {
   const doctypeMatches = privacyHtml.match(/<!doctype html>/gi) || [];
@@ -27,4 +28,19 @@ test("privacy policy page is structurally valid and includes the compliant SMS d
   assert.match(privacyHtml, /You can reply STOP to opt out or HELP for help\./);
   assert.match(privacyHtml, /href="\.\/sms-consent"/);
   assert.match(privacyHtml, /href="\.\/campaign-terms"/);
+});
+
+test("canonical/og:url tags on every published legal page point at the CNAME host, not GitHub Pages", () => {
+  const pages = ["privacy.html", "sms-consent.html", "campaign-terms.html", "data-retention.html"];
+
+  for (const page of pages) {
+    const html = readFileSync(path.join(repoRoot, "apps/web", page), "utf8");
+    const canonicalMatch = html.match(/<link rel="canonical" href="([^"]+)">/);
+    const ogUrlMatch = html.match(/<meta property="og:url" content="([^"]+)">/);
+
+    assert.ok(canonicalMatch, `${page} is missing a canonical link tag`);
+    assert.ok(ogUrlMatch, `${page} is missing an og:url meta tag`);
+    assert.equal(new URL(canonicalMatch[1]).host, cnameHost, `${page} canonical host should match CNAME`);
+    assert.equal(new URL(ogUrlMatch[1]).host, cnameHost, `${page} og:url host should match CNAME`);
+  }
 });

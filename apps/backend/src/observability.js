@@ -21,6 +21,12 @@ const KNOWN_ROUTE_PATTERNS = new Set([
   "/api/jobs/:id/deposit",
   "/api/jobs/:id/deposit/status",
   "/api/jobs/:id",
+  "/api/auth",
+  "/api/orgs/data",
+  "/api/customer-signoffs",
+  "/api/sms-consents",
+  "/signoff",
+  "/sms-consent",
   UNKNOWN_ROUTE_PATTERN
 ]);
 const SENSITIVE_LOG_FIELD_KEY_PATTERN = /(transcript|customer|message|auth|authorization|body|token|secret|password)/i;
@@ -49,6 +55,16 @@ const LOG_EVENT_FIELD_ALLOWLIST = Object.freeze({
     "route",
     "path",
     "orgId",
+    "statusCode",
+    "error"
+  ]),
+  http_client_error: Object.freeze([
+    "requestId",
+    "method",
+    "route",
+    "path",
+    "orgId",
+    "statusCode",
     "error"
   ]),
   provider_transcription_failed: Object.freeze([
@@ -322,6 +338,34 @@ export function inferRoutePattern(_method, pathname) {
 
   if (/^\/api\/jobs\/[^/]+$/i.test(normalizedPath)) {
     return "/api/jobs/:id";
+  }
+
+  // The public/unauthenticated surface (sign-off, SMS consent, auth, org purge)
+  // previously fell through to /_unknown entirely, making its latency/status
+  // invisible in /metrics and impossible to gate on. Group each family into one
+  // bucket rather than enumerating every alias and static-asset path.
+  if (/^\/api\/auth(\/|$)/i.test(normalizedPath)) {
+    return "/api/auth";
+  }
+
+  if (/^\/api\/orgs\/data(\/|$)/i.test(normalizedPath)) {
+    return "/api/orgs/data";
+  }
+
+  if (/^\/api\/(public\/)?customer-signoffs(\/|$)/i.test(normalizedPath)) {
+    return "/api/customer-signoffs";
+  }
+
+  if (/^\/api\/sms-consents(\/|$)/i.test(normalizedPath)) {
+    return "/api/sms-consents";
+  }
+
+  if (/^\/(signoff|customer-signoff)(\.html)?$/i.test(normalizedPath) || /^\/src\/signoff/i.test(normalizedPath)) {
+    return "/signoff";
+  }
+
+  if (/^\/sms-consent(\.html)?$/i.test(normalizedPath) || /^\/src\/sms-consent/i.test(normalizedPath)) {
+    return "/sms-consent";
   }
 
   return UNKNOWN_ROUTE_PATTERN;

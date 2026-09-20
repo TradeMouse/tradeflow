@@ -93,8 +93,8 @@ Data file defaults to:
 
 Storage modes:
 
-- `TRADEFLOW_BACKEND_STORAGE_MODE=snapshot` (default): writes full snapshots atomically (temp file + rename).
-- `TRADEFLOW_BACKEND_STORAGE_MODE=journal`: writes append-only WAL entries and checkpoints back into snapshot format during compaction.
+- `TRADEFLOW_BACKEND_STORAGE_MODE=snapshot` (default when the env var is unset): writes full snapshots atomically (temp file + rename).
+- `TRADEFLOW_BACKEND_STORAGE_MODE=journal`: writes append-only WAL entries and checkpoints back into snapshot format during compaction. `deploy/vps-caddy/.env.example` sets this explicitly, so the production deployment runs in `journal` mode, not the code default.
 - Journal mode bootstraps from the same snapshot file used by snapshot mode, then replays WAL entries on startup.
 - WAL file path is configurable via `TRADEFLOW_BACKEND_STORAGE_LOG_FILE` (default `${TRADEFLOW_BACKEND_DATA_FILE}.wal.jsonl`).
 - Compaction thresholds are configurable via `TRADEFLOW_BACKEND_STORAGE_COMPACTION_MAX_OPS` (default `500`) and `TRADEFLOW_BACKEND_STORAGE_COMPACTION_MAX_BYTES` (default `5242880`).
@@ -180,7 +180,7 @@ Strict-mode hardening (`TRADEFLOW_PROVIDER_STRICT_MODE=true`):
 URL safety policy (`TRADEFLOW_PROVIDER_URL_STRICT_MODE=true` default):
 
 - Remote provider URLs must use `https`.
-- Localhost `http` is allowed only when `TRADEFLOW_PROVIDER_ALLOW_LOCALHOST_HTTP=true` (default for local development).
+- Localhost `http` is allowed only when `TRADEFLOW_PROVIDER_ALLOW_LOCALHOST_HTTP=true` (the code defaults this to `false`; `apps/backend/.env.example` opts into `true` for local-development convenience).
 - URLs containing embedded credentials are rejected.
 - If `TRADEFLOW_PROVIDER_ALLOWED_HOSTS` is set, non-local provider hosts must match the allowlist.
 
@@ -292,7 +292,7 @@ See `docs/PHASE3_PROVIDER_SLO.md` for current SLO/error-budget policy.
 - `TRADEFLOW_OPENAI_TIMEOUT_MS` (optional)
 - `TRADEFLOW_PROVIDER_STRICT_MODE` (optional, default `false`; set `true` for fail-closed provider behavior in production-hardening rollouts)
 - `TRADEFLOW_PROVIDER_URL_STRICT_MODE` (optional, default `true`; set `false` only for controlled local debugging)
-- `TRADEFLOW_PROVIDER_ALLOW_LOCALHOST_HTTP` (optional, default `true`; set `false` outside local development)
+- `TRADEFLOW_PROVIDER_ALLOW_LOCALHOST_HTTP` (optional, default `false`; the shipped `.env.example` sets `true` for local-development convenience — set/leave `false` outside local development)
 - `TRADEFLOW_PROVIDER_ALLOWED_HOSTS` (optional allowlist of approved provider hosts; comma/space/newline separated)
 - `TRADEFLOW_DELIVERY_STRICT_MODE` (optional, default `false`; set `true` for fail-closed Twilio/Resend delivery behavior when provider configuration is missing)
 - `TRADEFLOW_SMS_TWILIO_ACCOUNT_SID` (Twilio account SID for SMS sends)

@@ -48,19 +48,31 @@ export function createProviderApiRouteSupport({
       return;
     }
 
+    // Check the rate limit before reading the request body: readJsonBody buffers up
+    // to the full body-size limit, so checking after the read means the limiter
+    // does nothing to protect against a payload flood. Record the rejection too —
+    // previously a 429 here was invisible in /metrics.
+    const providerStartedAt = observability.startTimer();
+    if (!providerRequestLimiter.allow({ orgId: orgResolution.orgId, capability: "transcription" })) {
+      observability.recordProviderCall({
+        capability: "transcription",
+        usedFallback: false,
+        success: false,
+        reason: sanitizeProviderMetricReason("provider_rate_limited"),
+        source: "rate_limiter",
+        durationMs: observability.elapsedMs(providerStartedAt)
+      });
+      writeJson(response, 429, {
+        error: "Provider transcription rate limit exceeded"
+      });
+      return;
+    }
+
     let payload;
     try {
       payload = await readJsonBody(request);
     } catch (error) {
       writeJson(response, 400, { error: error.message });
-      return;
-    }
-
-    const providerStartedAt = observability.startTimer();
-    if (!providerRequestLimiter.allow({ orgId: orgResolution.orgId, capability: "transcription" })) {
-      writeJson(response, 429, {
-        error: "Provider transcription rate limit exceeded"
-      });
       return;
     }
 
@@ -117,19 +129,29 @@ export function createProviderApiRouteSupport({
       return;
     }
 
+    // See the transcription handler above: check the limiter before buffering the
+    // body, and record a rejection so throttling shows up in /metrics.
+    const providerStartedAt = observability.startTimer();
+    if (!providerRequestLimiter.allow({ orgId: orgResolution.orgId, capability: "extraction" })) {
+      observability.recordProviderCall({
+        capability: "extraction",
+        usedFallback: false,
+        success: false,
+        reason: sanitizeProviderMetricReason("provider_rate_limited"),
+        source: "rate_limiter",
+        durationMs: observability.elapsedMs(providerStartedAt)
+      });
+      writeJson(response, 429, {
+        error: "Provider extraction rate limit exceeded"
+      });
+      return;
+    }
+
     let payload;
     try {
       payload = await readJsonBody(request);
     } catch (error) {
       writeJson(response, 400, { error: error.message });
-      return;
-    }
-
-    const providerStartedAt = observability.startTimer();
-    if (!providerRequestLimiter.allow({ orgId: orgResolution.orgId, capability: "extraction" })) {
-      writeJson(response, 429, {
-        error: "Provider extraction rate limit exceeded"
-      });
       return;
     }
 

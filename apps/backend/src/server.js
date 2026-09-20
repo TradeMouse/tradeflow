@@ -20,6 +20,7 @@ import { createPublicSmsConsentSupport } from "./routes/public-sms-consent.js";
 import { JournalBackedJobStore } from "./storage/journal-backed-job-store.js";
 import { FileBackedSmsConsentRegistry } from "./storage/file-backed-sms-consent-registry.js";
 import { clone } from "../../../packages/core/src/json.js";
+import { decodeRouteParam } from "./utils/route-params.js";
 import {
   authenticate,
   createSessionStore,
@@ -388,7 +389,7 @@ const server = createServer(async (request, response) => {
         persistenceStrictMode,
         persistence: readiness.persistence,
         providerReadiness,
-        deliveryReadiness
+        deliveryReadiness: redactDeliveryReadinessForPublicHealth(deliveryReadiness)
       });
       return;
     }
@@ -403,7 +404,7 @@ const server = createServer(async (request, response) => {
         persistenceStrictMode,
         persistence: getStore().getPersistenceSnapshot(),
         providerReadiness,
-        deliveryReadiness
+        deliveryReadiness: redactDeliveryReadinessForPublicHealth(deliveryReadiness)
       });
       return;
     }
@@ -825,19 +826,25 @@ const server = createServer(async (request, response) => {
 
     writeJson(response, 404, { error: "Not found" });
   } catch (error) {
-    observability.log("error", "http_unhandled_error", {
+    const isClientError = Number.isInteger(error?.statusCode) && error.statusCode >= 400 && error.statusCode < 500;
+    const statusCode = isClientError ? error.statusCode : 500;
+
+    observability.log(isClientError ? "warn" : "error", isClientError ? "http_client_error" : "http_unhandled_error", {
       requestId: requestContext.requestId,
       method: requestContext.method,
       route,
       path: requestContext.path,
       orgId: requestContext.orgId,
+      statusCode,
       error: sanitizeString(error?.message, 240) || "unknown"
     });
 
-    writeJson(response, 500, {
-      error: "Internal server error",
-      detail: sanitizeString(error?.message, 240) || "unknown"
-    });
+    writeJson(response, statusCode, isClientError
+      ? { error: sanitizeString(error?.message, 240) || "Bad request" }
+      : {
+          error: "Internal server error",
+          detail: sanitizeString(error?.message, 240) || "unknown"
+        });
   } finally {
     observability.recordHttpRequest({
       requestContext,
@@ -1368,7 +1375,7 @@ function parseJobId(pathname) {
   if (!match) {
     return null;
   }
-  return decodeURIComponent(match[1]);
+  return decodeRouteParam(match[1]);
 }
 
 function readPort(value) {
@@ -2553,13 +2560,38 @@ async function quarantineCorruptStoreFile(filePath) {
   }
 }
 
+function redactDeliveryReadinessForPublicHealth(deliveryReadiness) {
+  // /health and /health/ready are unauthenticated. Naming exactly which secret env
+  // vars are unset (e.g. TRADEFLOW_EMAIL_RESEND_API_KEY) hands an anonymous caller a
+  // configuration map of the deployment — replace the names with a count.
+  if (!deliveryReadiness || typeof deliveryReadiness !== "object") {
+    return deliveryReadiness;
+  }
+
+  const redactChannel = (channel) => {
+    if (!channel || typeof channel !== "object") {
+      return channel;
+    }
+
+    const missingCount = Array.isArray(channel.missing) ? channel.missing.length : 0;
+    const { missing, ...rest } = channel;
+    return { ...rest, missingCount };
+  };
+
+  return {
+    ...deliveryReadiness,
+    sms: redactChannel(deliveryReadiness.sms),
+    email: redactChannel(deliveryReadiness.email)
+  };
+}
+
 function setCorsHeaders(response, pathname = "") {
   if (pathname === "/metrics") {
     return;
   }
 
   response.setHeader("Access-Control-Allow-Origin", "*");
-  response.setHeader("Access-Control-Allow-Methods", "GET, PUT, POST, OPTIONS");
+  response.setHeader("Access-Control-Allow-Methods", "GET, PUT, POST, DELETE, OPTIONS");
   response.setHeader(
     "Access-Control-Allow-Headers",
     "Content-Type, Authorization, x-tradeflow-org, Idempotency-Key, x-request-id, x-correlation-id, x-tradeflow-request-id, x-tradeflow-client-request-id"

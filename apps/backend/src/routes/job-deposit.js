@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { decodeRouteParam } from "../utils/route-params.js";
 
 const DEPOSIT_STATUSES = new Set(["none", "pending", "paid", "failed", "canceled"]);
 const DEPOSIT_STATUS_TRANSITIONS = new Set([
@@ -31,7 +32,7 @@ export function createJobDepositRouteSupport({
     }
 
     return {
-      jobId: decodeURIComponent(match[1])
+      jobId: decodeRouteParam(match[1])
     };
   }
 
@@ -42,7 +43,7 @@ export function createJobDepositRouteSupport({
     }
 
     return {
-      jobId: decodeURIComponent(match[1])
+      jobId: decodeRouteParam(match[1])
     };
   }
 
@@ -152,9 +153,13 @@ export function createJobDepositRouteSupport({
     };
 
     const upsertResult = await getStore().upsert(orgResolution.orgId, nextJob);
-    if (!upsertResult?.ok && upsertResult?.job == null) {
-      writeJson(response, 503, {
-        error: "Failed to persist deposit metadata",
+    if (!upsertResult?.ok) {
+      // The store returns a real status/error for validation rejections (422
+      // invalid payload, 409 status-transition conflict) as well as genuine
+      // persistence failures (503) — surface whichever one actually happened
+      // instead of flattening every failure into a misleading 503.
+      writeJson(response, upsertResult?.status || 503, {
+        error: upsertResult?.error || "Failed to persist deposit metadata",
         persistence: upsertResult?.persistence
       });
       return;

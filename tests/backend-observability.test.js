@@ -11,6 +11,27 @@ test("inferRoutePattern preserves known routes and bounds unknown routes", () =>
   assert.equal(inferRoutePattern("GET", "/unrecognized/path/value"), "/_unknown");
 });
 
+test("inferRoutePattern groups the public/auth surface instead of collapsing it to /_unknown", () => {
+  assert.equal(inferRoutePattern("POST", "/api/auth/sign-in"), "/api/auth");
+  assert.equal(inferRoutePattern("POST", "/api/auth/session/refresh"), "/api/auth");
+  assert.equal(inferRoutePattern("DELETE", "/api/orgs/data"), "/api/orgs/data");
+  assert.equal(inferRoutePattern("POST", "/api/orgs/data/retention"), "/api/orgs/data");
+  assert.equal(inferRoutePattern("GET", "/api/customer-signoffs"), "/api/customer-signoffs");
+  assert.equal(inferRoutePattern("POST", "/api/customer-signoffs/approve"), "/api/customer-signoffs");
+  assert.equal(inferRoutePattern("GET", "/api/public/customer-signoffs/tok123"), "/api/customer-signoffs");
+  assert.equal(inferRoutePattern("POST", "/api/public/customer-signoffs/tok123/approve"), "/api/customer-signoffs");
+  assert.equal(inferRoutePattern("GET", "/api/sms-consents"), "/api/sms-consents");
+  assert.equal(inferRoutePattern("GET", "/api/sms-consents/public"), "/api/sms-consents");
+  assert.equal(inferRoutePattern("POST", "/api/sms-consents/approve"), "/api/sms-consents");
+  assert.equal(inferRoutePattern("GET", "/signoff"), "/signoff");
+  assert.equal(inferRoutePattern("GET", "/signoff.html"), "/signoff");
+  assert.equal(inferRoutePattern("GET", "/customer-signoff"), "/signoff");
+  assert.equal(inferRoutePattern("GET", "/src/signoff.js"), "/signoff");
+  assert.equal(inferRoutePattern("GET", "/sms-consent"), "/sms-consent");
+  assert.equal(inferRoutePattern("GET", "/sms-consent.html"), "/sms-consent");
+  assert.equal(inferRoutePattern("GET", "/src/sms-consent.css"), "/sms-consent");
+});
+
 test("http metrics cardinality stays bounded for repeated unknown paths", () => {
   const observability = createBackendObservability({
     emitLog: () => {}
