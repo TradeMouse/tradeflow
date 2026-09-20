@@ -2402,6 +2402,51 @@ test("provider endpoints enforce per-org request rate limits", async () => {
     assert.equal(third.status, 429);
     const thirdBody = await third.json();
     assert.match(thirdBody.error, /rate limit exceeded/i);
+
+    // A rate-limited request must still be visible in /metrics — previously the
+    // 429 short-circuit skipped recordProviderCall entirely.
+    const metricsResponse = await fetch(`${backend.baseUrl}/metrics`, {
+      headers: authHeaders()
+    });
+    const metricsBody = await metricsResponse.json();
+    assert.equal(metricsBody.metrics?.provider?.transcription?.total, 3);
+    assert.equal(metricsBody.metrics?.provider?.transcription?.failure, 1);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("provider rate limiting rejects before the request body is buffered", async () => {
+  const backend = await startBackend({
+    envOverrides: {
+      TRADEFLOW_PROVIDER_RATE_LIMIT_REQUESTS: "1",
+      TRADEFLOW_PROVIDER_RATE_LIMIT_WINDOW_MS: "60000",
+      TRADEFLOW_REQUEST_BODY_LIMIT_BYTES: "100000"
+    }
+  });
+
+  try {
+    const first = await fetch(`${backend.baseUrl}/api/providers/transcribe`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ transcript: "first attempt" })
+    });
+    assert.equal(first.status, 200);
+
+    // This body exceeds the configured body-size limit. If the limiter check ran
+    // after readJsonBody (the previous behavior), this request would fail with
+    // "Request body too large" instead of the rate-limit rejection it should hit
+    // first — proving the limiter now runs before the body is buffered.
+    const oversizedTranscript = "x".repeat(200_000);
+    const second = await fetch(`${backend.baseUrl}/api/providers/transcribe`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ transcript: oversizedTranscript })
+    });
+
+    assert.equal(second.status, 429);
+    const body = await second.json();
+    assert.match(body.error, /rate limit exceeded/i);
   } finally {
     await backend.stop();
   }
