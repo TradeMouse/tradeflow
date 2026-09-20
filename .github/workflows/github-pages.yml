@@ -6,6 +6,10 @@ on:
       - main
   workflow_dispatch:
 
+concurrency:
+  group: github-pages-deploy
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -21,6 +25,53 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      # Previously this workflow had no dependency on the test workflow at
+      # all: a push to main published the static site at the same time
+      # "Node CI" started, so a red build (e.g. a failing web test) could
+      # still publish. This step blocks on the same commit's Node CI run
+      # reaching a successful conclusion before publishing.
+      - name: Wait for Node CI to pass on this commit
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const sha = context.sha;
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const workflowFileName = "node-tests.yml";
+            const maxAttempts = 60;
+            const delayMs = 30000;
+
+            for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+              const runsResponse = await github.rest.actions.listWorkflowRuns({
+                owner,
+                repo,
+                workflow_id: workflowFileName,
+                head_sha: sha,
+                per_page: 5
+              });
+              const run = runsResponse.data.workflow_runs[0];
+
+              if (run) {
+                if (run.status === "completed") {
+                  if (run.conclusion === "success") {
+                    core.info(`Node CI succeeded for ${sha} (run ${run.id}).`);
+                    return;
+                  }
+                  core.setFailed(
+                    `Node CI did not succeed for ${sha} (run ${run.id}, conclusion: ${run.conclusion}). Blocking publish.`
+                  );
+                  return;
+                }
+                core.info(`Node CI run ${run.id} for ${sha} is ${run.status}; waiting...`);
+              } else {
+                core.info(`No Node CI run found yet for ${sha}; waiting...`);
+              }
+
+              await new Promise((resolve) => setTimeout(resolve, delayMs));
+            }
+
+            core.setFailed(`Timed out waiting for Node CI to complete for ${sha}.`);
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v4
