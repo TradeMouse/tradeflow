@@ -135,9 +135,11 @@ export function createPublicSmsConsentSupport({
   }
 
   function isSmsConsentExpired(smsConsent, nowMs = Date.now()) {
+    // Fail closed: a missing or unparseable expiresAt must never be treated as
+    // "never expires" — that would let a malformed record stay valid forever.
     const expiryTime = Date.parse(sanitizeString(smsConsent?.expiresAt, 64) || "");
     if (!Number.isFinite(expiryTime)) {
-      return false;
+      return true;
     }
 
     return nowMs >= expiryTime;

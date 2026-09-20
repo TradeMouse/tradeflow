@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FileBackedSmsConsentRegistry } from "../apps/backend/src/storage/file-backed-sms-consent-registry.js";
@@ -79,4 +79,50 @@ test("sms consent registry lists only approved records for the requested org", a
 
   const otherListResult = await registry.listByOrg("org-other");
   assert.equal(otherListResult.approvals.length, 0);
+});
+
+test("registry approvals default to a real future expiresAt instead of an empty string", async () => {
+  const tempDir = await mkdtemp(join(tmpdir(), "tradeflow-sms-registry-test-"));
+  const registry = new FileBackedSmsConsentRegistry({
+    filePath: join(tempDir, "sms-consents.json")
+  });
+
+  try {
+    const result = await registry.upsertApproval("org-demo", {
+      tokenHash: "hash-without-expiry",
+      requestedPhone: "5550001111",
+      approvedByName: "Customer"
+      // Deliberately no expiresAt — matches what the public opt-in write path
+      // (server.js handlePublicSmsConsentPublicRequest) sends today.
+    });
+
+    assert.equal(result.ok, true);
+    assert.notEqual(result.approval.expiresAt, "");
+    assert.ok(Number.isFinite(Date.parse(result.approval.expiresAt)));
+    assert.ok(Date.parse(result.approval.expiresAt) > Date.now());
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("registry approvals preserve an explicitly provided expiresAt", async () => {
+  const tempDir = await mkdtemp(join(tmpdir(), "tradeflow-sms-registry-test-"));
+  const registry = new FileBackedSmsConsentRegistry({
+    filePath: join(tempDir, "sms-consents.json")
+  });
+  const explicitExpiresAt = new Date(Date.now() + 3_600_000).toISOString();
+
+  try {
+    const result = await registry.upsertApproval("org-demo", {
+      tokenHash: "hash-with-expiry",
+      requestedPhone: "5550002222",
+      approvedByName: "Customer",
+      expiresAt: explicitExpiresAt
+    });
+
+    assert.equal(result.ok, true);
+    assert.equal(result.approval.expiresAt, explicitExpiresAt);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
 });

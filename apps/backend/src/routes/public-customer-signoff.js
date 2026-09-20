@@ -53,7 +53,20 @@ export function createPublicCustomerSignOffSupport({
   }
 
   function buildCustomerSignOffPageUrl({ requestOrigin, token }) {
-    const baseUrl = customerSignOffPageBaseUrl || `${sanitizeString(requestOrigin, 2_000) || "http://localhost"}/signoff`;
+    const fallbackBase = `${sanitizeString(requestOrigin, 2_000) || "http://localhost"}/signoff`;
+    const configuredBase = customerSignOffPageBaseUrl || fallbackBase;
+
+    try {
+      return resolveCustomerSignOffPageUrl(configuredBase, { requestOrigin, token });
+    } catch {
+      // A malformed TRADEFLOW_CUSTOMER_SIGNOFF_PAGE_BASE_URL must not turn every send
+      // into a 500 — fall back to an origin-derived URL the way the sms-consent
+      // page builder already does.
+      return resolveCustomerSignOffPageUrl(fallbackBase, { requestOrigin, token });
+    }
+  }
+
+  function resolveCustomerSignOffPageUrl(baseUrl, { requestOrigin, token }) {
     const resolved = new URL(baseUrl);
     resolved.searchParams.set("token", token);
     if (!resolved.searchParams.has("api")) {
@@ -180,9 +193,11 @@ export function createPublicCustomerSignOffSupport({
   }
 
   function isCustomerSignOffExpired(customerSignOff, nowMs = Date.now()) {
+    // Fail closed: a missing or unparseable expiresAt must never be treated as
+    // "never expires" — that would let a malformed record stay valid forever.
     const expiryTime = Date.parse(sanitizeString(customerSignOff?.expiresAt, 64) || "");
     if (!Number.isFinite(expiryTime)) {
-      return false;
+      return true;
     }
 
     return nowMs >= expiryTime;
@@ -199,7 +214,8 @@ export function createPublicCustomerSignOffSupport({
     }
 
     const now = new Date().toISOString();
-    const viewedCustomerSignOff = customerSignOff.status === "approved" || customerSignOff.viewedAt
+    const alreadyViewed = customerSignOff.status === "approved" || Boolean(customerSignOff.viewedAt);
+    const viewedCustomerSignOff = alreadyViewed
       ? customerSignOff
       : {
           ...customerSignOff,
@@ -207,18 +223,31 @@ export function createPublicCustomerSignOffSupport({
           viewedAt: now,
           updatedAt: now
         };
+    let jobForEstimate = lookupResult.job;
+
+    if (!alreadyViewed) {
+      // "Did the customer open the link" is otherwise computed and thrown away on
+      // every lookup — persist the first view so it's actually observable later.
+      const saveResult = await getStore().upsert(lookupResult.orgId, {
+        ...lookupResult.job,
+        customerSignOff: viewedCustomerSignOff
+      });
+      if (saveResult.ok && saveResult.job) {
+        jobForEstimate = saveResult.job;
+      }
+    }
 
     if (isCustomerSignOffExpired(viewedCustomerSignOff) && viewedCustomerSignOff.status !== "approved") {
       writeJson(response, 410, {
         error: "Customer sign-off link expired",
-        estimate: buildPublicCustomerEstimate(lookupResult.job),
+        estimate: buildPublicCustomerEstimate(jobForEstimate),
         customerSignOff: buildPublicCustomerSignOffView(viewedCustomerSignOff)
       });
       return;
     }
 
     writeJson(response, 200, {
-      estimate: buildPublicCustomerEstimate(lookupResult.job),
+      estimate: buildPublicCustomerEstimate(jobForEstimate),
       customerSignOff: buildPublicCustomerSignOffView(viewedCustomerSignOff)
     });
   }
@@ -277,9 +306,18 @@ export function createPublicCustomerSignOffSupport({
       note: approvalNote,
       updatedAt: now
     };
+    // A contractor may move the job into an operational status (scheduled, in
+    // progress, ...) before the customer gets around to clicking the link. Only
+    // force the customer_signed_off status transition from "approved" — the state
+    // that transition is actually defined for — and otherwise just record the
+    // approval fields without fighting the job's already-advanced status. This
+    // avoids a spurious 409 on a legitimate customer approval.
+    const nextStatus = lookupResult.job.status === "approved"
+      ? "customer_signed_off"
+      : lookupResult.job.status;
     const saveResult = await getStore().upsert(lookupResult.orgId, {
       ...lookupResult.job,
-      status: "customer_signed_off",
+      status: nextStatus,
       customerSignOff: nextCustomerSignOff
     });
 

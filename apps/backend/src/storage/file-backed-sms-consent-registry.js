@@ -7,6 +7,11 @@ const DEFAULT_PERSISTENCE = Object.freeze({
   reason: "initial_state"
 });
 
+// Matches the default SMS-consent token TTL used when issuing a consent link, so an
+// approval that never received an explicit expiresAt still ages out instead of
+// staying valid forever (see server.js's smsConsentTokenTtlMs default).
+const DEFAULT_APPROVAL_TTL_MS = 604_800_000;
+
 export class FileBackedSmsConsentRegistry {
   #filePath;
   #writeQueue = Promise.resolve();
@@ -270,6 +275,10 @@ function normalizeApprovalRecord(orgId, rawRecord) {
 
   const approvedAt = sanitizeString(rawRecord?.approvedAt, 64) || new Date().toISOString();
   const updatedAt = sanitizeString(rawRecord?.updatedAt, 64) || approvedAt;
+  const explicitExpiresAt = sanitizeString(rawRecord?.expiresAt, 64) || "";
+  const defaultExpiresAt = Number.isFinite(Date.parse(approvedAt))
+    ? new Date(Date.parse(approvedAt) + DEFAULT_APPROVAL_TTL_MS).toISOString()
+    : new Date(Date.now() + DEFAULT_APPROVAL_TTL_MS).toISOString();
 
   return {
     tokenHash,
@@ -277,7 +286,7 @@ function normalizeApprovalRecord(orgId, rawRecord) {
     status: "approved",
     issuedAt: sanitizeString(rawRecord?.issuedAt, 64) || approvedAt,
     requestedAt: sanitizeString(rawRecord?.requestedAt, 64) || sanitizeString(rawRecord?.issuedAt, 64) || approvedAt,
-    expiresAt: sanitizeString(rawRecord?.expiresAt, 64) || "",
+    expiresAt: explicitExpiresAt || defaultExpiresAt,
     approvedAt,
     approvedByName: sanitizeString(rawRecord?.approvedByName, 128) || "Customer",
     approvalNote: sanitizeString(rawRecord?.approvalNote, 2_000) || sanitizeString(rawRecord?.note, 2_000) || "",
