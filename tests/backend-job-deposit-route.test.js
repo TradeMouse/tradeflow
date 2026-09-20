@@ -287,6 +287,24 @@ test("deposit route returns 503 when deposit metadata cannot be persisted", asyn
   assert.match(harness.getResponse().body.error, /persist/i);
 });
 
+test("deposit route surfaces the store's real status/error instead of flattening every upsert rejection to 503", async () => {
+  // Regression check: the store returns a real status (422 invalid payload, 409
+  // status-transition conflict) for validation rejections too, not just genuine
+  // persistence failures. The route used to always report those as a misleading
+  // "503 Failed to persist deposit metadata".
+  const harness = createRouteHarness({
+    upsert: async () => ({
+      ok: false,
+      status: 409,
+      error: "Invalid status transition: approved -> draft",
+      persistence: { persisted: true, degraded: false }
+    })
+  });
+  await harness.route.handleJobDepositRequest({ method: "POST" }, {}, { jobId: "job-deposit-1" });
+  assert.equal(harness.getResponse().status, 409);
+  assert.match(harness.getResponse().body.error, /invalid status transition/i);
+});
+
 test("deposit route accepts customer_signed_off jobs and custom checkout sessions", async () => {
   const harness = createRouteHarness({
     job: buildApprovedJob({ status: "customer_signed_off" }),
