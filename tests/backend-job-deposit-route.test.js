@@ -576,6 +576,62 @@ test("createDepositCheckoutSession uses Stripe fetch when secret key is present"
   assert.equal(calls[0].init.headers.Authorization, "Bearer sk_test_123");
 });
 
+test("createDepositCheckoutSession sends a real Stripe Idempotency-Key header", async () => {
+  const calls = [];
+  const explicitKey = await createDepositCheckoutSession({
+    job: buildApprovedJob(),
+    orgId: "org-demo",
+    amount: 50,
+    currency: "USD",
+    origin: "https://backend.tradeflow.test",
+    idempotencyKey: "explicit-key-123",
+    stripeSecretKey: "sk_test_123",
+    fetchImpl: async (url, init) => {
+      calls.push(init.headers["Idempotency-Key"]);
+      return {
+        ok: true,
+        async json() {
+          return { id: "cs_test_1", url: "https://checkout.stripe.com/c/pay/cs_test_1" };
+        }
+      };
+    }
+  });
+  assert.equal(explicitKey.sessionId, "cs_test_1");
+  assert.equal(calls[0], "explicit-key-123");
+
+  // Without an explicit key, two requests for the same job/amount/currency
+  // derive the same key (so an accidental retry dedupes at Stripe), while a
+  // different amount derives a different key.
+  const deriveKeyFor = async (amount) => {
+    let capturedKey = "";
+    await createDepositCheckoutSession({
+      job: buildApprovedJob(),
+      orgId: "org-demo",
+      amount,
+      currency: "USD",
+      origin: "https://backend.tradeflow.test",
+      stripeSecretKey: "sk_test_123",
+      fetchImpl: async (url, init) => {
+        capturedKey = init.headers["Idempotency-Key"];
+        return {
+          ok: true,
+          async json() {
+            return { id: "cs_test_2", url: "https://checkout.stripe.com/c/pay/cs_test_2" };
+          }
+        };
+      }
+    });
+    return capturedKey;
+  };
+
+  const keyA1 = await deriveKeyFor(50);
+  const keyA2 = await deriveKeyFor(50);
+  const keyB = await deriveKeyFor(75);
+  assert.ok(keyA1);
+  assert.equal(keyA1, keyA2);
+  assert.notEqual(keyA1, keyB);
+});
+
 test("createDepositCheckoutSession falls back to simulated checkout and rejects Stripe errors", async () => {
   const simulated = await createDepositCheckoutSession({
     job: buildApprovedJob(),

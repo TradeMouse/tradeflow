@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 const DEPOSIT_STATUSES = new Set(["none", "pending", "paid", "failed", "canceled"]);
 const DEPOSIT_STATUS_TRANSITIONS = new Set([
   "pending->paid",
@@ -353,6 +355,7 @@ export async function createDepositCheckoutSession({
   amount,
   currency,
   origin,
+  idempotencyKey = "",
   stripeSecretKey = process.env.TRADEFLOW_STRIPE_SECRET_KEY || "",
   stripeApiBaseUrl = process.env.TRADEFLOW_STRIPE_API_BASE_URL || "https://api.stripe.com/v1",
   successUrl = process.env.TRADEFLOW_DEPOSIT_SUCCESS_URL || "",
@@ -396,11 +399,22 @@ export async function createDepositCheckoutSession({
     `Deposit for ${sanitizeText(job.customer?.name, 128) || "job"}`
   );
 
+  // Stripe's Checkout Sessions API supports real, provider-side idempotency
+  // (unlike Twilio's Messages API, which has none): a retried request with
+  // the same key returns the original session instead of creating a
+  // duplicate one. Without an explicit key from the caller, derive a stable
+  // one from the job/amount/currency so an accidental double-submit (retry,
+  // double-tap) for the same deposit request doesn't open two checkout
+  // sessions.
+  const resolvedIdempotencyKey = sanitizeText(idempotencyKey, 256)
+    || buildDepositIdempotencyKey({ jobId: job?.id, amount, currency });
+
   const response = await fetchImpl(`${String(stripeApiBaseUrl).replace(/\/$/, "")}/checkout/sessions`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${key}`,
-      "Content-Type": "application/x-www-form-urlencoded"
+      "Content-Type": "application/x-www-form-urlencoded",
+      "Idempotency-Key": resolvedIdempotencyKey
     },
     body
   });
@@ -466,6 +480,13 @@ export async function verifyStripeCheckoutSessionStatus({
     status,
     paymentStatus
   };
+}
+
+function buildDepositIdempotencyKey({ jobId, amount, currency }) {
+  return createHash("sha256")
+    .update(`deposit|${sanitizeText(jobId, 128) || ""}|${amount}|${sanitizeText(currency, 8) || ""}`, "utf8")
+    .digest("hex")
+    .slice(0, 48);
 }
 
 function createSimulatedCheckoutSession({
