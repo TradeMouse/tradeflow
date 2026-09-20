@@ -389,7 +389,7 @@ const server = createServer(async (request, response) => {
         persistenceStrictMode,
         persistence: readiness.persistence,
         providerReadiness,
-        deliveryReadiness
+        deliveryReadiness: redactDeliveryReadinessForPublicHealth(deliveryReadiness)
       });
       return;
     }
@@ -404,7 +404,7 @@ const server = createServer(async (request, response) => {
         persistenceStrictMode,
         persistence: getStore().getPersistenceSnapshot(),
         providerReadiness,
-        deliveryReadiness
+        deliveryReadiness: redactDeliveryReadinessForPublicHealth(deliveryReadiness)
       });
       return;
     }
@@ -2558,6 +2558,31 @@ async function quarantineCorruptStoreFile(filePath) {
   } catch {
     return false;
   }
+}
+
+function redactDeliveryReadinessForPublicHealth(deliveryReadiness) {
+  // /health and /health/ready are unauthenticated. Naming exactly which secret env
+  // vars are unset (e.g. TRADEFLOW_EMAIL_RESEND_API_KEY) hands an anonymous caller a
+  // configuration map of the deployment — replace the names with a count.
+  if (!deliveryReadiness || typeof deliveryReadiness !== "object") {
+    return deliveryReadiness;
+  }
+
+  const redactChannel = (channel) => {
+    if (!channel || typeof channel !== "object") {
+      return channel;
+    }
+
+    const missingCount = Array.isArray(channel.missing) ? channel.missing.length : 0;
+    const { missing, ...rest } = channel;
+    return { ...rest, missingCount };
+  };
+
+  return {
+    ...deliveryReadiness,
+    sms: redactChannel(deliveryReadiness.sms),
+    email: redactChannel(deliveryReadiness.email)
+  };
 }
 
 function setCorsHeaders(response, pathname = "") {

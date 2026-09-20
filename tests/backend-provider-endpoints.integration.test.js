@@ -2177,6 +2177,34 @@ test("/health includes provider readiness metadata", async () => {
   }
 });
 
+test("/health and /health/ready redact which delivery secrets are missing from anonymous callers", async () => {
+  const backend = await startBackend({
+    envOverrides: {
+      TRADEFLOW_EMAIL_RESEND_API_KEY: "",
+      TRADEFLOW_EMAIL_RESEND_FROM_ADDRESS: ""
+    }
+  });
+
+  try {
+    const healthResponse = await fetch(`${backend.baseUrl}/health`);
+    assert.equal(healthResponse.status, 200);
+    const healthBody = await healthResponse.json();
+
+    assert.equal(healthBody.deliveryReadiness?.email?.configured, false);
+    assert.equal(Object.hasOwn(healthBody.deliveryReadiness?.email || {}, "missing"), false);
+    assert.equal(healthBody.deliveryReadiness?.email?.missingCount, 2);
+    assert.equal(Object.hasOwn(healthBody.deliveryReadiness?.sms || {}, "missing"), false);
+    assert.equal(typeof healthBody.deliveryReadiness?.sms?.missingCount, "number");
+
+    const readyResponse = await fetch(`${backend.baseUrl}/health/ready`);
+    const readyBody = await readyResponse.json();
+    assert.equal(Object.hasOwn(readyBody.deliveryReadiness?.email || {}, "missing"), false);
+    assert.equal(readyBody.deliveryReadiness?.email?.missingCount, 2);
+  } finally {
+    await backend.stop();
+  }
+});
+
 test("provider transcription endpoint returns transcript fallback when provider is unavailable", async () => {
   const backend = await startBackend();
 
