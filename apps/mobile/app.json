@@ -6,6 +6,7 @@
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "splash": {
+      "image": "./assets/tradeflow-icon-512.png",
       "resizeMode": "contain",
       "backgroundColor": "#0f172a"
     },

@@ -30,7 +30,6 @@ This folder now contains a practical Expo + React Native baseline wired to exist
 ## Not implemented yet (intentional)
 
 - Authentication UX beyond direct token entry
-- Offline-first queueing for mobile writes
 - Full device E2E automation and store-submission evidence capture
 
 ## Security hardening continuation (post T-231 kickoff)
