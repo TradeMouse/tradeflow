@@ -4,8 +4,6 @@ apps/mobile/.env.local
 apps/mobile/.env.*.local
 apps/mobile/credentials/
 .env
-app.json
-!app.json
 apps/backend/data/
 tmp/
 node_modules/
@@ -28,4 +26,3 @@ ToDo.md
 .cursor/
 .continue
 mcpServers
-.gitignore
