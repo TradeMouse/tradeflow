@@ -74,7 +74,7 @@ jobs:
             core.setFailed(`Timed out waiting for Node CI to complete for ${sha}.`);
 
       - name: Configure GitHub Pages
-        uses: actions/configure-pages@v4
+        uses: actions/configure-pages@v6
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v4
