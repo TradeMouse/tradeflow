@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,6 +19,13 @@ import { createPublicCustomerSignOffSupport } from "./routes/public-customer-sig
 import { createPublicSmsConsentSupport } from "./routes/public-sms-consent.js";
 import { JournalBackedJobStore } from "./storage/journal-backed-job-store.js";
 import { FileBackedSmsConsentRegistry } from "./storage/file-backed-sms-consent-registry.js";
+import {
+  buildDecryptionKeys,
+  decryptSensitiveFieldValue,
+  encryptSensitiveFieldValue,
+  readEncryptionKey,
+  readEncryptionKeyRing
+} from "./crypto/sensitive-field-codec.js";
 import { clone } from "../../../packages/core/src/json.js";
 import { decodeRouteParam } from "./utils/route-params.js";
 import {
@@ -144,8 +151,6 @@ const SERVER_OWNED_JOB_FIELDS = Object.freeze([
   "depositRequestedAt",
   "depositUpdatedAt"
 ]);
-const ENCRYPTED_VALUE_PREFIX = "enc_v1:";
-const REDACTED_SENSITIVE_VALUE = "";
 const ALLOWED_STATUS = new Set([...STATUS_SEQUENCE, ...OPERATIONAL_STATUSES]);
 const requestBodyLimit = readRequestBodyLimit(process.env.TRADEFLOW_REQUEST_BODY_LIMIT_BYTES);
 const mediaUploadByteLimit = readMediaUploadLimit(process.env.TRADEFLOW_BACKEND_MEDIA_MAX_UPLOAD_BYTES);
@@ -242,7 +247,9 @@ const observability = createBackendObservability({
   logLevel: process.env.TRADEFLOW_BACKEND_LOG_LEVEL || process.env.TRADEFLOW_LOG_LEVEL || "info"
 });
 const smsConsentRegistry = new FileBackedSmsConsentRegistry({
-  filePath: smsConsentRegistryFile
+  filePath: smsConsentRegistryFile,
+  encryptionKey,
+  decryptionKeys
 });
 const providerRoutes = createProviderApiRouteSupport({
   authenticate,
@@ -1464,66 +1471,6 @@ function readStorageCompactionLimit(value, fallback, { min, max }) {
   return rounded;
 }
 
-function readEncryptionKey(value) {
-  if (typeof value !== "string") {
-    return null;
-  }
-
-  const normalized = value.trim();
-  if (!normalized) {
-    return null;
-  }
-
-  return createHash("sha256").update(normalized, "utf8").digest();
-}
-
-function readEncryptionKeyRing(value) {
-  if (typeof value !== "string") {
-    return [];
-  }
-
-  const tokens = value.split(/[,\n;\r]+/).map((token) => token.trim()).filter(Boolean);
-  const keys = [];
-
-  for (const token of tokens) {
-    const key = readEncryptionKey(token);
-    if (key) {
-      keys.push(key);
-    }
-  }
-
-  return keys;
-}
-
-function buildDecryptionKeys({ primaryKey, keyRing }) {
-  if (!primaryKey) {
-    return [];
-  }
-
-  const keys = [primaryKey];
-  const fingerprints = new Set([primaryKey.toString("hex")]);
-
-  if (!Array.isArray(keyRing)) {
-    return keys;
-  }
-
-  for (const key of keyRing) {
-    if (!Buffer.isBuffer(key)) {
-      continue;
-    }
-
-    const fingerprint = key.toString("hex");
-    if (fingerprints.has(fingerprint)) {
-      continue;
-    }
-
-    fingerprints.add(fingerprint);
-    keys.push(key);
-  }
-
-  return keys;
-}
-
 function readTranscriptPersistenceMode(value) {
   if (typeof value !== "string") {
     return "scrubbed";
@@ -1633,116 +1580,6 @@ function serializeRecordForPersistence(record, encryptionKey) {
     job,
     updatedAt: sanitizeString(record?.updatedAt, 64) || ""
   };
-}
-
-function encryptSensitiveFieldValue(value, encryptionKey, { aad } = {}) {
-  if (typeof value !== "string" || value.length === 0) {
-    return value;
-  }
-  if (!encryptionKey) {
-    return value;
-  }
-
-  const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", encryptionKey, iv);
-  if (Buffer.isBuffer(aad) && aad.length > 0) {
-    cipher.setAAD(aad);
-  }
-  const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
-  const authTag = cipher.getAuthTag();
-  const payload = Buffer.concat([iv, authTag, encrypted]).toString("base64");
-  return `${ENCRYPTED_VALUE_PREFIX}${payload}`;
-}
-
-function decryptSensitiveFieldValue(value, { encryptionKey, decryptionKeys, aad }) {
-  if (typeof value !== "string" || value.length === 0) {
-    return {
-      value,
-      needsEncryptionRewrite: false,
-      encryptedSourceValue: null
-    };
-  }
-
-  if (!value.startsWith(ENCRYPTED_VALUE_PREFIX)) {
-    return {
-      value,
-      needsEncryptionRewrite: Boolean(encryptionKey && value.length > 0),
-      encryptedSourceValue: null
-    };
-  }
-
-  const keys = Array.isArray(decryptionKeys) ? decryptionKeys : [];
-  if (keys.length === 0) {
-    return {
-      value: REDACTED_SENSITIVE_VALUE,
-      needsEncryptionRewrite: false,
-      encryptedSourceValue: value
-    };
-  }
-
-  const encoded = value.slice(ENCRYPTED_VALUE_PREFIX.length);
-  const payload = Buffer.from(encoded, "base64");
-  if (payload.length < 29) {
-    return {
-      value: REDACTED_SENSITIVE_VALUE,
-      needsEncryptionRewrite: false,
-      encryptedSourceValue: value
-    };
-  }
-
-  const iv = payload.subarray(0, 12);
-  const authTag = payload.subarray(12, 28);
-  const encrypted = payload.subarray(28);
-
-  for (const key of keys) {
-    try {
-      const decrypted = tryDecryptSensitiveFieldPayload({
-        key,
-        iv,
-        authTag,
-        encrypted,
-        aad
-      });
-      const usedLegacyDecryption = decrypted === null;
-      const resolved = decrypted ?? tryDecryptSensitiveFieldPayload({
-        key,
-        iv,
-        authTag,
-        encrypted
-      });
-      if (resolved === null) {
-        continue;
-      }
-
-      const decryptedWithPrimary = Boolean(encryptionKey && Buffer.isBuffer(key) && key.equals(encryptionKey));
-      return {
-        value: resolved,
-        needsEncryptionRewrite: Boolean(encryptionKey && (!decryptedWithPrimary || usedLegacyDecryption)),
-        encryptedSourceValue: null
-      };
-    } catch {
-      // Continue trying remaining keys.
-    }
-  }
-
-  return {
-    value: REDACTED_SENSITIVE_VALUE,
-    needsEncryptionRewrite: false,
-    encryptedSourceValue: value
-  };
-}
-
-function tryDecryptSensitiveFieldPayload({ key, iv, authTag, encrypted, aad }) {
-  try {
-    const decipher = createDecipheriv("aes-256-gcm", key, iv);
-    if (Buffer.isBuffer(aad) && aad.length > 0) {
-      decipher.setAAD(aad);
-    }
-    decipher.setAuthTag(authTag);
-    return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8");
-  } catch {
-    return null;
-  }
 }
 
 function buildSensitiveFieldAad({ orgId, jobId, fieldPath }) {

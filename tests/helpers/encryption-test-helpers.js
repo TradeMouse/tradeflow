@@ -14,6 +14,13 @@ export function buildSensitiveFieldAadForTest({ orgId = "", jobId = "", fieldPat
   return Buffer.from(`${orgId}\u0000${jobId}\u0000${fieldPath}`, "utf8");
 }
 
+// Same AAD-binding shape as the job store's AAD, but keyed by the SMS
+// consent registry's own record identity (orgId + tokenHash) instead of
+// (orgId + jobId). Kept as a distinct helper for readability at call sites.
+export function buildConsentFieldAadForTest({ orgId = "", tokenHash = "", fieldPath = "" } = {}) {
+  return Buffer.from(`${orgId}\u0000${tokenHash}\u0000${fieldPath}`, "utf8");
+}
+
 export function encryptSensitiveFieldForTest(value, secret, { aad } = {}) {
   if (typeof value !== "string" || value.length === 0) {
     return value;
