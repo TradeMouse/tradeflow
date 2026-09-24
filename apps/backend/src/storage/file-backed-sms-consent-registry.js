@@ -1,11 +1,22 @@
 import { mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import { decryptSensitiveFieldValue, encryptSensitiveFieldValue } from "../crypto/sensitive-field-codec.js";
 
 const DEFAULT_PERSISTENCE = Object.freeze({
   attempted: false,
   persisted: true,
   reason: "initial_state"
 });
+
+// This registry carries the same category of PII as the job store's
+// `customer.phone`/`customer.address` fields (Backend H9), so it uses the
+// exact same AES-256-GCM field-level encryption-at-rest codec
+// (`../crypto/sensitive-field-codec.js`), keyed by the same
+// `TRADEFLOW_BACKEND_ENCRYPTION_KEY`/`_KEY_RING` env vars as the job store.
+// `tokenHash` and `orgId` stay in plaintext: they're not PII (the token
+// itself is never stored, only its hash) and are needed unencrypted for
+// indexing and to build the AAD binding below.
+const CONSENT_SENSITIVE_FIELDS = Object.freeze(["requestedPhone", "approvedByName", "note", "approvalNote"]);
 
 // Matches the default SMS-consent token TTL used when issuing a consent link, so an
 // approval that never received an explicit expiresAt still ages out instead of
@@ -14,25 +25,29 @@ const DEFAULT_APPROVAL_TTL_MS = 604_800_000;
 
 export class FileBackedSmsConsentRegistry {
   #filePath;
+  #encryptionKey;
+  #decryptionKeys;
   #writeQueue = Promise.resolve();
   #records = new Map();
   #loaded = false;
   #loadPromise = null;
   #lastPersistence = createPersistenceStatus(DEFAULT_PERSISTENCE);
 
-  constructor({ filePath } = {}) {
+  constructor({ filePath, encryptionKey, decryptionKeys } = {}) {
     this.#filePath = filePath;
+    this.#encryptionKey = encryptionKey || null;
+    this.#decryptionKeys = Array.isArray(decryptionKeys) ? decryptionKeys : [];
   }
 
   async listByOrg(orgId) {
     await this.#ensureLoaded();
 
     const approvals = [];
-    for (const record of this.#records.values()) {
-      if (record.orgId !== orgId || record.status !== "approved") {
+    for (const entry of this.#records.values()) {
+      if (entry.data.orgId !== orgId || entry.data.status !== "approved") {
         continue;
       }
-      approvals.push(clone(record));
+      approvals.push(clone(entry.data));
     }
 
     approvals.sort((left, right) => {
@@ -53,9 +68,9 @@ export class FileBackedSmsConsentRegistry {
   async findByTokenHash(tokenHash) {
     await this.#ensureLoaded();
 
-    const record = this.#records.get(buildRecordKey(tokenHash));
+    const entry = this.#records.get(buildRecordKey(tokenHash));
     return {
-      approval: record ? clone(record) : null,
+      approval: entry ? clone(entry.data) : null,
       persistence: clone(this.#lastPersistence)
     };
   }
@@ -73,7 +88,7 @@ export class FileBackedSmsConsentRegistry {
       };
     }
 
-    this.#records.set(buildRecordKey(normalizedRecord.tokenHash), normalizedRecord);
+    this.#records.set(buildRecordKey(normalizedRecord.tokenHash), { data: normalizedRecord, encryptedFallback: null });
     const persistence = await this.#persist(this.#records);
 
     return {
@@ -97,7 +112,7 @@ export class FileBackedSmsConsentRegistry {
       };
     }
 
-    this.#records.set(buildRecordKey(normalizedRecord.tokenHash), normalizedRecord);
+    this.#records.set(buildRecordKey(normalizedRecord.tokenHash), { data: normalizedRecord, encryptedFallback: null });
     const persistence = await this.#persist(this.#records);
 
     return {
@@ -123,13 +138,13 @@ export class FileBackedSmsConsentRegistry {
 
     let deletedCount = 0;
     const candidateRecords = new Map();
-    for (const [key, record] of this.#records.entries()) {
-      if (record.orgId === normalizedOrgId) {
+    for (const [key, entry] of this.#records.entries()) {
+      if (entry.data.orgId === normalizedOrgId) {
         deletedCount += 1;
         continue;
       }
 
-      candidateRecords.set(key, record);
+      candidateRecords.set(key, entry);
     }
 
     if (deletedCount === 0) {
@@ -191,14 +206,34 @@ export class FileBackedSmsConsentRegistry {
       }
 
       const records = new Map();
+      let needsEncryptionRewrite = false;
       const entries = Array.isArray(parsed.consents) ? parsed.consents : [];
-      for (const entry of entries) {
-        const normalized = normalizePersistedRecord(entry);
-        if (!normalized) {
+      for (const rawEntry of entries) {
+        if (!rawEntry || typeof rawEntry !== "object") {
           continue;
         }
 
-        records.set(buildRecordKey(normalized.tokenHash), normalized);
+        const orgId = sanitizeString(rawEntry.orgId, 128) || "";
+        const tokenHash = sanitizeString(rawEntry.tokenHash, 128) || "";
+        const decrypted = decryptConsentRecordFields(rawEntry, {
+          orgId,
+          tokenHash,
+          encryptionKey: this.#encryptionKey,
+          decryptionKeys: this.#decryptionKeys
+        });
+
+        const normalized = normalizePersistedRecord(decrypted.entry);
+        if (!normalized) {
+          continue;
+        }
+        if (decrypted.needsEncryptionRewrite) {
+          needsEncryptionRewrite = true;
+        }
+
+        records.set(buildRecordKey(normalized.tokenHash), {
+          data: normalized,
+          encryptedFallback: decrypted.encryptedFallback
+        });
       }
 
       this.#records = records;
@@ -207,6 +242,10 @@ export class FileBackedSmsConsentRegistry {
         persisted: true,
         reason: "durable"
       });
+
+      if (needsEncryptionRewrite) {
+        await this.#persist(this.#records);
+      }
     } catch (error) {
       if (error && typeof error === "object" && error.code === "ENOENT") {
         this.#records = new Map();
@@ -234,7 +273,9 @@ export class FileBackedSmsConsentRegistry {
   async #persist(sourceRecords) {
     const payload = {
       version: 1,
-      consents: Array.from(sourceRecords.values(), (record) => clone(record))
+      consents: Array.from(sourceRecords.values(), (entry) =>
+        serializeConsentRecordForPersistence(entry, this.#encryptionKey)
+      )
     };
 
     this.#writeQueue = this.#writeQueue.then(async () => {
@@ -260,7 +301,80 @@ export class FileBackedSmsConsentRegistry {
   }
 }
 
-function normalizeApprovalRecord(orgId, rawRecord) {
+function decryptConsentRecordFields(rawEntry, { orgId, tokenHash, encryptionKey, decryptionKeys }) {
+  const decryptedEntry = { ...rawEntry };
+  const encryptedFallback = {};
+  let needsEncryptionRewrite = false;
+
+  for (const fieldPath of CONSENT_SENSITIVE_FIELDS) {
+    const currentValue = rawEntry[fieldPath];
+    if (typeof currentValue !== "string") {
+      continue;
+    }
+
+    const decrypted = decryptSensitiveFieldValue(currentValue, {
+      encryptionKey,
+      decryptionKeys,
+      aad: buildConsentFieldAad({ orgId, tokenHash, fieldPath })
+    });
+    decryptedEntry[fieldPath] = decrypted.value;
+
+    if (decrypted.encryptedSourceValue) {
+      encryptedFallback[fieldPath] = decrypted.encryptedSourceValue;
+    }
+    if (decrypted.needsEncryptionRewrite) {
+      needsEncryptionRewrite = true;
+    }
+  }
+
+  return {
+    entry: decryptedEntry,
+    encryptedFallback: Object.keys(encryptedFallback).length > 0 ? encryptedFallback : null,
+    needsEncryptionRewrite
+  };
+}
+
+function serializeConsentRecordForPersistence(recordEntry, encryptionKey) {
+  const data = recordEntry?.data && typeof recordEntry.data === "object" ? { ...recordEntry.data } : {};
+  const encryptedFallback = recordEntry?.encryptedFallback && typeof recordEntry.encryptedFallback === "object"
+    ? recordEntry.encryptedFallback
+    : null;
+  const orgId = sanitizeString(data.orgId, 128) || "";
+  const tokenHash = sanitizeString(data.tokenHash, 128) || "";
+
+  for (const fieldPath of CONSENT_SENSITIVE_FIELDS) {
+    // A preserved fallback means the last load couldn't decrypt this field
+    // (missing/wrong key), so the normalized value may just be a validation
+    // default (e.g. approvedByName's "Customer" fallback) rather than real
+    // data. Always write the original ciphertext back untouched in that
+    // case -- checking this before looking at the current value avoids
+    // quietly replacing undecryptable ciphertext with a placeholder default.
+    if (encryptedFallback && typeof encryptedFallback[fieldPath] === "string") {
+      data[fieldPath] = encryptedFallback[fieldPath];
+      continue;
+    }
+
+    const currentValue = data[fieldPath];
+    if (typeof currentValue !== "string") {
+      continue;
+    }
+
+    data[fieldPath] = encryptSensitiveFieldValue(currentValue, encryptionKey, {
+      aad: buildConsentFieldAad({ orgId, tokenHash, fieldPath })
+    });
+  }
+
+  return data;
+}
+
+function buildConsentFieldAad({ orgId, tokenHash, fieldPath }) {
+  const normalizedOrgId = sanitizeString(orgId, 128) || "";
+  const normalizedTokenHash = sanitizeString(tokenHash, 128) || "";
+  const normalizedFieldPath = sanitizeString(fieldPath, 128) || "";
+  return Buffer.from(`${normalizedOrgId}\u0000${normalizedTokenHash}\u0000${normalizedFieldPath}`, "utf8");
+}
+
+function normalizeApprovalRecord(orgId, rawRecord, { requireRequestedPhone = true } = {}) {
   const normalizedOrgId = sanitizeString(orgId, 128) || "";
   const tokenHash = sanitizeString(rawRecord?.tokenHash, 128);
   const requestedPhone = normalizePhoneNumber(
@@ -269,7 +383,7 @@ function normalizeApprovalRecord(orgId, rawRecord) {
     || sanitizeString(rawRecord?.phone, 128)
   );
 
-  if (!normalizedOrgId || !tokenHash || !requestedPhone) {
+  if (!normalizedOrgId || !tokenHash || (requireRequestedPhone && !requestedPhone)) {
     return null;
   }
 
@@ -312,7 +426,12 @@ function normalizePersistedRecord(entry) {
 
   const status = sanitizeString(entry.status, 64) || "requested";
   if (status === "approved") {
-    return normalizeApprovalRecord(orgId, entry);
+    // A previously-valid approval loaded from disk must not disappear just
+    // because its phone number is currently undecryptable (wrong/missing
+    // key): the ciphertext is preserved via `encryptedFallback` and the
+    // record keeps its status/expiry, matching the job store's
+    // redact-but-preserve behavior at the record level, not only per-field.
+    return normalizeApprovalRecord(orgId, entry, { requireRequestedPhone: false });
   }
 
   return normalizeIssueRecord(orgId, entry);
