@@ -66,7 +66,14 @@ export async function startBackend({
     stderr += String(chunk);
   });
 
-  await waitForHealth(baseUrl);
+  try {
+    await waitForHealth(baseUrl, { child, getLogs: () => ({ stdout, stderr }) });
+  } catch (error) {
+    if (!child.killed) {
+      child.kill();
+    }
+    throw error;
+  }
 
   return {
     baseUrl,
@@ -134,8 +141,15 @@ async function allocateFreePort() {
   });
 }
 
-async function waitForHealth(baseUrl) {
+async function waitForHealth(baseUrl, { child, getLogs } = {}) {
   for (let i = 0; i < 80; i += 1) {
+    if (child && child.exitCode !== null) {
+      throw new Error(
+        `Backend process exited early (code ${child.exitCode}) before becoming healthy at ${baseUrl}.\n` +
+        formatCapturedLogs(getLogs)
+      );
+    }
+
     try {
       const response = await fetch(`${baseUrl}/health`);
       if (response.ok) {
@@ -148,7 +162,12 @@ async function waitForHealth(baseUrl) {
     await wait(50);
   }
 
-  throw new Error(`Timed out waiting for backend at ${baseUrl}`);
+  throw new Error(`Timed out waiting for backend at ${baseUrl}.\n${formatCapturedLogs(getLogs)}`);
+}
+
+function formatCapturedLogs(getLogs) {
+  const { stdout, stderr } = typeof getLogs === "function" ? getLogs() : {};
+  return `stdout:\n${stdout || "<empty>"}\nstderr:\n${stderr || "<empty>"}`;
 }
 
 export function wait(ms) {
