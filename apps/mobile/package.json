@@ -17,7 +17,7 @@
     "runtime:preflight": "node ./scripts/runtime-preflight.mjs"
   },
   "dependencies": {
-    "@sentry/react-native": "7.0.1",
+    "@sentry/react-native": "8.27.0",
     "@expo/metro-runtime": "~56.0.13",
     "@react-native-async-storage/async-storage": "2.2.0",
     "expo": "~56.0.8",
