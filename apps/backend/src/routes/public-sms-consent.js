@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { sanitizeString } from "../sanitize-string.js";
 
 export function createPublicSmsConsentSupport({
   smsConsentTokenTtlMs,
@@ -163,17 +164,4 @@ export function createPublicSmsConsentSupport({
     hashSmsConsentToken,
     isSmsConsentExpired
   };
-}
-
-function sanitizeString(value, maxLength) {
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-    return trimmed.slice(0, maxLength);
-  }
-
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return String(value).slice(0, maxLength);
-  }
-
-  return null;
 }

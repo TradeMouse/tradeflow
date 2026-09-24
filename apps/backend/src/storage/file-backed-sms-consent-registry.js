@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { decryptSensitiveFieldValue, encryptSensitiveFieldValue } from "../crypto/sensitive-field-codec.js";
+import { sanitizeString } from "../sanitize-string.js";
 
 const DEFAULT_PERSISTENCE = Object.freeze({
   attempted: false,
@@ -543,19 +544,6 @@ function isStoreSnapshot(value) {
 
 function buildTemporaryStorePath(filePath) {
   return `${filePath}.tmp-${process.pid}-${Date.now()}`;
-}
-
-function sanitizeString(value, maxLength) {
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-    return trimmed.slice(0, maxLength);
-  }
-
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return String(value).slice(0, maxLength);
-  }
-
-  return null;
 }
 
 async function quarantineCorruptStoreFile(filePath) {

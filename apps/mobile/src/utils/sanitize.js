@@ -1,3 +1,7 @@
+/**
+ * Mobile sanitizeString — fallback-on-non-string / blank contract.
+ * Named sibling: packages/core `stringOrFallback`.
+ */
 export function sanitizeString(value, fallback = "") {
   if (typeof value !== "string") {
     return fallback;
