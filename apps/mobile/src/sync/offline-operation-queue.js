@@ -910,7 +910,17 @@ function toTimestampMs(value) {
     return parsed;
   }
 
-  return Date.now();
+  // Fall back to the epoch, not "now". This value feeds normalizeOperation()
+  // on every load (queuedAt/nextAttemptAt), which in turn feeds
+  // pruneOperationsForRetention()'s TTL check. Falling back to Date.now()
+  // made a corrupted/unparseable stored timestamp look freshly-queued on
+  // every single rehydrate - permanently immune to TTL pruning, since
+  // "queued right now" never ages past the cutoff. Treating an unparseable
+  // timestamp as maximally old instead makes it eligible for cleanup on the
+  // very next retention pass (and, for a corrupted nextAttemptAt, also reads
+  // as immediately due - a safe outcome, since the alternative is silently
+  // discarding real queued work).
+  return 0;
 }
 
 function cloneValue(value) {

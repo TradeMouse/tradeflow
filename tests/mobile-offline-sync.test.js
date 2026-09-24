@@ -217,6 +217,66 @@ test("offline queue prunes expired operations using TTL controls", async () => {
   assert.equal(rehydrated.conflictCount, 0);
 });
 
+test("offline queue does not let a corrupted queuedAt make an operation permanently TTL-immune (M17)", async () => {
+  // Regression test for a nit deferred from PR #51: "a corrupted timestamp
+  // makes a queued op permanently TTL-immune." toTimestampMs() fell back to
+  // Date.now() whenever it couldn't parse a stored value. That fallback runs
+  // on every load (normalizeOperation calls it on queuedAt), so a queuedAt
+  // that got corrupted on disk (a partial write, manual tampering, a future
+  // storage-schema bug) didn't just lose its original enqueue time - it
+  // looked freshly-queued forever, on every single rehydrate, which means
+  // pruneOperationsForRetention's TTL check (queuedAtMs < cutoffMs) could
+  // never fire for it. The operation would sit in the queue forever, past
+  // any TTL, past the max-operation cap eventually pushing out real work.
+  const storage = createMemoryStorage();
+  const storageKey = "sync-test-corrupted-queued-at";
+  let clock = Date.parse("2026-05-24T00:15:00.000Z");
+
+  const queueA = createOfflineOperationQueue({
+    storage,
+    storageKey,
+    now: () => clock,
+    baseBackoffMs: 1000,
+    maxBackoffMs: 8000,
+    operationTtlMs: 60_000
+  });
+  await queueA.enqueueSave(createJob("job-corrupted-timestamp"));
+
+  // Simulate on-disk corruption of just the timestamp field, as could
+  // happen from a partial write or a future schema change - the rest of the
+  // record is intact.
+  const raw = await storage.getItem(storageKey);
+  const parsed = JSON.parse(raw);
+  parsed.operations[0].queuedAt = "not-a-valid-timestamp";
+  await storage.setItem(storageKey, JSON.stringify(parsed));
+
+  // Advance well past the TTL and rehydrate repeatedly, simulating the app
+  // being reopened many times over many days.
+  for (let i = 0; i < 5; i += 1) {
+    clock += 60_001;
+    const queue = createOfflineOperationQueue({
+      storage,
+      storageKey,
+      now: () => clock,
+      baseBackoffMs: 1000,
+      maxBackoffMs: 8000,
+      operationTtlMs: 60_000
+    });
+    await queue.hydrate();
+  }
+
+  const finalQueue = createOfflineOperationQueue({
+    storage,
+    storageKey,
+    now: () => clock,
+    baseBackoffMs: 1000,
+    maxBackoffMs: 8000,
+    operationTtlMs: 60_000
+  });
+  const finalSnapshot = await finalQueue.hydrate();
+  assert.equal(finalSnapshot.totalCount, 0, "operation with a corrupted queuedAt must eventually be pruned by TTL, not persist forever");
+});
+
 test("offline queue enforces max-operation cap and preserves FIFO order for retained items", async () => {
   const storage = createMemoryStorage();
   let clock = Date.parse("2026-05-24T00:11:00.000Z");
