@@ -1,43 +1,26 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createServer as createNetServer } from "node:net";
-
-async function allocateFreePort() {
-  return new Promise((resolve, reject) => {
-    const socket = createNetServer();
-    socket.unref();
-    socket.on("error", reject);
-    socket.listen(0, "127.0.0.1", () => {
-      const address = socket.address();
-      const port = typeof address === "object" && address ? address.port : 0;
-      socket.close((error) => {
-        if (error) {
-          reject(error);
-          return;
-        }
-        if (!port) {
-          reject(new Error("Could not allocate free port."));
-          return;
-        }
-        resolve(port);
-      });
-    });
-  });
-}
+import { reserveListeningPort } from "./helpers/reserved-port.js";
 
 function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function startDemoServer() {
-  const port = await allocateFreePort();
+  const reserved = await reserveListeningPort();
+  const port = reserved.port;
   const baseUrl = `http://127.0.0.1:${port}`;
   const child = spawn(process.execPath, ["apps/web/server.mjs"], {
     cwd: process.cwd(),
-    env: { ...process.env, PORT: String(port) },
-    stdio: ["ignore", "pipe", "pipe"]
+    env: {
+      ...process.env,
+      PORT: String(port),
+      TRADEFLOW_WEB_LISTEN_FD: "3"
+    },
+    stdio: ["ignore", "pipe", "pipe", reserved.handle]
   });
+  await reserved.release();
 
   let stdout = "";
   let stderr = "";
@@ -49,6 +32,12 @@ async function startDemoServer() {
   });
 
   for (let attempt = 0; attempt < 80; attempt += 1) {
+    if (child.exitCode !== null) {
+      throw new Error(
+        `Demo server exited early (${child.exitCode}). stdout=${stdout} stderr=${stderr}`
+      );
+    }
+
     try {
       const response = await fetch(`${baseUrl}/index.html`);
       if (response.ok) {
@@ -118,6 +107,43 @@ test("demo server lets a public-issued session submit consent", async () => {
     assert.equal(submitBody.ok, true);
     assert.equal(submitBody.smsConsent?.status, "approved");
     assert.equal(submitBody.smsConsent?.requestedPhone, "+15550001111");
+  } finally {
+    await server.stop();
+  }
+});
+
+test("demo server sends baseline security headers on HTML responses", async () => {
+  const server = await startDemoServer();
+
+  try {
+    const response = await fetch(`${server.baseUrl}/index.html`);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(response.headers.get("x-frame-options"), "DENY");
+    assert.equal(response.headers.get("referrer-policy"), "strict-origin-when-cross-origin");
+    const csp = response.headers.get("content-security-policy");
+    assert.ok(csp);
+    assert.match(csp, /default-src 'self'/);
+    assert.match(csp, /script-src 'self'/);
+    assert.match(csp, /style-src 'self' 'unsafe-inline'/);
+    assert.match(csp, /img-src 'self' blob: data:/);
+    assert.match(csp, /connect-src 'self'/);
+    assert.match(csp, /base-uri 'self'/);
+    assert.match(csp, /form-action 'self'/);
+  } finally {
+    await server.stop();
+  }
+});
+
+test("demo server rejects dotfile and nested secret path traversal", async () => {
+  const server = await startDemoServer();
+
+  try {
+    const topLevel = await fetch(`${server.baseUrl}/src/.env`);
+    assert.equal(topLevel.status, 404);
+
+    const nested = await fetch(`${server.baseUrl}/src/foo/.secret`);
+    assert.equal(nested.status, 404);
   } finally {
     await server.stop();
   }

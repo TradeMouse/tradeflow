@@ -8,6 +8,7 @@ const staticRoot = join(root, "src");
 const envPort = typeof process !== "undefined" ? process.env.PORT : undefined;
 const port = Number(envPort || 4173);
 const host = "127.0.0.1";
+const listenFd = Number.parseInt(String(process.env.TRADEFLOW_WEB_LISTEN_FD || "").trim(), 10);
 
 const mimeTypes = {
   ".html": "text/html; charset=utf-8",
@@ -16,6 +17,25 @@ const mimeTypes = {
   ".json": "application/json; charset=utf-8",
   ".svg": "image/svg+xml"
 };
+
+function securityHeaders(extra = {}) {
+  return {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "Content-Security-Policy":
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; base-uri 'self'; form-action 'self'",
+    ...extra
+  };
+}
+
+function isUnsafeRelativePath(relativePath) {
+  if (relativePath.startsWith("..") || relativePath === "" || relativePath.startsWith(".")) {
+    return true;
+  }
+
+  return relativePath.split("/").some((segment) => segment.startsWith("."));
+}
 
 function resolvePath(url) {
   const requested = new URL(url, `http://localhost:${port}`);
@@ -31,7 +51,7 @@ function resolvePath(url) {
     const candidate = join(root, normalizedPath);
     const relativePath = relative(staticRoot, candidate).replaceAll("\\", "/");
 
-    if (relativePath.startsWith("..") || relativePath === "" || relativePath.includes("/.")) {
+    if (isUnsafeRelativePath(relativePath)) {
       throw new Error("Not found");
     }
 
@@ -115,7 +135,10 @@ const server = createServer(async (request, response) => {
       // the static-file fallback, so the compliance-critical consent page
       // had no working local path on the bundled demo server at all.
       const token = `demo-public-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-      response.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+      response.writeHead(200, securityHeaders({
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store"
+      }));
       response.end(JSON.stringify({
         ok: true,
         token,
@@ -127,7 +150,10 @@ const server = createServer(async (request, response) => {
     }
 
     if (url.pathname === "/api/sms-consents" && request.method === "GET") {
-      response.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+      response.writeHead(200, securityHeaders({
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store"
+      }));
       response.end(JSON.stringify({
         ok: true,
         smsConsent: {
@@ -148,7 +174,10 @@ const server = createServer(async (request, response) => {
         try {
           payload = bodyText ? JSON.parse(bodyText) : {};
         } catch {
-          response.writeHead(400, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+          response.writeHead(400, securityHeaders({
+            "Content-Type": "application/json; charset=utf-8",
+            "Cache-Control": "no-store"
+          }));
           response.end(JSON.stringify({ ok: false, error: "Invalid JSON body." }));
           return;
         }
@@ -162,7 +191,10 @@ const server = createServer(async (request, response) => {
       const consent = String(payload.consent || "").toLowerCase();
 
       if (!mobile || consent !== "true") {
-        response.writeHead(400, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+        response.writeHead(400, securityHeaders({
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "no-store"
+        }));
         response.end(JSON.stringify({
           ok: false,
           error: "Mobile number and consent are required."
@@ -170,7 +202,10 @@ const server = createServer(async (request, response) => {
         return;
       }
 
-      response.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+      response.writeHead(200, securityHeaders({
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store"
+      }));
       response.end(JSON.stringify({
         ok: true,
         consentRecorded: true,
@@ -197,7 +232,7 @@ const server = createServer(async (request, response) => {
 
     if (request.method === "POST" && url.pathname === "/save-video") {
       if (!isLoopbackRequest(request)) {
-        response.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
+        response.writeHead(403, securityHeaders({ "Content-Type": "application/json; charset=utf-8" }));
         response.end(JSON.stringify({ error: "Forbidden" }));
         return;
       }
@@ -212,7 +247,7 @@ const server = createServer(async (request, response) => {
       await mkdir(outputDirectory, { recursive: true });
       await writeFile(outputPath, videoBuffer);
 
-      response.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+      response.writeHead(200, securityHeaders({ "Content-Type": "application/json; charset=utf-8" }));
       response.end(JSON.stringify({
         saved: true,
         outputFile: `${filenameBase}.${extension}`,
@@ -224,19 +259,24 @@ const server = createServer(async (request, response) => {
 
     const filePath = resolvePath(request.url || "/");
     const content = await readFile(filePath);
-    response.writeHead(200, {
+    response.writeHead(200, securityHeaders({
       "Content-Type": mimeTypes[extname(filePath)] || "application/octet-stream",
       "Cache-Control": "no-store"
-    });
+    }));
     response.end(content);
   } catch (error) {
     const statusCode = error.message === "Request body too large" ? 413 : 404;
-    response.writeHead(statusCode, { "Content-Type": "text/plain; charset=utf-8" });
+    response.writeHead(statusCode, securityHeaders({ "Content-Type": "text/plain; charset=utf-8" }));
     response.end(statusCode === 413 ? "Payload too large" : "Not found");
   }
 });
 
-server.listen(port, host, () => {
+function onListening() {
   console.log(`tradeflow demo running at http://${host}:${port}`);
-});
+}
 
+if (Number.isInteger(listenFd) && listenFd >= 0) {
+  server.listen({ fd: listenFd }, onListening);
+} else {
+  server.listen(port, host, onListening);
+}

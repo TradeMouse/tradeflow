@@ -12,19 +12,22 @@ const TRUSTED_API_ORIGINS = new Set([
   "https://api.tradeflow-llc.com"
 ]);
 
-const elements = {
-  approvalForm: document.getElementById("approvalForm"),
-  approveButton: document.getElementById("approveButton"),
-  errorBanner: document.getElementById("errorBanner"),
-  lineItems: document.getElementById("lineItems"),
-  loadingState: document.getElementById("loadingState"),
-  noteInput: document.getElementById("noteInput"),
-  statusBanner: document.getElementById("statusBanner"),
-  successState: document.getElementById("successState"),
-  successText: document.getElementById("successText"),
-  summaryText: document.getElementById("summaryText"),
-  totalText: document.getElementById("totalText")
-};
+const REQUIRED_ELEMENT_IDS = [
+  "approvalForm",
+  "approveButton",
+  "errorBanner",
+  "lineItems",
+  "loadingState",
+  "noteInput",
+  "statusBanner",
+  "successState",
+  "successText",
+  "summaryText",
+  "totalText"
+];
+
+/** @type {Record<string, HTMLElement | null>} */
+let elements = {};
 
 const state = {
   apiUrl: null,
@@ -32,8 +35,50 @@ const state = {
   estimate: null
 };
 
-elements.approvalForm.addEventListener("submit", handleApproveSubmit);
-void bootstrap();
+function bindUi() {
+  elements = {
+    approvalForm: document.getElementById("approvalForm"),
+    approveButton: document.getElementById("approveButton"),
+    errorBanner: document.getElementById("errorBanner"),
+    lineItems: document.getElementById("lineItems"),
+    loadingState: document.getElementById("loadingState"),
+    noteInput: document.getElementById("noteInput"),
+    statusBanner: document.getElementById("statusBanner"),
+    successState: document.getElementById("successState"),
+    successText: document.getElementById("successText"),
+    summaryText: document.getElementById("summaryText"),
+    totalText: document.getElementById("totalText")
+  };
+
+  const missing = REQUIRED_ELEMENT_IDS.filter((id) => !elements[id]);
+  if (missing.length > 0) {
+    showBindFailure(`Sign-off page is missing required elements: ${missing.join(", ")}.`);
+    return;
+  }
+
+  elements.approvalForm.addEventListener("submit", handleApproveSubmit);
+  void bootstrap();
+}
+
+function showBindFailure(message) {
+  const text = sanitizeString(message) || "Sign-off page failed to initialize.";
+  if (elements.errorBanner) {
+    elements.errorBanner.textContent = text;
+    elements.errorBanner.classList.remove("hidden");
+    return;
+  }
+
+  const banner = document.createElement("p");
+  banner.setAttribute("role", "alert");
+  banner.textContent = text;
+  document.body.prepend(banner);
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", bindUi);
+} else {
+  bindUi();
+}
 
 async function bootstrap() {
   const params = new URLSearchParams(window.location.search);
@@ -224,8 +269,7 @@ function normalizeEstimatePayload(payload) {
     firstArray(source?.lineItems, payload?.lineItems, payload?.job?.lineItems)
   );
   const currency = normalizeCurrency(
-    firstText(source?.currency, source?.currencyCode, payload?.currency, payload?.currencyCode),
-    lineItems
+    firstText(source?.currency, source?.currencyCode, payload?.currency, payload?.currencyCode)
   );
   const total = resolveEstimateTotal(source, payload, lineItems);
   const signOffSource = firstObject(

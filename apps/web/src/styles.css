@@ -195,6 +195,23 @@ button {
   white-space: nowrap;
 }
 
+.privacy-notice {
+  display: flex;
+  align-items: start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid #8aa3b8;
+  border-radius: 8px;
+  background: rgba(90, 130, 160, 0.12);
+  color: #334e63;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.privacy-notice strong {
+  white-space: nowrap;
+}
+
 .pipeline {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
@@ -582,7 +599,8 @@ textarea {
     flex-direction: column;
   }
 
-  .persistence-warning {
+  .persistence-warning,
+  .privacy-notice {
     flex-direction: column;
   }
 

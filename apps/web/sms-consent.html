@@ -52,7 +52,12 @@
           <p class="helper-copy">
             Enter the mobile number you want to enroll, then confirm the consent box to opt in.
           </p>
-          <form id="consentForm" class="form" action="./sms-consent" method="post" novalidate>
+          <noscript>
+            <p class="helper-copy" role="alert">
+              JavaScript is required to submit SMS consent on this page.
+            </p>
+          </noscript>
+          <form id="consentForm" class="form" novalidate>
             <div class="field-grid">
               <label class="field" for="fullName">
                 <span>Full name</span>
