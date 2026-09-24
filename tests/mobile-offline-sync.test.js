@@ -612,6 +612,56 @@ test("offline queue classifies 409 as conflict and requires manual retry to repl
   assert.equal(replayFlush.appliedJobs.length, 1);
 });
 
+test("offline queue reports nextRetryAt from the backed-off head operation, not an unrelated later-queued one (M16)", async () => {
+  // Regression test for a nit deferred from PR #51: "queue retry effect can
+  // re-arm every 250ms on a stuck head operation." The queue is strictly
+  // FIFO -- flush() always starts at index 0 and stops at the first
+  // operation that isn't ready yet -- so nextRetryAt is supposed to tell a
+  // scheduler "here's when the queue can next make progress." Before this
+  // fix, nextRetryAt took the *minimum* nextAttemptAt across every pending
+  // operation. A freshly-enqueued operation with no failure of its own yet
+  // is immediately "due" (nextAttemptAt = its own enqueue time), so once the
+  // head operation failed and backed off into the future, a second,
+  // never-yet-attempted operation behind it made nextRetryAt look like "now"
+  // -- even though the head, not that second operation, is what's actually
+  // blocking progress and won't be retried for seconds.
+  const storage = createMemoryStorage();
+  let clock = Date.parse("2026-05-24T00:12:00.000Z");
+  const queue = createOfflineOperationQueue({
+    storage,
+    storageKey: "sync-test-head-of-line-retry",
+    now: () => clock,
+    baseBackoffMs: 2000,
+    maxBackoffMs: 8000
+  });
+
+  await queue.enqueueSend(createJob("job-head-stuck"), "First message");
+
+  const stuckFlush = await queue.flush({
+    runSave: async ({ job }) => ({ job }),
+    runSend: async () => {
+      throw createStatusError(503, "Temporary outage");
+    }
+  });
+  assert.equal(stuckFlush.blockedReason, "backoff");
+  assert.equal(stuckFlush.operations[0].jobId, "job-head-stuck");
+  const headNextAttemptAt = stuckFlush.operations[0].nextAttemptAt;
+  assert.equal(Date.parse(headNextAttemptAt), clock + 2000, "head should back off by baseBackoffMs after one transient failure");
+
+  // A brand-new operation is queued right behind the stuck head. It has no
+  // failure of its own, so its own nextAttemptAt is "now" -- due
+  // immediately -- but flush() can never reach it while the head is stuck.
+  const afterEnqueue = await queue.enqueueSave(createJob("job-behind-stuck-head"));
+  assert.equal(afterEnqueue.operations[1].jobId, "job-behind-stuck-head");
+  assert.equal(Date.parse(afterEnqueue.operations[1].nextAttemptAt), clock);
+
+  assert.equal(
+    afterEnqueue.nextRetryAt,
+    headNextAttemptAt,
+    "nextRetryAt must reflect the blocking head operation, not the later operation's earlier-but-unreachable due time"
+  );
+});
+
 test("offline sync error classification keeps conflict separate from transient failures", () => {
   const conflict = classifyOfflineSyncError(createStatusError(409, "Conflict"));
   const auth = classifyOfflineSyncError(createStatusError(401, "Unauthorized"));
