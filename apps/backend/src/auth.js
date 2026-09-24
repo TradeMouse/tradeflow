@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { sanitizeString } from "./sanitize-string.js";
 
 export function resolveAuthTokenMap(raw, { allowInsecureDefaults = false } = {}) {
   const defaults = new Map([
@@ -144,20 +145,21 @@ export function resolveRequestOrg(request, tokenOrgId) {
   };
 }
 
-export function createSessionStore({ accessTtlMs, refreshTtlMs }) {
+export function createSessionStore({ accessTtlMs, refreshTtlMs, now = () => Date.now() }) {
   const accessSessions = new Map();
   const refreshSessions = new Map();
   const principalSessions = new Map();
+  const resolvedNow = typeof now === "function" ? now : () => Date.now();
 
-  function purgeExpiredSessions(now = Date.now()) {
+  function purgeExpiredSessions(currentTime = resolvedNow()) {
     for (const [token, session] of accessSessions.entries()) {
-      if (session.accessExpiresAtMs <= now) {
+      if (session.accessExpiresAtMs <= currentTime) {
         accessSessions.delete(token);
       }
     }
 
     for (const [token, session] of refreshSessions.entries()) {
-      if (session.refreshExpiresAtMs <= now) {
+      if (session.refreshExpiresAtMs <= currentTime) {
         deleteSession(session);
       }
     }
@@ -189,11 +191,11 @@ export function createSessionStore({ accessTtlMs, refreshTtlMs }) {
     principalSessions.delete(getPrincipalSessionKey(session.principal));
   }
 
-  function upsertSession(principal, now = Date.now()) {
+  function upsertSession(principal, currentTime = resolvedNow()) {
     const principalKey = getPrincipalSessionKey(principal);
     const existingSession = principalSessions.get(principalKey);
-    if (existingSession && existingSession.refreshExpiresAtMs > now) {
-      if (existingSession.accessExpiresAtMs > now) {
+    if (existingSession && existingSession.refreshExpiresAtMs > currentTime) {
+      if (existingSession.accessExpiresAtMs > currentTime) {
         return existingSession;
       }
 
@@ -204,7 +206,7 @@ export function createSessionStore({ accessTtlMs, refreshTtlMs }) {
       // expired).
       accessSessions.delete(existingSession.accessToken);
       existingSession.accessToken = createSessionToken("sess_");
-      existingSession.accessExpiresAtMs = now + accessTtlMs;
+      existingSession.accessExpiresAtMs = currentTime + accessTtlMs;
       accessSessions.set(existingSession.accessToken, existingSession);
       return existingSession;
     }
@@ -220,8 +222,8 @@ export function createSessionStore({ accessTtlMs, refreshTtlMs }) {
       },
       accessToken: createSessionToken("sess_"),
       refreshToken: createSessionToken("sref_"),
-      accessExpiresAtMs: now + accessTtlMs,
-      refreshExpiresAtMs: now + refreshTtlMs
+      accessExpiresAtMs: currentTime + accessTtlMs,
+      refreshExpiresAtMs: currentTime + refreshTtlMs
     };
     accessSessions.set(session.accessToken, session);
     refreshSessions.set(session.refreshToken, session);
@@ -245,7 +247,7 @@ export function createSessionStore({ accessTtlMs, refreshTtlMs }) {
         };
       }
 
-      if (session.accessExpiresAtMs <= Date.now()) {
+      if (session.accessExpiresAtMs <= resolvedNow()) {
         deleteSession(session);
         return {
           ok: false,
@@ -268,7 +270,7 @@ export function createSessionStore({ accessTtlMs, refreshTtlMs }) {
         };
       }
 
-      if (session.refreshExpiresAtMs <= Date.now()) {
+      if (session.refreshExpiresAtMs <= resolvedNow()) {
         deleteSession(session);
         return {
           ok: false,
@@ -337,15 +339,4 @@ function looksLikeSessionAccessToken(token) {
 
 function sanitizeOrgId(value) {
   return sanitizeString(value, 128);
-}
-
-function sanitizeString(value, maxLength) {
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-    return trimmed.slice(0, maxLength);
-  }
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return String(value).slice(0, maxLength);
-  }
-  return null;
 }

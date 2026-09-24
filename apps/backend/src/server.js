@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,6 +20,7 @@ import { createPublicCustomerSignOffSupport } from "./routes/public-customer-sig
 import { createPublicSmsConsentSupport } from "./routes/public-sms-consent.js";
 import { JournalBackedJobStore } from "./storage/journal-backed-job-store.js";
 import { FileBackedSmsConsentRegistry } from "./storage/file-backed-sms-consent-registry.js";
+import { sanitizeString } from "./sanitize-string.js";
 import {
   buildDecryptionKeys,
   decryptSensitiveFieldValue,
@@ -232,7 +234,8 @@ const sessionRefreshTtlMs = readSessionDurationMs(
 );
 const sessionStore = createSessionStore({
   accessTtlMs: sessionAccessTtlMs,
-  refreshTtlMs: sessionRefreshTtlMs
+  refreshTtlMs: sessionRefreshTtlMs,
+  now: resolveAuthClock()
 });
 const providerPipeline = createProviderPipeline({ env: process.env, fetchImpl: globalThis.fetch });
 const deliveryPipeline = createDeliveryPipeline({ env: process.env, fetchImpl: globalThis.fetch });
@@ -880,15 +883,61 @@ const server = createServer(async (request, response) => {
   }
 });
 
-server.listen(port, () => {
+server.listen(resolveListenOptions(port), () => {
+  const address = server.address();
+  const boundPort = typeof address === "object" && address ? address.port : port;
   observability.log("info", "backend_startup", {
-    port,
-    baseUrl: `http://localhost:${port}`,
+    port: boundPort,
+    baseUrl: `http://localhost:${boundPort}`,
     dataFile,
     storageMode,
     storageLogFile: storageMode === "journal" ? storageLogFile : ""
   });
 });
+
+function resolveListenOptions(fallbackPort) {
+  // Test harness reserves a port and passes the listening fd as stdio[3]
+  // (TRADEFLOW_BACKEND_LISTEN_FD) so there is no bind→close→spawn TOCTOU race.
+  const listenFd = Number.parseInt(String(process.env.TRADEFLOW_BACKEND_LISTEN_FD || "").trim(), 10);
+  if (Number.isInteger(listenFd) && listenFd >= 0) {
+    return { fd: listenFd };
+  }
+
+  return fallbackPort;
+}
+
+function resolveAuthClock() {
+  // Integration tests can advance session expiry without wall-clock sleeps by
+  // writing milliseconds to a clock file. Disabled unless explicitly opted in
+  // so production never honors an attacker-controlled path.
+  const clockFile = String(process.env.TRADEFLOW_AUTH_CLOCK_FILE || "").trim();
+  const allowTestClock = String(process.env.TRADEFLOW_AUTH_ALLOW_TEST_CLOCK || "").trim().toLowerCase();
+  if (
+    !clockFile
+    || (allowTestClock !== "1" && allowTestClock !== "true")
+    || isProductionNodeEnv(process.env.NODE_ENV)
+  ) {
+    return () => Date.now();
+  }
+
+  return () => {
+    try {
+      const parsed = Number.parseInt(readFileSync(clockFile, "utf8").trim(), 10);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        return parsed;
+      }
+    } catch {
+      // Fall through to wall clock if the file is missing/unreadable.
+    }
+
+    return Date.now();
+  };
+}
+
+function isProductionNodeEnv(nodeEnv) {
+  const normalized = String(nodeEnv || "").trim().toLowerCase();
+  return normalized === "production" || normalized === "prod";
+}
 
 function sanitizeProviderMetricReason(value) {
   const normalized = (sanitizeString(value, 160) || "")
@@ -2330,16 +2379,6 @@ function applyTranscriptPersistencePolicy(rawTranscript) {
   return transcriptPersistenceMode === "store" ? rawTranscript : "";
 }
 
-function sanitizeString(value, maxLength) {
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-    return trimmed.slice(0, maxLength);
-  }
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return String(value).slice(0, maxLength);
-  }
-  return null;
-}
 
 function readProviderRateLimit(value, fallback, { min, max } = {}) {
   const parsed = Number.parseInt(String(value ?? "").trim(), 10);
