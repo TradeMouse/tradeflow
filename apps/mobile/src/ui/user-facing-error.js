@@ -143,11 +143,17 @@ function isUsefulVoiceFailureDetail(detail, rawMessage) {
     return false;
   }
 
-  if (normalized === `request failed (${normalized.match(/\d+/)?.[0] || ""})`) {
+  // Drop generic HTTP status wrappers like "request failed (503)" — they add
+  // no actionable detail beyond the status the caller already surfaced.
+  if (/^request failed \(\d*\)$/.test(normalized)) {
     return false;
   }
 
-  if (normalized === rawMessage && (normalized === "service is temporarily unavailable. please retry." || normalized === "voice processing is temporarily unavailable. please retry.")) {
+  const genericVoiceFailures = new Set([
+    "service is temporarily unavailable. please retry.",
+    "voice processing is temporarily unavailable. please retry."
+  ]);
+  if (normalized === rawMessage && genericVoiceFailures.has(normalized)) {
     return false;
   }
 

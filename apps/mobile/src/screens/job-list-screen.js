@@ -11,7 +11,7 @@ import {
   JOB_LIST_CONTENT_STYLES,
   QueueStatusBanner
 } from "./job-list-components";
-import { buildDispatchOverview, buildDispatchSections } from "../jobs/scheduling.js";
+import { buildDispatchOverview, buildDispatchSections, formatScheduleDateKey } from "../jobs/scheduling.js";
 import { sanitizeString } from "../utils/sanitize.js";
 
 export function JobListScreen({
@@ -33,6 +33,10 @@ export function JobListScreen({
     () => jobs.filter((item) => item?.status === "ready_for_review").length,
     [jobs]
   );
+  const jobsTodayCount = useMemo(() => {
+    const todayKey = formatScheduleDateKey(new Date());
+    return jobs.filter((item) => formatScheduleDateKey(item?.createdAt) === todayKey).length;
+  }, [jobs]);
   const dispatchOverview = useMemo(() => buildDispatchOverview(jobs), [jobs]);
   const dispatchSections = useMemo(() => buildDispatchSections(jobs), [jobs]);
   const pendingQueueCount = Math.max(0, Number(queueStatus?.pendingCount || 0));
@@ -83,7 +87,7 @@ export function JobListScreen({
         ListHeaderComponent={
           <>
             <JobListHero
-              jobCount={jobs.length}
+              jobCount={jobsTodayCount}
               readyCount={readyCount}
               dispatchOverview={dispatchOverview}
               loading={loading}

@@ -3,14 +3,7 @@ import { sanitizeString } from "../utils/sanitize.js";
 export const PRODUCT_ONBOARDING_STORAGE_KEY = "tradeflow_mobile_product_onboarding_v1";
 export const PRODUCT_ONBOARDING_VERSION = 1;
 
-export {
-  completeProductOnboarding,
-  createDefaultProductOnboardingState,
-  loadProductOnboardingState,
-  normalizeProductOnboardingState
-};
-
-function createDefaultProductOnboardingState() {
+export function createDefaultProductOnboardingState() {
   return {
     completed: false,
     completedAt: "",
@@ -19,7 +12,7 @@ function createDefaultProductOnboardingState() {
   };
 }
 
-async function loadProductOnboardingState(storage, { storageKey = PRODUCT_ONBOARDING_STORAGE_KEY } = {}) {
+export async function loadProductOnboardingState(storage, { storageKey = PRODUCT_ONBOARDING_STORAGE_KEY } = {}) {
   const adapter = assertStorageAdapter(storage);
 
   try {
@@ -34,7 +27,7 @@ async function loadProductOnboardingState(storage, { storageKey = PRODUCT_ONBOAR
   }
 }
 
-async function completeProductOnboarding(storage, {
+export async function completeProductOnboarding(storage, {
   skipped = false,
   storageKey = PRODUCT_ONBOARDING_STORAGE_KEY,
   now = () => new Date()
@@ -52,7 +45,7 @@ async function completeProductOnboarding(storage, {
   return state;
 }
 
-function normalizeProductOnboardingState(value) {
+export function normalizeProductOnboardingState(value) {
   if (!value || typeof value !== "object") {
     return createDefaultProductOnboardingState();
   }

@@ -659,7 +659,7 @@ test("offline queue classifies 409 as conflict and requires manual retry to repl
   assert.equal(blockedFlush.attemptedCount, 0);
   assert.equal(blockedFlush.blockedReason, "conflict");
 
-  await queue.retryNow();
+  await queue.retryNow({ jobId: "job-conflict-1" });
   const replayFlush = await queue.flush({
     force: true,
     runSave: async ({ job }) => ({ job }),
@@ -670,6 +670,65 @@ test("offline queue classifies 409 as conflict and requires manual retry to repl
   assert.equal(replayFlush.pendingCount, 0);
   assert.equal(replayFlush.conflictCount, 0);
   assert.equal(replayFlush.appliedJobs.length, 1);
+});
+
+test("offline queue global retryNow re-arms pending ops but leaves conflicts alone (M17)", async () => {
+  // Regression for the list-level "Retry Queue" surprise: calling retryNow()
+  // with no jobId used to flip every conflicted operation back to pending,
+  // so one tap on the job list could silently re-fire conflicted jobs for
+  // every customer. Conflicts must stay blocked until an explicit per-job
+  // retry (or clear).
+  const storage = createMemoryStorage();
+  const queue = createOfflineOperationQueue({
+    storage,
+    storageKey: "sync-test-global-retry-scopes-conflicts"
+  });
+
+  await queue.enqueueSend(createJob("job-conflict-a"), "Conflict A");
+  await queue.flush({
+    runSave: async ({ job }) => ({ job }),
+    runSend: async () => {
+      throw createStatusError(409, "Version conflict A");
+    }
+  });
+
+  await queue.enqueueSend(createJob("job-pending-b"), "Pending B");
+  // Force the pending op into backoff so retryNow has something to re-arm.
+  await queue.flush({
+    runSave: async ({ job }) => ({ job }),
+    runSend: async ({ job }) => {
+      if (job.id === "job-pending-b") {
+        throw createStatusError(503, "Temporary outage");
+      }
+      return { job };
+    }
+  });
+
+  const before = await queue.getSnapshot();
+  assert.equal(before.conflictCount, 1);
+  assert.equal(before.pendingCount, 1);
+  assert.equal(
+    before.operations.find((operation) => operation.jobId === "job-conflict-a")?.status,
+    "conflict"
+  );
+
+  const afterGlobalRetry = await queue.retryNow();
+  assert.equal(
+    afterGlobalRetry.operations.find((operation) => operation.jobId === "job-conflict-a")?.status,
+    "conflict",
+    "global retry must not re-arm conflict entries"
+  );
+  assert.equal(
+    afterGlobalRetry.operations.find((operation) => operation.jobId === "job-pending-b")?.status,
+    "pending"
+  );
+
+  const afterJobRetry = await queue.retryNow({ jobId: "job-conflict-a" });
+  assert.equal(
+    afterJobRetry.operations.find((operation) => operation.jobId === "job-conflict-a")?.status,
+    "pending",
+    "per-job retry is allowed to re-arm a conflict"
+  );
 });
 
 test("offline queue reports nextRetryAt from the backed-off head operation, not an unrelated later-queued one (M16)", async () => {

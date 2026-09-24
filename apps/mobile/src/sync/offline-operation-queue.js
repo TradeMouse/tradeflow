@@ -217,6 +217,13 @@ export function createOfflineOperationQueue({
           return operation;
         }
 
+        // List-level "Retry Queue" (no jobId) only re-arms pending ops.
+        // Conflict entries need an explicit per-job retry so a global tap
+        // cannot silently reset every conflicted job at once (M17).
+        if (!filterJobId && operation.status === OPERATION_STATUS.CONFLICT) {
+          return operation;
+        }
+
         changed = true;
         return {
           ...operation,
