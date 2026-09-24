@@ -8,5 +8,10 @@
     Referrer-Policy "strict-origin-when-cross-origin"
   }
 
+  # Cap inbound bodies at the edge so oversized uploads never reach Node.
+  request_body {
+    max_size 80MB
+  }
+
   reverse_proxy backend:4180
 }
