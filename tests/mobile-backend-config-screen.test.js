@@ -1,30 +1,14 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
 import test from "node:test";
-import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
 import React from "react";
 import TestRenderer from "react-test-renderer";
+import {
+  installMobileSourceTranspiler,
+  installModuleLoadStubs,
+  mobileRequire
+} from "./helpers/mobile-source-loader.js";
 
 const { act } = TestRenderer;
-
-const here = path.dirname(fileURLToPath(import.meta.url));
-const repoRoot = path.resolve(here, "..");
-const mobilePackageJson = path.join(repoRoot, "apps/mobile/package.json");
-const mobileSourceRoot = path.join(repoRoot, "apps/mobile/src");
-const backendConfigStorePath = path.join(mobileSourceRoot, "storage/backend-config-store.js");
-const mobileRequire = createRequire(mobilePackageJson);
-const { Module } = mobileRequire("module");
-const { transformSync } = mobileRequire("@babel/core");
-const babelPresetExpoModule = mobileRequire("babel-preset-expo");
-const babelPresetExpo = typeof babelPresetExpoModule === "function"
-  ? babelPresetExpoModule
-  : babelPresetExpoModule.default;
-const transformModulesCommonjsModule = mobileRequire("@babel/plugin-transform-modules-commonjs");
-const transformModulesCommonjs = typeof transformModulesCommonjsModule === "function"
-  ? transformModulesCommonjsModule
-  : transformModulesCommonjsModule.default;
 
 globalThis.__DEV__ = false;
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -81,53 +65,10 @@ const reactNativeStub = {
   View: createStubComponent("View")
 };
 
-function installMobileSourceTranspiler() {
-  const originalJsExtension = Module._extensions[".js"];
-
-  Module._extensions[".js"] = function transpileMobileSource(module, filename) {
-    if (filename === backendConfigStorePath) {
-      module._compile(
-        "Object.defineProperty(exports, '__esModule', { value: true }); exports.DEFAULT_BACKEND_CONFIG = Object.freeze({ deploymentProfile: 'managed-default', baseUrl: 'http://localhost:4180', orgId: 'org-demo', customBaseUrl: 'http://localhost:4180', customOrgId: 'org-demo', allowCustomLocalDev: false, defaultLaborRate: null, authToken: '', sessionAuth: null });",
-        filename
-      );
-      return;
-    }
-
-    if (filename.startsWith(mobileSourceRoot)) {
-      const source = fs.readFileSync(filename, "utf8");
-      const result = transformSync(source, {
-        filename,
-        babelrc: false,
-        configFile: false,
-        presets: [babelPresetExpo],
-        plugins: [transformModulesCommonjs]
-      });
-
-      module._compile(result?.code || source, filename);
-      return;
-    }
-
-    return originalJsExtension(module, filename);
-  };
-
-  return () => {
-    Module._extensions[".js"] = originalJsExtension;
-  };
-}
-
-const originalModuleLoad = Module._load;
-Module._load = function loadMobileStub(request, parent, isMain) {
-  if (request === "react") {
-    return React;
-  }
-
-  if (request === "react-native") {
-    return reactNativeStub;
-  }
-
-  return originalModuleLoad.call(this, request, parent, isMain);
-};
-
+const restoreModuleLoadStubs = installModuleLoadStubs({
+  react: React,
+  "react-native": reactNativeStub
+});
 const restoreMobileSourceTranspiler = installMobileSourceTranspiler();
 const { BackendConfigScreen } = mobileRequire("./src/screens/backend-config-screen.js");
 const {
@@ -137,7 +78,7 @@ const {
   BackendConfigSessionSection
 } = mobileRequire("./src/screens/backend-config-components.js");
 restoreMobileSourceTranspiler();
-Module._load = originalModuleLoad;
+restoreModuleLoadStubs();
 const { Pressable, Text, TextInput } = reactNativeStub;
 
 function getTextContent(node) {
