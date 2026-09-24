@@ -241,6 +241,29 @@ test("syncJobReminders skips gracefully when permission is denied", async () => 
   assert.equal(result.skipped, "permission_denied");
 });
 
+test("syncJobReminders fails closed on an ambiguous (falsy but not explicitly denied) permission result", async () => {
+  // Regression test for a low-severity bug: the guard used to be
+  // `if (permission && granted === false)`, so a falsy-but-not-`false`
+  // permission response (e.g. `undefined`) short-circuited past the
+  // permission check entirely and was treated as implicitly granted.
+  const result = await syncJobReminders({
+    jobs: [makeJob()],
+    now: NOW,
+    notificationClient: {
+      async requestPermissionsAsync() {
+        return undefined;
+      },
+      async getAllScheduledNotificationsAsync() {
+        throw new Error("should not load notifications when permission is ambiguous");
+      }
+    }
+  });
+
+  assert.deepEqual(result.scheduled, []);
+  assert.deepEqual(result.canceled, []);
+  assert.equal(result.skipped, "permission_denied");
+});
+
 test("syncJobReminders handles missing clients, permission errors, and ios grants", async () => {
   assert.deepEqual(await syncJobReminders({ jobs: [makeJob()], now: NOW }), {
     scheduled: [],
@@ -339,4 +362,46 @@ test("createExpoNotificationClient wraps Notifications module safely", async () 
     "upcoming:b"
   );
   assert.deepEqual(calls, ["perm", "list", "cancel:upcoming:a", "schedule:upcoming:b"]);
+});
+
+test("createExpoNotificationClient creates an Android notification channel so reminders are not silently dropped", async () => {
+  const channelCalls = [];
+  createExpoNotificationClient({
+    async setNotificationChannelAsync(channelId, config) {
+      channelCalls.push({ channelId, config });
+      return { id: channelId, ...config };
+    }
+  });
+
+  // setNotificationChannelAsync is fired without being awaited by the
+  // caller; give the microtask queue a turn to flush it.
+  await Promise.resolve();
+  await Promise.resolve();
+
+  assert.equal(channelCalls.length, 1);
+  assert.equal(typeof channelCalls[0].channelId, "string");
+  assert.ok(channelCalls[0].channelId.length > 0);
+  assert.equal(channelCalls[0].config.name, "Job reminders");
+});
+
+test("syncJobReminders schedules notifications against the app's notification channel", async () => {
+  const scheduleRequests = [];
+  const result = await syncJobReminders({
+    jobs: [makeJob({ id: "job-channel", scheduledFor: "2026-06-27" })],
+    now: NOW,
+    notificationClient: {
+      async getAllScheduledNotificationsAsync() {
+        return [];
+      },
+      async scheduleNotificationAsync(request) {
+        scheduleRequests.push(request);
+        return request.identifier;
+      }
+    }
+  });
+
+  assert.equal(result.scheduled.length, 1);
+  assert.equal(scheduleRequests.length, 1);
+  assert.equal(typeof scheduleRequests[0].trigger.channelId, "string");
+  assert.ok(scheduleRequests[0].trigger.channelId.length > 0);
 });

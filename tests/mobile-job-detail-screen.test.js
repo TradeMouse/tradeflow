@@ -87,9 +87,6 @@ const audioModuleStub = {
 };
 
 const imagePickerStub = {
-  MediaTypeOptions: {
-    Images: "Images"
-  },
   cameraPermissionGranted: true,
   libraryPermissionGranted: true,
   nextCameraResult: {

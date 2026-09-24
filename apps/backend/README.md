@@ -313,6 +313,12 @@ See `docs/PHASE3_PROVIDER_SLO.md` for current SLO/error-budget policy.
 - `TRADEFLOW_BACKEND_PERSISTENCE_STRICT_MODE` (optional, default `false`; set `true` for fail-closed backend writes when durable persistence is degraded)
 - `TRADEFLOW_BACKEND_PORT`
 - `TRADEFLOW_BACKEND_DATA_FILE`
+- `TRADEFLOW_BACKEND_MEDIA_DIR` (optional; defaults to a `media/` folder next to `TRADEFLOW_BACKEND_DATA_FILE`)
+- `TRADEFLOW_BACKEND_MEDIA_MAX_UPLOAD_BYTES` (optional, default `8000000`; clamped to `50000`-`25000000`)
+- `TRADEFLOW_BACKEND_SMS_CONSENT_FILE` (optional; defaults to `${TRADEFLOW_BACKEND_DATA_FILE}.sms-consents.json`)
+- `TRADEFLOW_PUBLIC_SMS_CONSENT_ORG_ID` (optional; org id used by the unauthenticated public SMS-consent bootstrap route when the request omits one)
+- `TRADEFLOW_AUTH_SESSION_TTL_SECONDS` (optional, default `900`; clamped to `1`-`86400`)
+- `TRADEFLOW_AUTH_REFRESH_TTL_SECONDS` (optional, default `86400`; clamped to `1`-`2592000`)
 - `TRADEFLOW_BACKEND_LOG_LEVEL` (optional, default `info`; one of `debug|info|warn|error`)
 - `TRADEFLOW_BACKEND_STORAGE_MODE` (optional, default `snapshot`; set `journal` for WAL + checkpoint storage mode)
 - `TRADEFLOW_BACKEND_STORAGE_LOG_FILE` (optional, default `${TRADEFLOW_BACKEND_DATA_FILE}.wal.jsonl`)

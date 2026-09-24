@@ -18,6 +18,8 @@ const renderButton = document.querySelector("#renderButton");
 const statusText = document.querySelector("#statusText");
 const downloadLink = document.querySelector("#downloadLink");
 
+let previousBlobUrl = "";
+
 renderButton.addEventListener("click", async () => {
   const appName = (appNameInput.value || "").trim() || "tradeflow";
   renderButton.disabled = true;
@@ -42,6 +44,11 @@ drawFrame(0, appNameInput.value.trim() || "tradeflow");
 
 async function renderAndSaveVideo(appName) {
   const mimeType = selectMimeType();
+  if (!mimeType) {
+    throw new Error(
+      "This browser does not support any of the required video codecs (H.264/MP4 or VP8/VP9/WebM)."
+    );
+  }
   const extension = mimeType.includes("mp4") ? "mp4" : "webm";
   const filename = `${OUTPUT_BASENAME}.${extension}`;
 
@@ -98,10 +105,17 @@ async function renderAndSaveVideo(appName) {
   }
 
   await response.json();
+
+  if (previousBlobUrl) {
+    URL.revokeObjectURL(previousBlobUrl);
+  }
+  const blobUrl = URL.createObjectURL(outputBlob);
+  previousBlobUrl = blobUrl;
+
   return {
     filename,
     bytes: outputBlob.size,
-    blobUrl: URL.createObjectURL(outputBlob)
+    blobUrl
   };
 }
 

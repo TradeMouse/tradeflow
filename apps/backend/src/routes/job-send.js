@@ -585,7 +585,7 @@ export function createJobSendRouteSupport({
       return uniqueProviders[0];
     }
 
-    return status === "sent" ? "multi" : "multi";
+    return "multi";
   }
 
   function summarizeDeliveryProviderStatus(targetResults, status) {

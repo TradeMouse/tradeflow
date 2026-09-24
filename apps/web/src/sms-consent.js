@@ -129,7 +129,10 @@ async function handleSubmit(event) {
     }
 
     if (smsConsent?.approvedAt) {
-      parts.push(`Recorded at ${formatRecordedAt(smsConsent.approvedAt)}.`);
+      // normalizeSmsConsentPayload() already formats approvedAt for display;
+      // re-formatting it here fed an already-formatted string back through
+      // Date parsing.
+      parts.push(`Recorded at ${smsConsent.approvedAt}.`);
     }
 
     recordConsentLocally({
