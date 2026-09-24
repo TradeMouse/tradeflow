@@ -202,6 +202,62 @@ test("an ordinary status-only PUT preserves encrypted-at-rest sms consent PII ac
   }
 });
 
+test("an ordinary status-only PUT preserves encrypted-at-rest customer sign-off PII across the round trip", async () => {
+  // Same round-trip guarantee as the sms consent test above, for the
+  // customer e-signature/estimate-approval surface: an ordinary status-only
+  // PUT must carry forward the stored (encrypted) customerSignOff, and a
+  // subsequent GET must still decrypt it back to plaintext for the caller.
+  const seededJob = makeJob("job-put-preserves-encrypted-customer-signoff", {
+    status: "approved",
+    customerSignOff: makeCustomerSignOff({
+      tokenHash: "encrypted-signoff-token",
+      status: "approved",
+      approvedAt: "2026-05-14T00:05:00.000Z",
+      signedOffAt: "2026-05-14T00:05:00.000Z",
+      approvedByName: "Jordan Lee",
+      approvalNote: "Looks good to me",
+      note: "Looks good to me"
+    })
+  });
+  const backend = await startBackend({
+    seedJobs: [seededJob],
+    envOverrides: {
+      TRADEFLOW_BACKEND_ENCRYPTION_KEY: "integration-test-put-server-owned-key"
+    }
+  });
+
+  try {
+    const { response, body } = await putJob(backend.baseUrl, seededJob.id, {
+      id: seededJob.id,
+      customer: seededJob.customer,
+      tradeType: seededJob.tradeType,
+      laborRate: seededJob.laborRate,
+      rawTranscript: seededJob.rawTranscript,
+      photos: seededJob.photos,
+      status: "scheduled",
+      scheduledFor: "2026-06-01",
+      assignedTo: "Crew A",
+      summary: seededJob.summary,
+      lineItems: seededJob.lineItems,
+      recommendedFollowUp: seededJob.recommendedFollowUp,
+      customerMessage: seededJob.customerMessage,
+      createdAt: seededJob.createdAt
+    });
+
+    assert.equal(response.status, 200);
+    assert.equal(body.job?.status, "scheduled");
+    assert.equal(body.job?.customerSignOff?.status, "approved");
+    assert.equal(body.job?.customerSignOff?.approvedByName, "Jordan Lee");
+    assert.equal(body.job?.customerSignOff?.approvalNote, "Looks good to me");
+
+    const loaded = await getJob(backend.baseUrl, seededJob.id);
+    assert.equal(loaded.body.job?.customerSignOff?.status, "approved");
+    assert.equal(loaded.body.job?.customerSignOff?.approvedByName, "Jordan Lee");
+  } finally {
+    await backend.stop();
+  }
+});
+
 test("rejects an absurd laborRate/line-item price instead of persisting and later texting it to a customer", async () => {
   // Regression test for a low-severity correctness nit: money fields were
   // rounded but never range-checked, so a stray exponent (e.g. `1e21`) would

@@ -3872,6 +3872,411 @@ test("backend safely redacts undecryptable sms consent PII on the job record whi
   }
 });
 
+test("backend persists customer sign-off PII encrypted at rest on the job record when encryption key is configured", async () => {
+  // Sister surface to job.smsConsent above: job.customerSignOff (the
+  // customer e-signature/estimate-approval flow) carries the same shape of
+  // PII (approver name, free-text notes) but is a distinct consent object
+  // with no phone/email field of its own.
+  const backend = await startBackend({
+    envOverrides: {
+      TRADEFLOW_BACKEND_ENCRYPTION_KEY: "integration-test-encryption-key"
+    }
+  });
+
+  try {
+    const newJob = makeJob("job-customer-signoff-encrypted-at-rest", {
+      customerSignOff: {
+        tokenHash: "customer-signoff-token-hash",
+        issuedAt: "2026-05-14T00:00:00.000Z",
+        expiresAt: "2026-05-21T00:00:00.000Z",
+        status: "approved",
+        viewedAt: "2026-05-14T00:01:00.000Z",
+        signedOffAt: "2026-05-14T00:05:00.000Z",
+        approvedAt: "2026-05-14T00:05:00.000Z",
+        approvedByName: "Jordan Lee",
+        approvalNote: "Looks good to me",
+        note: "Looks good to me",
+        updatedAt: "2026-05-14T00:05:00.000Z",
+        deliveryChannel: "email"
+      }
+    });
+
+    const saveResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(newJob.id)}`, {
+      method: "PUT",
+      headers: authHeaders(),
+      body: JSON.stringify(newJob)
+    });
+    assert.equal(saveResponse.status, 200);
+
+    const store = JSON.parse(await readFile(backend.workspace.dataFile, "utf8"));
+    const stored = (store.jobs || []).find((entry) => entry?.job?.id === newJob.id);
+    assert.ok(stored);
+
+    // tokenHash/status/timestamps stay plaintext -- needed for
+    // findByCustomerSignOffTokenHash's index scan and expiry checks.
+    assert.equal(stored.job.customerSignOff.tokenHash, "customer-signoff-token-hash");
+    assert.equal(stored.job.customerSignOff.status, "approved");
+
+    for (const fieldPath of ["approvedByName", "approvalNote", "note"]) {
+      const persisted = stored.job.customerSignOff[fieldPath];
+      assert.equal(persisted.startsWith("enc_v1:"), true, `customerSignOff.${fieldPath} should be encrypted`);
+      assert.notEqual(persisted, newJob.customerSignOff[fieldPath]);
+    }
+
+    const decryptField = (fieldPath) =>
+      decryptSensitiveFieldForTest(stored.job.customerSignOff[fieldPath], "integration-test-encryption-key", {
+        aad: buildSensitiveFieldAadForTest({
+          orgId: "org-demo",
+          jobId: newJob.id,
+          fieldPath: `customerSignOff.${fieldPath}`
+        })
+      });
+    assert.equal(decryptField("approvedByName"), "Jordan Lee");
+    assert.equal(decryptField("approvalNote"), "Looks good to me");
+    assert.equal(decryptField("note"), "Looks good to me");
+
+    // Decrypt is transparent to API callers.
+    const getResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(newJob.id)}`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(getResponse.status, 200);
+    const getBody = await getResponse.json();
+    assert.equal(getBody.job?.customerSignOff?.approvedByName, "Jordan Lee");
+    assert.equal(getBody.job?.customerSignOff?.approvalNote, "Looks good to me");
+    assert.equal(getBody.job?.customerSignOff?.note, "Looks good to me");
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("backend loads legacy plaintext customer sign-off PII and rewrites it encrypted at rest", async () => {
+  const legacyJob = makeJob("job-customer-signoff-legacy-plaintext", {
+    customerSignOff: {
+      tokenHash: "legacy-customer-signoff-token-hash",
+      issuedAt: "2026-05-01T00:00:00.000Z",
+      expiresAt: "2026-05-08T00:00:00.000Z",
+      status: "approved",
+      viewedAt: "2026-05-01T00:01:00.000Z",
+      signedOffAt: "2026-05-01T00:05:00.000Z",
+      approvedAt: "2026-05-01T00:05:00.000Z",
+      approvedByName: "Legacy Approver",
+      approvalNote: "Legacy approval note",
+      note: "Legacy approval note",
+      updatedAt: "2026-05-01T00:05:00.000Z",
+      deliveryChannel: "email"
+    }
+  });
+
+  const backend = await startBackend({
+    seedJobs: [legacyJob],
+    envOverrides: {
+      TRADEFLOW_BACKEND_ENCRYPTION_KEY: "integration-test-encryption-key"
+    }
+  });
+
+  try {
+    const findResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(legacyJob.id)}`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(findResponse.status, 200);
+    const findBody = await findResponse.json();
+    assert.equal(findBody.job?.customerSignOff?.approvedByName, "Legacy Approver");
+    assert.equal(findBody.job?.customerSignOff?.approvalNote, "Legacy approval note");
+
+    const store = JSON.parse(await readFile(backend.workspace.dataFile, "utf8"));
+    const stored = (store.jobs || []).find((entry) => entry?.job?.id === legacyJob.id);
+    assert.ok(stored);
+
+    for (const fieldPath of ["approvedByName", "approvalNote", "note"]) {
+      assert.equal(
+        stored.job.customerSignOff[fieldPath].startsWith("enc_v1:"),
+        true,
+        `customerSignOff.${fieldPath} should be rewritten encrypted`
+      );
+      assert.notEqual(stored.job.customerSignOff[fieldPath], legacyJob.customerSignOff[fieldPath]);
+    }
+
+    const decryptField = (fieldPath) =>
+      decryptSensitiveFieldForTest(stored.job.customerSignOff[fieldPath], "integration-test-encryption-key", {
+        aad: buildSensitiveFieldAadForTest({
+          orgId: "org-demo",
+          jobId: legacyJob.id,
+          fieldPath: `customerSignOff.${fieldPath}`
+        })
+      });
+    assert.equal(decryptField("approvedByName"), "Legacy Approver");
+    assert.equal(decryptField("approvalNote"), "Legacy approval note");
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("backend reads old-key encrypted customer sign-off PII via key ring and rewrites it with the primary key", async () => {
+  const oldKeySecret = "integration-test-encryption-key-old";
+  const primaryKeySecret = "integration-test-encryption-key-primary";
+  const jobId = "job-customer-signoff-key-rotation";
+  const fieldAad = (fieldPath) =>
+    buildSensitiveFieldAadForTest({ orgId: "org-demo", jobId, fieldPath: `customerSignOff.${fieldPath}` });
+
+  const legacyJob = makeJob(jobId, {
+    customerSignOff: {
+      tokenHash: "rotation-customer-signoff-token-hash",
+      issuedAt: "2026-05-01T00:00:00.000Z",
+      expiresAt: "2026-05-08T00:00:00.000Z",
+      status: "approved",
+      viewedAt: "2026-05-01T00:01:00.000Z",
+      signedOffAt: "2026-05-01T00:05:00.000Z",
+      approvedAt: "2026-05-01T00:05:00.000Z",
+      approvedByName: "Rotation Approver",
+      approvalNote: "Rotation note",
+      note: "Rotation note",
+      updatedAt: "2026-05-01T00:05:00.000Z",
+      deliveryChannel: "email"
+    }
+  });
+
+  const encryptedWithOldKey = {
+    ...legacyJob,
+    customerSignOff: {
+      ...legacyJob.customerSignOff,
+      approvedByName: encryptSensitiveFieldForTest(legacyJob.customerSignOff.approvedByName, oldKeySecret, {
+        aad: fieldAad("approvedByName")
+      }),
+      approvalNote: encryptSensitiveFieldForTest(legacyJob.customerSignOff.approvalNote, oldKeySecret, {
+        aad: fieldAad("approvalNote")
+      }),
+      note: encryptSensitiveFieldForTest(legacyJob.customerSignOff.note, oldKeySecret, {
+        aad: fieldAad("note")
+      })
+    }
+  };
+
+  const backend = await startBackend({
+    rawDataFileText: JSON.stringify(
+      {
+        version: 1,
+        jobs: [
+          {
+            orgId: "org-demo",
+            updatedAt: "2026-05-14T00:00:00.000Z",
+            job: encryptedWithOldKey
+          }
+        ]
+      },
+      null,
+      2
+    ),
+    envOverrides: {
+      TRADEFLOW_BACKEND_ENCRYPTION_KEY: primaryKeySecret,
+      TRADEFLOW_BACKEND_ENCRYPTION_KEY_RING: oldKeySecret
+    }
+  });
+
+  try {
+    const findResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(jobId)}`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(findResponse.status, 200);
+    const findBody = await findResponse.json();
+    assert.equal(findBody.job?.customerSignOff?.approvedByName, legacyJob.customerSignOff.approvedByName);
+
+    const upsertResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(jobId)}`, {
+      method: "PUT",
+      headers: authHeaders(),
+      body: JSON.stringify(findBody.job)
+    });
+    assert.equal(upsertResponse.status, 200);
+
+    const store = JSON.parse(await readFile(backend.workspace.dataFile, "utf8"));
+    const stored = (store.jobs || []).find((entry) => entry?.job?.id === jobId);
+    assert.ok(stored);
+    assert.equal(stored.job.customerSignOff.approvedByName.startsWith("enc_v1:"), true);
+
+    assert.equal(
+      decryptSensitiveFieldForTest(stored.job.customerSignOff.approvedByName, primaryKeySecret, {
+        aad: fieldAad("approvedByName")
+      }),
+      legacyJob.customerSignOff.approvedByName
+    );
+    // No longer decryptable under the retired key -- confirms the rewrite
+    // actually re-encrypted with the primary key rather than leaving the
+    // old ciphertext in place.
+    assert.equal(decryptSensitiveFieldForTest(stored.job.customerSignOff.approvedByName, oldKeySecret), null);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("backend safely redacts undecryptable customer sign-off PII on the job record while keeping the record and APIs operational", async () => {
+  const jobId = "job-customer-signoff-undecryptable";
+  const undecryptableRecord = {
+    version: 1,
+    jobs: [
+      {
+        orgId: "org-demo",
+        updatedAt: "2026-05-14T00:00:00.000Z",
+        job: {
+          ...makeJob(jobId),
+          customerSignOff: {
+            tokenHash: "undecryptable-customer-signoff-token-hash",
+            issuedAt: "2026-05-01T00:00:00.000Z",
+            expiresAt: "2026-05-08T00:00:00.000Z",
+            status: "approved",
+            viewedAt: "2026-05-01T00:01:00.000Z",
+            signedOffAt: "2026-05-01T00:05:00.000Z",
+            approvedAt: "2026-05-01T00:05:00.000Z",
+            approvedByName: "enc_v1:not-valid-base64",
+            approvalNote: "enc_v1:short",
+            note: "",
+            updatedAt: "2026-05-01T00:05:00.000Z",
+            deliveryChannel: "email"
+          }
+        }
+      }
+    ]
+  };
+
+  const backend = await startBackend({
+    rawDataFileText: JSON.stringify(undecryptableRecord, null, 2),
+    envOverrides: {
+      TRADEFLOW_BACKEND_ENCRYPTION_KEY: "integration-test-encryption-key"
+    }
+  });
+
+  try {
+    const findResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(jobId)}`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(findResponse.status, 200);
+    const findBody = await findResponse.json();
+    // Undecryptable fields redact to empty rather than crashing the record,
+    // and (critically) do not fall back to a "Customer"-style placeholder
+    // that would mask the decrypt failure and get re-encrypted over the
+    // real ciphertext on the next write.
+    assert.equal(findBody.job?.customerSignOff?.approvedByName, "");
+    assert.equal(findBody.job?.customerSignOff?.approvalNote, "");
+    // The record itself, and its non-sensitive fields, survive.
+    assert.equal(findBody.job?.customerSignOff?.status, "approved");
+    assert.equal(findBody.job?.customerSignOff?.tokenHash, "undecryptable-customer-signoff-token-hash");
+
+    const listResponse = await fetch(`${backend.baseUrl}/api/jobs`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(listResponse.status, 200);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("public customer sign-off approval encrypts approver name and note at rest, alongside the already-encrypted sms consent", async () => {
+  // End-to-end companion to "public customer sign-off lookup and approval
+  // persist approval metadata" above: same real HTTP flow, with an
+  // encryption key configured, confirming customerSignOff PII is encrypted
+  // at rest on write, decrypted transparently on read, and coexists
+  // correctly with the job's already-encrypted smsConsent fields.
+  const job = makeJob("job-public-signoff-encrypted", {
+    customer: { name: "Jordan Lee", phone: "+15550005555", address: "500 Market St", email: "jordan@example.com" },
+    tradeType: "estimate",
+    status: "approved",
+    summary: "Public sign-off encrypted at rest",
+    lineItems: [{ description: "Labor", quantity: 1, unitPrice: 155, total: 155 }],
+    smsConsent: makeApprovedSmsConsent("+15550005555", "public-signoff-encrypted-sms-consent-hash")
+  });
+  const backend = await startBackend({
+    seedJobs: [job],
+    envOverrides: {
+      TRADEFLOW_CUSTOMER_SIGNOFF_PAGE_BASE_URL: "https://customer.tradeflow.test/signoff",
+      TRADEFLOW_CUSTOMER_SIGNOFF_TOKEN_TTL_MS: "60000",
+      TRADEFLOW_BACKEND_ENCRYPTION_KEY: "integration-test-signoff-encryption-key"
+    }
+  });
+
+  try {
+    const sendResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(job.id)}/send`, {
+      method: "POST",
+      headers: {
+        ...authHeaders(),
+        "Idempotency-Key": "public-signoff-encrypted-send-key"
+      },
+      body: JSON.stringify({
+        channel: "email",
+        recipient: "customer@example.com",
+        message: ""
+      })
+    });
+    assert.equal(sendResponse.status, 200);
+    const sendBody = await sendResponse.json();
+    const token = extractCustomerSignOffToken(sendBody.job?.customerSignOff?.signOffUrl || "");
+    assert.equal(typeof token, "string");
+    assert.equal(token.length > 0, true);
+
+    const approvalResponse = await fetch(
+      `${backend.baseUrl}/api/public/customer-signoffs/${encodeURIComponent(token)}/approve`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ approvalNote: "Looks good to me" })
+      }
+    );
+    assert.equal(approvalResponse.status, 200);
+    const approvalBody = await approvalResponse.json();
+    // API surface stays plaintext regardless of encryption-at-rest.
+    assert.equal(approvalBody.customerSignOff?.status, "approved");
+    assert.equal(approvalBody.customerSignOff?.approvedByName, "Jordan Lee");
+    assert.equal(approvalBody.customerSignOff?.approvalNote, "Looks good to me");
+
+    const store = JSON.parse(await readFile(backend.workspace.dataFile, "utf8"));
+    const stored = (store.jobs || []).find((entry) => entry?.job?.id === job.id);
+    assert.ok(stored);
+
+    for (const fieldPath of ["approvedByName", "approvalNote", "note"]) {
+      assert.equal(
+        stored.job.customerSignOff[fieldPath].startsWith("enc_v1:"),
+        true,
+        `customerSignOff.${fieldPath} should be encrypted`
+      );
+    }
+    assert.equal(
+      decryptSensitiveFieldForTest(stored.job.customerSignOff.approvedByName, "integration-test-signoff-encryption-key", {
+        aad: buildSensitiveFieldAadForTest({
+          orgId: "org-demo",
+          jobId: job.id,
+          fieldPath: "customerSignOff.approvedByName"
+        })
+      }),
+      "Jordan Lee"
+    );
+
+    // The pre-seeded smsConsent PII on the same job record is also
+    // encrypted, independently -- confirms the two consent surfaces on one
+    // job coexist correctly.
+    for (const fieldPath of ["requestedPhone", "approvedByName", "approvalNote", "note"]) {
+      assert.equal(
+        stored.job.smsConsent[fieldPath].startsWith("enc_v1:"),
+        true,
+        `smsConsent.${fieldPath} should be encrypted`
+      );
+    }
+    assert.equal(
+      decryptSensitiveFieldForTest(stored.job.smsConsent.requestedPhone, "integration-test-signoff-encryption-key", {
+        aad: buildSensitiveFieldAadForTest({
+          orgId: "org-demo",
+          jobId: job.id,
+          fieldPath: "smsConsent.requestedPhone"
+        })
+      }),
+      "+15550005555"
+    );
+  } finally {
+    await backend.stop();
+  }
+});
+
 test("backend preserves schedule fields through job read/write roundtrip", async () => {
   const scheduledJob = makeJob("job-schedule-roundtrip", {
     scheduledFor: "2026-06-24",
