@@ -321,7 +321,7 @@ export function normalizeDepositMetadata(raw = {}) {
   return {
     depositRequested: Boolean(source.depositRequested) || depositStatus !== "none",
     depositAmount: depositAmount === null ? 0 : depositAmount,
-    depositCurrency: depositCurrency === "USD" ? "USD" : "USD",
+    depositCurrency,
     depositStatus,
     depositProvider: sanitizeText(source.depositProvider, 64),
     depositSessionId: sanitizeText(source.depositSessionId, 256),
