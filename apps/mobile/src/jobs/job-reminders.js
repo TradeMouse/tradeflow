@@ -122,7 +122,10 @@ async function syncJobReminders({
       const granted = permission?.granted === true
         || permission?.status === "granted"
         || permission?.ios?.status === 1;
-      if (permission && granted === false) {
+      // Fail closed: an ambiguous or missing permission result (not an
+      // explicit `granted: false`) previously fell through this check and
+      // was treated as implicitly granted.
+      if (!granted) {
         return {
           scheduled: [],
           canceled: [],
@@ -179,7 +182,8 @@ async function syncJobReminders({
       content: reminder.content,
       trigger: {
         type: "date",
-        date: new Date(reminder.triggerAt)
+        date: new Date(reminder.triggerAt),
+        channelId: ANDROID_REMINDER_CHANNEL_ID
       }
     });
     scheduled.push(reminder.identifier);
@@ -192,10 +196,22 @@ async function syncJobReminders({
   };
 }
 
+const ANDROID_REMINDER_CHANNEL_ID = "tradeflow-job-reminders";
+
 function createExpoNotificationClient(NotificationsModule) {
   const Notifications = NotificationsModule || null;
   if (!Notifications) {
     return null;
+  }
+
+  // Android 8+ silently drops notifications with no channel. Creating this
+  // (Android-only; resolves to null elsewhere) once per client is
+  // idempotent - the OS updates the existing channel by id if it exists.
+  if (typeof Notifications.setNotificationChannelAsync === "function") {
+    Notifications.setNotificationChannelAsync(ANDROID_REMINDER_CHANNEL_ID, {
+      name: "Job reminders",
+      importance: Notifications.AndroidImportance?.DEFAULT ?? 3
+    }).catch(() => {});
   }
 
   return {
