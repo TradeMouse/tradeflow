@@ -112,7 +112,7 @@ jobs:
           [[ "${TRADEFLOW_DEPLOY_DIR}" =~ ^/[A-Za-z0-9._/-]+$ ]] || { echo "TRADEFLOW_DEPLOY_DIR must be an absolute safe path"; exit 1; }
 
       - name: Authenticate to Google Cloud
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@v3
         with:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_DEPLOY_SERVICE_ACCOUNT }}
