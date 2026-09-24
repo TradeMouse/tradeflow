@@ -53,6 +53,27 @@ test("reliability metrics gate exits 1 for provider failure/fallback threshold b
   }
 });
 
+test("reliability metrics gate surfaces a clear hint when the local-dev fallback token is rejected", async () => {
+  // Regression test for a low-severity DX nit: when the real
+  // TRADEFLOW_METRICS_GATE_TOKEN is unset, the script silently falls back to
+  // "dev-local-token" and a real environment rejecting it just looked like
+  // an unhelpful bare 401 with no indication that a fallback credential was
+  // even in play.
+  const server = await startUnauthorizedMetricsServer();
+
+  try {
+    const result = await runMetricsGate(server.metricsUrl, { unsetToken: true });
+    assert.equal(result.exitCode, 1, formatFailure("expected failure exit code", result));
+    assert.match(
+      result.output,
+      /TRADEFLOW_METRICS_GATE_TOKEN is not set/i,
+      formatFailure("expected a hint about the missing token", result)
+    );
+  } finally {
+    await server.close();
+  }
+});
+
 test("reliability metrics gate exits 1 for send success rate threshold breach", async () => {
   const server = await startMetricsServer(buildSendFailureMetricsPayload());
 
@@ -163,21 +184,26 @@ function buildSendFailureMetricsPayload() {
   };
 }
 
-async function runMetricsGate(metricsUrl) {
+async function runMetricsGate(metricsUrl, { unsetToken = false } = {}) {
+  const env = {
+    ...process.env,
+    TRADEFLOW_METRICS_GATE_URL: metricsUrl,
+    TRADEFLOW_METRICS_GATE_TRANSCRIPTION_FALLBACK_RATE_MAX:
+      THRESHOLDS.transcriptionFallbackRateMax,
+    TRADEFLOW_METRICS_GATE_TRANSCRIPTION_FAILURE_RATE_MAX:
+      THRESHOLDS.transcriptionFailureRateMax,
+    TRADEFLOW_METRICS_GATE_EXTRACTION_FAILURE_RATE_MAX:
+      THRESHOLDS.extractionFailureRateMax,
+    TRADEFLOW_METRICS_GATE_SEND_SUCCESS_RATE_MIN:
+      THRESHOLDS.sendSuccessRateMin
+  };
+  if (unsetToken) {
+    delete env.TRADEFLOW_METRICS_GATE_TOKEN;
+  }
+
   const child = spawn(process.execPath, [GATE_SCRIPT_PATH], {
     cwd: REPO_ROOT,
-    env: {
-      ...process.env,
-      TRADEFLOW_METRICS_GATE_URL: metricsUrl,
-      TRADEFLOW_METRICS_GATE_TRANSCRIPTION_FALLBACK_RATE_MAX:
-        THRESHOLDS.transcriptionFallbackRateMax,
-      TRADEFLOW_METRICS_GATE_TRANSCRIPTION_FAILURE_RATE_MAX:
-        THRESHOLDS.transcriptionFailureRateMax,
-      TRADEFLOW_METRICS_GATE_EXTRACTION_FAILURE_RATE_MAX:
-        THRESHOLDS.extractionFailureRateMax,
-      TRADEFLOW_METRICS_GATE_SEND_SUCCESS_RATE_MIN:
-        THRESHOLDS.sendSuccessRateMin
-    },
+    env,
     stdio: ["ignore", "pipe", "pipe"]
   });
 
@@ -202,6 +228,28 @@ async function runMetricsGate(metricsUrl) {
     exitCode: typeof code === "number" ? code : 1,
     signal: signal || null,
     output: `${stdout}\n${stderr}`.trim()
+  };
+}
+
+async function startUnauthorizedMetricsServer() {
+  const server = createServer((request, response) => {
+    response.statusCode = 401;
+    response.setHeader("content-type", "application/json");
+    response.end(JSON.stringify({ error: "unauthorized" }));
+  });
+
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+
+  const address = server.address();
+  assert.ok(address && typeof address === "object", "expected listening address");
+
+  return {
+    metricsUrl: `http://127.0.0.1:${address.port}/metrics`,
+    async close() {
+      server.close();
+      await once(server, "close");
+    }
   };
 }
 

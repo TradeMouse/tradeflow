@@ -24,6 +24,14 @@ try {
   console.error("[FAIL] Unable to fetch metrics payload");
   console.error(`  URL: ${config.metricsUrl}`);
   console.error(`  Error: ${error?.message || "unknown error"}`);
+  if (config.metricsTokenIsDefault && /HTTP 401/.test(error?.message || "")) {
+    console.error(
+      "  Hint: TRADEFLOW_METRICS_GATE_TOKEN is not set, so this run used the " +
+      "local-dev fallback token (\"dev-local-token\"), which the target " +
+      "environment rejected. Set TRADEFLOW_METRICS_GATE_TOKEN to a real " +
+      "token for this environment rather than relying on the fallback."
+    );
+  }
   process.exitCode = 1;
   process.exit();
 }
@@ -131,6 +139,7 @@ async function fetchMetrics({ url, token, orgId }) {
 function resolveConfig(env) {
   const errors = [];
   const metricsUrl = sanitizeString(env.TRADEFLOW_METRICS_GATE_URL, 4096) || DEFAULT_METRICS_URL;
+  const metricsTokenIsDefault = !sanitizeString(env.TRADEFLOW_METRICS_GATE_TOKEN, 512);
   const metricsToken = sanitizeString(env.TRADEFLOW_METRICS_GATE_TOKEN, 512) || "dev-local-token";
   const metricsOrgId = sanitizeString(env.TRADEFLOW_METRICS_GATE_ORG_ID, 128) || "org-demo";
 
@@ -182,6 +191,7 @@ function resolveConfig(env) {
     errors,
     metricsUrl,
     metricsToken,
+    metricsTokenIsDefault,
     metricsOrgId,
     thresholds: {
       transcriptionFallbackRateMax: transcriptionFallbackRateMax.value,
