@@ -3560,6 +3560,318 @@ test("backend does not decrypt encrypted records when only key ring is configure
   }
 });
 
+test("backend persists sms consent PII encrypted at rest on the job record when encryption key is configured", async () => {
+  // Sister surface to the SENSITIVE_JOB_FIELDS coverage above and to the
+  // SMS-consent registry's own field-level encryption (see
+  // tests/backend-sms-consent-registry.test.js): job.smsConsent carries the
+  // same category of PII (phone number, approver name, notes) but lives on
+  // the job record itself, not the registry file.
+  const backend = await startBackend({
+    envOverrides: {
+      TRADEFLOW_BACKEND_ENCRYPTION_KEY: "integration-test-encryption-key"
+    }
+  });
+
+  try {
+    const newJob = makeJob("job-sms-consent-encrypted-at-rest", {
+      smsConsent: {
+        tokenHash: "sms-consent-token-hash",
+        issuedAt: "2026-05-14T00:00:00.000Z",
+        expiresAt: "2026-05-21T00:00:00.000Z",
+        status: "approved",
+        requestedAt: "2026-05-14T00:00:00.000Z",
+        approvedAt: "2026-05-14T00:05:00.000Z",
+        approvedByName: "Alex Rivera",
+        approvalNote: "Approved via SMS",
+        note: "Approved via SMS",
+        updatedAt: "2026-05-14T00:05:00.000Z",
+        deliveryChannel: "sms",
+        requestedPhone: "+15550006666"
+      }
+    });
+
+    const saveResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(newJob.id)}`, {
+      method: "PUT",
+      headers: authHeaders(),
+      body: JSON.stringify(newJob)
+    });
+    assert.equal(saveResponse.status, 200);
+
+    const store = JSON.parse(await readFile(backend.workspace.dataFile, "utf8"));
+    const stored = (store.jobs || []).find((entry) => entry?.job?.id === newJob.id);
+    assert.ok(stored);
+
+    // tokenHash/status/timestamps stay plaintext -- they're needed for
+    // findBySmsConsentTokenHash's index scan and expiry checks.
+    assert.equal(stored.job.smsConsent.tokenHash, "sms-consent-token-hash");
+    assert.equal(stored.job.smsConsent.status, "approved");
+
+    for (const fieldPath of ["requestedPhone", "approvedByName", "approvalNote", "note"]) {
+      const persisted = stored.job.smsConsent[fieldPath];
+      assert.equal(persisted.startsWith("enc_v1:"), true, `smsConsent.${fieldPath} should be encrypted`);
+      assert.notEqual(persisted, newJob.smsConsent[fieldPath]);
+    }
+
+    const decryptField = (fieldPath) =>
+      decryptSensitiveFieldForTest(stored.job.smsConsent[fieldPath], "integration-test-encryption-key", {
+        aad: buildSensitiveFieldAadForTest({ orgId: "org-demo", jobId: newJob.id, fieldPath: `smsConsent.${fieldPath}` })
+      });
+    assert.equal(decryptField("requestedPhone"), "+15550006666");
+    assert.equal(decryptField("approvedByName"), "Alex Rivera");
+    assert.equal(decryptField("approvalNote"), "Approved via SMS");
+    assert.equal(decryptField("note"), "Approved via SMS");
+
+    // Decrypt is transparent to API callers.
+    const getResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(newJob.id)}`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(getResponse.status, 200);
+    const getBody = await getResponse.json();
+    assert.equal(getBody.job?.smsConsent?.requestedPhone, "+15550006666");
+    assert.equal(getBody.job?.smsConsent?.approvedByName, "Alex Rivera");
+    assert.equal(getBody.job?.smsConsent?.approvalNote, "Approved via SMS");
+    assert.equal(getBody.job?.smsConsent?.note, "Approved via SMS");
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("backend loads legacy plaintext sms consent PII and rewrites it encrypted at rest", async () => {
+  const legacyJob = makeJob("job-sms-consent-legacy-plaintext", {
+    smsConsent: {
+      tokenHash: "legacy-sms-consent-token-hash",
+      issuedAt: "2026-05-01T00:00:00.000Z",
+      expiresAt: "2026-05-08T00:00:00.000Z",
+      status: "approved",
+      requestedAt: "2026-05-01T00:00:00.000Z",
+      approvedAt: "2026-05-01T00:05:00.000Z",
+      approvedByName: "Legacy Approver",
+      approvalNote: "Legacy approval note",
+      note: "Legacy approval note",
+      updatedAt: "2026-05-01T00:05:00.000Z",
+      deliveryChannel: "sms",
+      requestedPhone: "5551234567"
+    }
+  });
+
+  const backend = await startBackend({
+    seedJobs: [legacyJob],
+    envOverrides: {
+      TRADEFLOW_BACKEND_ENCRYPTION_KEY: "integration-test-encryption-key"
+    }
+  });
+
+  try {
+    const findResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(legacyJob.id)}`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(findResponse.status, 200);
+    const findBody = await findResponse.json();
+    assert.equal(findBody.job?.smsConsent?.requestedPhone, "5551234567");
+    assert.equal(findBody.job?.smsConsent?.approvedByName, "Legacy Approver");
+    assert.equal(findBody.job?.smsConsent?.approvalNote, "Legacy approval note");
+
+    const store = JSON.parse(await readFile(backend.workspace.dataFile, "utf8"));
+    const stored = (store.jobs || []).find((entry) => entry?.job?.id === legacyJob.id);
+    assert.ok(stored);
+
+    for (const fieldPath of ["requestedPhone", "approvedByName", "approvalNote", "note"]) {
+      assert.equal(
+        stored.job.smsConsent[fieldPath].startsWith("enc_v1:"),
+        true,
+        `smsConsent.${fieldPath} should be rewritten encrypted`
+      );
+      assert.notEqual(stored.job.smsConsent[fieldPath], legacyJob.smsConsent[fieldPath]);
+    }
+
+    const decryptField = (fieldPath) =>
+      decryptSensitiveFieldForTest(stored.job.smsConsent[fieldPath], "integration-test-encryption-key", {
+        aad: buildSensitiveFieldAadForTest({
+          orgId: "org-demo",
+          jobId: legacyJob.id,
+          fieldPath: `smsConsent.${fieldPath}`
+        })
+      });
+    assert.equal(decryptField("requestedPhone"), "5551234567");
+    assert.equal(decryptField("approvedByName"), "Legacy Approver");
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("backend reads old-key encrypted sms consent PII via key ring and rewrites it with the primary key", async () => {
+  const oldKeySecret = "integration-test-encryption-key-old";
+  const primaryKeySecret = "integration-test-encryption-key-primary";
+  const jobId = "job-sms-consent-key-rotation";
+  const fieldAad = (fieldPath) =>
+    buildSensitiveFieldAadForTest({ orgId: "org-demo", jobId, fieldPath: `smsConsent.${fieldPath}` });
+
+  const legacyJob = makeJob(jobId, {
+    smsConsent: {
+      tokenHash: "rotation-sms-consent-token-hash",
+      issuedAt: "2026-05-01T00:00:00.000Z",
+      expiresAt: "2026-05-08T00:00:00.000Z",
+      status: "approved",
+      requestedAt: "2026-05-01T00:00:00.000Z",
+      approvedAt: "2026-05-01T00:05:00.000Z",
+      approvedByName: "Rotation Approver",
+      approvalNote: "Rotation note",
+      note: "Rotation note",
+      updatedAt: "2026-05-01T00:05:00.000Z",
+      deliveryChannel: "sms",
+      requestedPhone: "5559876543"
+    }
+  });
+
+  const encryptedWithOldKey = {
+    ...legacyJob,
+    smsConsent: {
+      ...legacyJob.smsConsent,
+      requestedPhone: encryptSensitiveFieldForTest(legacyJob.smsConsent.requestedPhone, oldKeySecret, {
+        aad: fieldAad("requestedPhone")
+      }),
+      approvedByName: encryptSensitiveFieldForTest(legacyJob.smsConsent.approvedByName, oldKeySecret, {
+        aad: fieldAad("approvedByName")
+      }),
+      approvalNote: encryptSensitiveFieldForTest(legacyJob.smsConsent.approvalNote, oldKeySecret, {
+        aad: fieldAad("approvalNote")
+      }),
+      note: encryptSensitiveFieldForTest(legacyJob.smsConsent.note, oldKeySecret, {
+        aad: fieldAad("note")
+      })
+    }
+  };
+
+  const backend = await startBackend({
+    rawDataFileText: JSON.stringify(
+      {
+        version: 1,
+        jobs: [
+          {
+            orgId: "org-demo",
+            updatedAt: "2026-05-14T00:00:00.000Z",
+            job: encryptedWithOldKey
+          }
+        ]
+      },
+      null,
+      2
+    ),
+    envOverrides: {
+      TRADEFLOW_BACKEND_ENCRYPTION_KEY: primaryKeySecret,
+      TRADEFLOW_BACKEND_ENCRYPTION_KEY_RING: oldKeySecret
+    }
+  });
+
+  try {
+    const findResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(jobId)}`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(findResponse.status, 200);
+    const findBody = await findResponse.json();
+    assert.equal(findBody.job?.smsConsent?.requestedPhone, legacyJob.smsConsent.requestedPhone);
+    assert.equal(findBody.job?.smsConsent?.approvedByName, legacyJob.smsConsent.approvedByName);
+
+    const upsertResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(jobId)}`, {
+      method: "PUT",
+      headers: authHeaders(),
+      body: JSON.stringify(findBody.job)
+    });
+    assert.equal(upsertResponse.status, 200);
+
+    const store = JSON.parse(await readFile(backend.workspace.dataFile, "utf8"));
+    const stored = (store.jobs || []).find((entry) => entry?.job?.id === jobId);
+    assert.ok(stored);
+    assert.equal(stored.job.smsConsent.requestedPhone.startsWith("enc_v1:"), true);
+
+    assert.equal(
+      decryptSensitiveFieldForTest(stored.job.smsConsent.requestedPhone, primaryKeySecret, {
+        aad: fieldAad("requestedPhone")
+      }),
+      legacyJob.smsConsent.requestedPhone
+    );
+    assert.equal(
+      decryptSensitiveFieldForTest(stored.job.smsConsent.approvedByName, primaryKeySecret, {
+        aad: fieldAad("approvedByName")
+      }),
+      legacyJob.smsConsent.approvedByName
+    );
+    // No longer decryptable under the retired key -- confirms the rewrite
+    // actually re-encrypted with the primary key rather than leaving the
+    // old ciphertext in place.
+    assert.equal(decryptSensitiveFieldForTest(stored.job.smsConsent.requestedPhone, oldKeySecret), null);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("backend safely redacts undecryptable sms consent PII on the job record while keeping the record and APIs operational", async () => {
+  const jobId = "job-sms-consent-undecryptable";
+  const undecryptableRecord = {
+    version: 1,
+    jobs: [
+      {
+        orgId: "org-demo",
+        updatedAt: "2026-05-14T00:00:00.000Z",
+        job: {
+          ...makeJob(jobId),
+          smsConsent: {
+            tokenHash: "undecryptable-sms-consent-token-hash",
+            issuedAt: "2026-05-01T00:00:00.000Z",
+            expiresAt: "2026-05-08T00:00:00.000Z",
+            status: "approved",
+            requestedAt: "2026-05-01T00:00:00.000Z",
+            approvedAt: "2026-05-01T00:05:00.000Z",
+            approvedByName: "enc_v1:not-valid-base64",
+            approvalNote: "enc_v1:short",
+            note: "",
+            updatedAt: "2026-05-01T00:05:00.000Z",
+            deliveryChannel: "sms",
+            requestedPhone: "enc_v1:also-not-valid-base64"
+          }
+        }
+      }
+    ]
+  };
+
+  const backend = await startBackend({
+    rawDataFileText: JSON.stringify(undecryptableRecord, null, 2),
+    envOverrides: {
+      TRADEFLOW_BACKEND_ENCRYPTION_KEY: "integration-test-encryption-key"
+    }
+  });
+
+  try {
+    const findResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(jobId)}`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(findResponse.status, 200);
+    const findBody = await findResponse.json();
+    // Undecryptable fields redact to empty rather than crashing the record,
+    // and (critically) do not fall back to a "Customer"-style placeholder
+    // that would mask the decrypt failure and get re-encrypted over the
+    // real ciphertext on the next write.
+    assert.equal(findBody.job?.smsConsent?.requestedPhone, "");
+    assert.equal(findBody.job?.smsConsent?.approvedByName, "");
+    assert.equal(findBody.job?.smsConsent?.approvalNote, "");
+    // The record itself, and its non-sensitive fields, survive.
+    assert.equal(findBody.job?.smsConsent?.status, "approved");
+    assert.equal(findBody.job?.smsConsent?.tokenHash, "undecryptable-sms-consent-token-hash");
+
+    const listResponse = await fetch(`${backend.baseUrl}/api/jobs`, {
+      method: "GET",
+      headers: authHeaders()
+    });
+    assert.equal(listResponse.status, 200);
+  } finally {
+    await backend.stop();
+  }
+});
+
 test("backend preserves schedule fields through job read/write roundtrip", async () => {
   const scheduledJob = makeJob("job-schedule-roundtrip", {
     scheduledFor: "2026-06-24",

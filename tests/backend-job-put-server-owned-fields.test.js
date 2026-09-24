@@ -154,6 +154,54 @@ test("a PUT payload that explicitly clears server-owned fields (e.g. the estimat
   }
 });
 
+test("an ordinary status-only PUT preserves encrypted-at-rest sms consent PII across the round trip", async () => {
+  // Combines the server-owned-field preservation fix above with the
+  // job.smsConsent encryption-at-rest feature: an ordinary status-only PUT
+  // must still carry forward the stored (encrypted) smsConsent, and a
+  // subsequent GET must still decrypt it back to plaintext for the caller.
+  const seededJob = makeJob("job-put-preserves-encrypted-sms-consent", {
+    status: "approved",
+    smsConsent: makeApprovedSmsConsent("+15550006666")
+  });
+  const backend = await startBackend({
+    seedJobs: [seededJob],
+    envOverrides: {
+      TRADEFLOW_BACKEND_ENCRYPTION_KEY: "integration-test-put-server-owned-key"
+    }
+  });
+
+  try {
+    const { response, body } = await putJob(backend.baseUrl, seededJob.id, {
+      id: seededJob.id,
+      customer: seededJob.customer,
+      tradeType: seededJob.tradeType,
+      laborRate: seededJob.laborRate,
+      rawTranscript: seededJob.rawTranscript,
+      photos: seededJob.photos,
+      status: "scheduled",
+      scheduledFor: "2026-06-01",
+      assignedTo: "Crew A",
+      summary: seededJob.summary,
+      lineItems: seededJob.lineItems,
+      recommendedFollowUp: seededJob.recommendedFollowUp,
+      customerMessage: seededJob.customerMessage,
+      createdAt: seededJob.createdAt
+    });
+
+    assert.equal(response.status, 200);
+    assert.equal(body.job?.status, "scheduled");
+    assert.equal(body.job?.smsConsent?.status, "approved");
+    assert.equal(body.job?.smsConsent?.requestedPhone, "+15550006666");
+    assert.equal(body.job?.smsConsent?.approvedByName, "Alex Rivera");
+
+    const loaded = await getJob(backend.baseUrl, seededJob.id);
+    assert.equal(loaded.body.job?.smsConsent?.status, "approved");
+    assert.equal(loaded.body.job?.smsConsent?.requestedPhone, "+15550006666");
+  } finally {
+    await backend.stop();
+  }
+});
+
 test("rejects an absurd laborRate/line-item price instead of persisting and later texting it to a customer", async () => {
   // Regression test for a low-severity correctness nit: money fields were
   // rounded but never range-checked, so a stray exponent (e.g. `1e21`) would
