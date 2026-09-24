@@ -142,7 +142,14 @@ const SENSITIVE_JOB_FIELDS = Object.freeze([
   "smsConsent.requestedPhone",
   "smsConsent.approvedByName",
   "smsConsent.approvalNote",
-  "smsConsent.note"
+  "smsConsent.note",
+  // job.customerSignOff (the customer e-signature/estimate-approval flow) is
+  // a distinct consent surface from smsConsent above, but carries the same
+  // shape of PII (approver name, free-text notes) and was flagged as the
+  // same class of exposure. No phone/email field exists on this object.
+  "customerSignOff.approvedByName",
+  "customerSignOff.approvalNote",
+  "customerSignOff.note"
 ]);
 // Fields the server writes as a side effect of its own flows (send, consent
 // approval, sign-off, deposit checkout). A client PUT must never be able to
@@ -1622,6 +1629,16 @@ function readSensitiveField(job, fieldPath) {
       return job.smsConsent && typeof job.smsConsent === "object" ? job.smsConsent.approvalNote : null;
     case "smsConsent.note":
       return job.smsConsent && typeof job.smsConsent === "object" ? job.smsConsent.note : null;
+    case "customerSignOff.approvedByName":
+      return job.customerSignOff && typeof job.customerSignOff === "object"
+        ? job.customerSignOff.approvedByName
+        : null;
+    case "customerSignOff.approvalNote":
+      return job.customerSignOff && typeof job.customerSignOff === "object"
+        ? job.customerSignOff.approvalNote
+        : null;
+    case "customerSignOff.note":
+      return job.customerSignOff && typeof job.customerSignOff === "object" ? job.customerSignOff.note : null;
     default:
       return null;
   }
@@ -1669,6 +1686,21 @@ function writeSensitiveField(job, fieldPath, value) {
     case "smsConsent.note":
       if (job.smsConsent && typeof job.smsConsent === "object") {
         job.smsConsent.note = value;
+      }
+      break;
+    case "customerSignOff.approvedByName":
+      if (job.customerSignOff && typeof job.customerSignOff === "object") {
+        job.customerSignOff.approvedByName = value;
+      }
+      break;
+    case "customerSignOff.approvalNote":
+      if (job.customerSignOff && typeof job.customerSignOff === "object") {
+        job.customerSignOff.approvalNote = value;
+      }
+      break;
+    case "customerSignOff.note":
+      if (job.customerSignOff && typeof job.customerSignOff === "object") {
+        job.customerSignOff.note = value;
       }
       break;
     default:
