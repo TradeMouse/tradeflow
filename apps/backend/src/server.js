@@ -131,7 +131,25 @@ const SENSITIVE_JOB_FIELDS = Object.freeze([
   "customer.phone",
   "customer.address",
   "customer.email",
-  "rawTranscript"
+  "rawTranscript",
+  // job.smsConsent carries the same category of PII as the SMS-consent
+  // registry (Backend H9's registry fix landed in PR #50) but on the job
+  // record itself - the registry's own copy is encrypted, this one wasn't.
+  // Same field set as CONSENT_SENSITIVE_FIELDS in
+  // file-backed-sms-consent-registry.js; tokenHash/status/timestamps stay
+  // plaintext since they're needed for indexing (findBySmsConsentTokenHash
+  // scans this field) and expiry checks.
+  "smsConsent.requestedPhone",
+  "smsConsent.approvedByName",
+  "smsConsent.approvalNote",
+  "smsConsent.note",
+  // job.customerSignOff (the customer e-signature/estimate-approval flow) is
+  // a distinct consent surface from smsConsent above, but carries the same
+  // shape of PII (approver name, free-text notes) and was flagged as the
+  // same class of exposure. No phone/email field exists on this object.
+  "customerSignOff.approvedByName",
+  "customerSignOff.approvalNote",
+  "customerSignOff.note"
 ]);
 // Fields the server writes as a side effect of its own flows (send, consent
 // approval, sign-off, deposit checkout). A client PUT must never be able to
@@ -1603,6 +1621,24 @@ function readSensitiveField(job, fieldPath) {
       return job.customer && typeof job.customer === "object" ? job.customer.email : null;
     case "rawTranscript":
       return job.rawTranscript;
+    case "smsConsent.requestedPhone":
+      return job.smsConsent && typeof job.smsConsent === "object" ? job.smsConsent.requestedPhone : null;
+    case "smsConsent.approvedByName":
+      return job.smsConsent && typeof job.smsConsent === "object" ? job.smsConsent.approvedByName : null;
+    case "smsConsent.approvalNote":
+      return job.smsConsent && typeof job.smsConsent === "object" ? job.smsConsent.approvalNote : null;
+    case "smsConsent.note":
+      return job.smsConsent && typeof job.smsConsent === "object" ? job.smsConsent.note : null;
+    case "customerSignOff.approvedByName":
+      return job.customerSignOff && typeof job.customerSignOff === "object"
+        ? job.customerSignOff.approvedByName
+        : null;
+    case "customerSignOff.approvalNote":
+      return job.customerSignOff && typeof job.customerSignOff === "object"
+        ? job.customerSignOff.approvalNote
+        : null;
+    case "customerSignOff.note":
+      return job.customerSignOff && typeof job.customerSignOff === "object" ? job.customerSignOff.note : null;
     default:
       return null;
   }
@@ -1631,6 +1667,41 @@ function writeSensitiveField(job, fieldPath, value) {
       break;
     case "rawTranscript":
       job.rawTranscript = value;
+      break;
+    case "smsConsent.requestedPhone":
+      if (job.smsConsent && typeof job.smsConsent === "object") {
+        job.smsConsent.requestedPhone = value;
+      }
+      break;
+    case "smsConsent.approvedByName":
+      if (job.smsConsent && typeof job.smsConsent === "object") {
+        job.smsConsent.approvedByName = value;
+      }
+      break;
+    case "smsConsent.approvalNote":
+      if (job.smsConsent && typeof job.smsConsent === "object") {
+        job.smsConsent.approvalNote = value;
+      }
+      break;
+    case "smsConsent.note":
+      if (job.smsConsent && typeof job.smsConsent === "object") {
+        job.smsConsent.note = value;
+      }
+      break;
+    case "customerSignOff.approvedByName":
+      if (job.customerSignOff && typeof job.customerSignOff === "object") {
+        job.customerSignOff.approvedByName = value;
+      }
+      break;
+    case "customerSignOff.approvalNote":
+      if (job.customerSignOff && typeof job.customerSignOff === "object") {
+        job.customerSignOff.approvalNote = value;
+      }
+      break;
+    case "customerSignOff.note":
+      if (job.customerSignOff && typeof job.customerSignOff === "object") {
+        job.customerSignOff.note = value;
+      }
       break;
     default:
       break;

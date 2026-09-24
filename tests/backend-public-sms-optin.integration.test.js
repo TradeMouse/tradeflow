@@ -5,7 +5,11 @@ import { readFile, stat } from "node:fs/promises";
 
 import { authHeaders, startBackend } from "./helpers/backend-test-harness.js";
 import { makeBackendJob as makeJob } from "./helpers/job-fixtures.js";
-import { buildConsentFieldAadForTest, decryptSensitiveFieldForTest } from "./helpers/encryption-test-helpers.js";
+import {
+  buildConsentFieldAadForTest,
+  buildSensitiveFieldAadForTest,
+  decryptSensitiveFieldForTest
+} from "./helpers/encryption-test-helpers.js";
 
 async function startTwilioCaptureServer({
   statusCode = 200,
@@ -316,6 +320,143 @@ test("public sms opt-in encrypts requestedPhone and approver name at rest when a
       });
     assert.equal(decryptField("requestedPhone"), "5550006666");
     assert.equal(decryptField("approvedByName"), "Alex Rivera");
+  } finally {
+    await backend.stop();
+    await twilio.close();
+  }
+});
+
+test("a job-linked sms consent approval encrypts PII on both the job record and the registry at rest, concurrently", async () => {
+  // A job-linked consent approval (via job-send's issued token, unlike the
+  // org-wide public opt-in above) writes the same approval PII to *two*
+  // stores in one request: job.smsConsent on the job record, and the
+  // SMS-consent registry (Backend H9, PR #50). Both must end up encrypted
+  // at rest, under their own AAD binding, from the same request.
+  const twilio = await startTwilioCaptureServer();
+  const job = makeJob("job-linked-sms-consent-encrypted", {
+    status: "approved",
+    customer: { name: "Alex Rivera", phone: "+15550006666", address: "10 Oak Street" },
+    tradeType: "estimate",
+    summary: "Job-linked consent encrypted at rest",
+    lineItems: [{ description: "Labor", quantity: 1, unitPrice: 95, total: 95 }]
+  });
+  const backend = await startBackend({
+    seedJobs: [job],
+    envOverrides: {
+      TRADEFLOW_CUSTOMER_SIGNOFF_PAGE_BASE_URL: "https://customer.tradeflow.test/signoff",
+      TRADEFLOW_CUSTOMER_SIGNOFF_TOKEN_TTL_MS: "60000",
+      TRADEFLOW_SMS_TWILIO_ACCOUNT_SID: "AC1234567890",
+      TRADEFLOW_SMS_TWILIO_AUTH_TOKEN: "twilio-secret",
+      TRADEFLOW_SMS_TWILIO_FROM_NUMBER: "+15551234567",
+      TRADEFLOW_SMS_TWILIO_URL: twilio.url,
+      TRADEFLOW_SMS_CONSENT_PAGE_BASE_URL: "https://tradeflow.test/sms-consent",
+      TRADEFLOW_BACKEND_STORAGE_MODE: "journal",
+      TRADEFLOW_BACKEND_ENCRYPTION_KEY: "integration-test-concurrent-encryption-key"
+    }
+  });
+
+  try {
+    const sendResponse = await fetch(`${backend.baseUrl}/api/jobs/${encodeURIComponent(job.id)}/send`, {
+      method: "POST",
+      headers: {
+        ...authHeaders(),
+        "Idempotency-Key": "job-linked-consent-encrypted-send-key"
+      },
+      body: JSON.stringify({
+        channel: "sms",
+        recipient: "+15550006666",
+        message: "Estimate ready."
+      })
+    });
+    assert.equal(sendResponse.status, 200);
+    assert.equal(twilio.requests.length, 1);
+    const consentText = new URLSearchParams(twilio.requests[0].body).get("Body") || "";
+    const consentUrlMatch = consentText.match(/https:\/\/tradeflow\.test\/sms-consent\?[^\s]+/);
+    assert.ok(consentUrlMatch);
+    const consentToken = new URL(consentUrlMatch[0]).searchParams.get("token");
+    assert.ok(consentToken);
+
+    const approvalResponse = await fetch(
+      `${backend.baseUrl}/api/sms-consents?token=${encodeURIComponent(consentToken)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          approvedByName: "Alex Rivera",
+          approvalNote: "Approved from the job link",
+          mobile: "+15550006666",
+          consent: true
+        })
+      }
+    );
+    assert.equal(approvalResponse.status, 200);
+    const approvalBody = await approvalResponse.json();
+    // The API surface stays plaintext regardless of encryption-at-rest.
+    assert.equal(approvalBody.smsConsent?.status, "approved");
+    assert.equal(approvalBody.smsConsent?.requestedPhone, "+15550006666");
+    assert.equal(approvalBody.smsConsent?.approvedByName, "Alex Rivera");
+
+    // 1. The job record's own smsConsent PII is encrypted at rest. In
+    // journal storage mode, ordinary writes land in the WAL (the snapshot
+    // file is only rewritten on checkpoint), so read the durable record back
+    // from the WAL's last matching upsert entry rather than the snapshot.
+    const walText = await readFile(`${backend.workspace.dataFile}.wal.jsonl`, "utf8");
+    const walEntries = walText
+      .split(/\r?\n/u)
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+    const storedJobEntry = walEntries
+      .filter((entry) => entry.type === "upsert" && entry.record?.job?.id === job.id)
+      .at(-1);
+    assert.ok(storedJobEntry);
+    for (const fieldPath of ["requestedPhone", "approvedByName", "approvalNote", "note"]) {
+      assert.equal(
+        storedJobEntry.record.job.smsConsent[fieldPath].startsWith("enc_v1:"),
+        true,
+        `job.smsConsent.${fieldPath} should be encrypted`
+      );
+    }
+    // The job store keeps the E.164-formatted recipient (as job-send.js
+    // issued it); the registry below normalizes to digits-only. Same PII,
+    // two independently-encrypted representations.
+    assert.equal(
+      decryptSensitiveFieldForTest(
+        storedJobEntry.record.job.smsConsent.requestedPhone,
+        "integration-test-concurrent-encryption-key",
+        {
+          aad: buildSensitiveFieldAadForTest({
+            orgId: "org-demo",
+            jobId: job.id,
+            fieldPath: "smsConsent.requestedPhone"
+          })
+        }
+      ),
+      "+15550006666"
+    );
+
+    // 2. The registry's independent copy of the same approval is *also*
+    // encrypted at rest, under its own (orgId, tokenHash, fieldPath) AAD.
+    const registryFilePath = `${backend.workspace.dataFile}.sms-consents.json`;
+    const registryStore = JSON.parse(await readFile(registryFilePath, "utf8"));
+    const storedConsent = registryStore.consents.find((entry) => entry.orgId === "org-demo");
+    assert.ok(storedConsent);
+    for (const fieldPath of ["requestedPhone", "approvedByName", "approvalNote", "note"]) {
+      assert.equal(
+        storedConsent[fieldPath].startsWith("enc_v1:"),
+        true,
+        `registry.${fieldPath} should be encrypted`
+      );
+    }
+    assert.equal(
+      decryptSensitiveFieldForTest(storedConsent.requestedPhone, "integration-test-concurrent-encryption-key", {
+        aad: buildConsentFieldAadForTest({
+          orgId: "org-demo",
+          tokenHash: storedConsent.tokenHash,
+          fieldPath: "requestedPhone"
+        })
+      }),
+      "5550006666"
+    );
   } finally {
     await backend.stop();
     await twilio.close();
