@@ -2211,15 +2211,27 @@ function sanitizeStatus(value) {
   return ALLOWED_STATUS.has(value) ? value : null;
 }
 
+// Field-service estimates are never realistically this large; anything
+// beyond this is almost certainly bad input (a stray exponent, a unit
+// mixup) rather than a real labor rate or line-item price, and letting it
+// through would flow unbounded into persisted records and outbound SMS/
+// email bodies.
+const MAX_MONEY_VALUE = 10_000_000;
+
 function sanitizeMoney(value) {
   const number = typeof value === "number" ? value : Number(value);
-  if (!Number.isFinite(number)) {
+  if (!Number.isFinite(number) || Math.abs(number) > MAX_MONEY_VALUE) {
     return null;
   }
 
   return roundMoney(number);
 }
 
+// Returns null (not 0) for non-positive input. Callers that treat
+// `targetCount` as "how many delivery targets did we intend to reach" rely
+// on this: an explicit 0/negative count is not meaningful data, so it falls
+// through to a real count derived from the actual targets array (or 1)
+// rather than persisting a bogus zero.
 function sanitizePositiveInteger(value) {
   const number = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(number)) {

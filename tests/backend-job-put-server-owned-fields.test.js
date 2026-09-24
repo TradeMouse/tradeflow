@@ -153,3 +153,26 @@ test("a PUT payload that explicitly clears server-owned fields (e.g. the estimat
     await backend.stop();
   }
 });
+
+test("rejects an absurd laborRate/line-item price instead of persisting and later texting it to a customer", async () => {
+  // Regression test for a low-severity correctness nit: money fields were
+  // rounded but never range-checked, so a stray exponent (e.g. `1e21`) would
+  // persist as-is and flow straight into outbound SMS/email bodies.
+  const seededJob = makeJob("job-put-rejects-absurd-money", { status: "draft" });
+  const backend = await startBackend({ seedJobs: [seededJob] });
+
+  try {
+    const { response, body } = await putJob(backend.baseUrl, seededJob.id, {
+      ...seededJob,
+      laborRate: 1e21
+    });
+
+    assert.equal(response.status, 422);
+    assert.match(body.error || "", /invalid job payload/i);
+
+    const loaded = await getJob(backend.baseUrl, seededJob.id);
+    assert.equal(loaded.body.job?.laborRate, seededJob.laborRate);
+  } finally {
+    await backend.stop();
+  }
+});
