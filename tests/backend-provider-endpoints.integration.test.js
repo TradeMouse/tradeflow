@@ -1361,6 +1361,46 @@ test("send endpoint trusts an explicitly allowlisted Host for the sign-off link 
   }
 });
 
+test("non-health routes share a per-client API rate limit; health checks do not", async () => {
+  const backend = await startBackend({
+    envOverrides: {
+      TRADEFLOW_API_RATE_LIMIT_REQUESTS: "2",
+      TRADEFLOW_API_RATE_LIMIT_WINDOW_MS: "60000"
+    }
+  });
+
+  try {
+    const healthStatuses = [];
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const response = await fetch(`${backend.baseUrl}/health`);
+      healthStatuses.push(response.status);
+    }
+    assert.deepEqual(healthStatuses, [200, 200, 200]);
+
+    const jobStatuses = [];
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const response = await fetch(`${backend.baseUrl}/api/jobs`);
+      jobStatuses.push(response.status);
+    }
+    // Unauthenticated job reads are rejected, but the first two still reach
+    // auth. The third is cut off before that, and a different route from the
+    // same client (sign-in) shares the bucket.
+    assert.deepEqual(jobStatuses, [401, 401, 429]);
+
+    const signInResponse = await fetch(`${backend.baseUrl}/api/auth/sign-in`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}"
+    });
+    assert.equal(signInResponse.status, 429);
+
+    const pageResponse = await fetch(`${backend.baseUrl}/signoff`);
+    assert.equal(pageResponse.status, 429);
+  } finally {
+    await backend.stop();
+  }
+});
+
 test("public unauthenticated routes are rate limited per client", async () => {
   const backend = await startBackend({
     envOverrides: {

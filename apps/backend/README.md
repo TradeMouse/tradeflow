@@ -317,6 +317,12 @@ See `docs/PHASE3_PROVIDER_SLO.md` for current SLO/error-budget policy.
 - `TRADEFLOW_BACKEND_MEDIA_MAX_UPLOAD_BYTES` (optional, default `8000000`; clamped to `50000`-`25000000`)
 - `TRADEFLOW_BACKEND_SMS_CONSENT_FILE` (optional; defaults to `${TRADEFLOW_BACKEND_DATA_FILE}.sms-consents.json`)
 - `TRADEFLOW_PUBLIC_SMS_CONSENT_ORG_ID` (optional; org id used by the unauthenticated public SMS-consent bootstrap route when the request omits one)
+- `TRADEFLOW_API_RATE_LIMIT_REQUESTS` (optional, default `120`; clamped to `1`-`10000`). Per-client budget for every route except `/health`, `/health/ready`, and CORS preflights. One address shares one bucket.
+- `TRADEFLOW_API_RATE_LIMIT_WINDOW_MS` (optional, default `60000`; clamped to `1000`-`86400000`)
+- `TRADEFLOW_PUBLIC_RATE_LIMIT_REQUESTS` (optional, default `30`; clamped to `1`-`10000`). Tighter per-client cap for unauthenticated sign-off and SMS-consent routes, inside the API budget.
+- `TRADEFLOW_PUBLIC_RATE_LIMIT_WINDOW_MS` (optional, default `60000`; clamped to `1000`-`86400000`)
+- `TRADEFLOW_PROVIDER_RATE_LIMIT_REQUESTS` (optional, default `20`; clamped to `1`-`10000`). Tighter per-org cap for provider transcription and extraction.
+- `TRADEFLOW_PROVIDER_RATE_LIMIT_WINDOW_MS` (optional, default `60000`; clamped to `1000`-`86400000`)
 - `TRADEFLOW_AUTH_SESSION_TTL_SECONDS` (optional, default `900`; clamped to `1`-`86400`)
 - `TRADEFLOW_AUTH_REFRESH_TTL_SECONDS` (optional, default `86400`; clamped to `1`-`2592000`)
 - `TRADEFLOW_BACKEND_LOG_LEVEL` (optional, default `info`; one of `debug|info|warn|error`)

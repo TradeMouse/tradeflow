@@ -91,6 +91,12 @@ const LOG_EVENT_FIELD_ALLOWLIST = Object.freeze({
     "method",
     "route",
     "path"
+  ]),
+  api_route_rate_limited: Object.freeze([
+    "requestId",
+    "method",
+    "route",
+    "path"
   ])
 });
 

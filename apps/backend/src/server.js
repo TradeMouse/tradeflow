@@ -264,6 +264,21 @@ const publicRequestLimiter = createProviderRequestLimiter({
     max: 86_400_000
   })
 });
+// Edge Caddy stays the stock image, which has no HTTP rate_limit directive.
+// This bucket is the stand-in: every non-health request from a client address
+// shares one window, so a flood of authenticated API calls, sign-in attempts,
+// or static page fetches is rejected before the handler reads a body. Public
+// and provider limiters above stay tighter special cases inside this budget.
+const apiRequestLimiter = createProviderRequestLimiter({
+  maxRequests: readProviderRateLimit(process.env.TRADEFLOW_API_RATE_LIMIT_REQUESTS, 120, {
+    min: 1,
+    max: 10_000
+  }),
+  windowMs: readProviderRateLimit(process.env.TRADEFLOW_API_RATE_LIMIT_WINDOW_MS, 60_000, {
+    min: 1_000,
+    max: 86_400_000
+  })
+});
 const observability = createBackendObservability({
   logLevel: process.env.TRADEFLOW_BACKEND_LOG_LEVEL || process.env.TRADEFLOW_LOG_LEVEL || "info"
 });
@@ -386,6 +401,23 @@ const server = createServer(async (request, response) => {
       response.writeHead(204);
       response.end();
       return;
+    }
+
+    // Health probes (compose, load balancers) must not consume or trip the
+    // client budget. Everything else — API, auth, metrics, static pages —
+    // does, keyed by the immediate client address.
+    if (!isHealthRoute(url.pathname)) {
+      const clientKey = resolvePublicRateLimitClientKey(request);
+      if (!apiRequestLimiter.allow({ orgId: clientKey, capability: "api" })) {
+        observability.log("warn", "api_route_rate_limited", {
+          requestId: requestContext.requestId,
+          method: request.method,
+          route: requestContext.route,
+          path: url.pathname
+        });
+        writeJson(response, 429, { error: "Too many requests" });
+        return;
+      }
     }
 
     if (isPublicUnauthenticatedRoute(url.pathname)) {
@@ -2400,6 +2432,10 @@ const PUBLIC_UNAUTHENTICATED_ROUTE_PATTERN = /^\/api\/(customer-signoffs(\/appro
 
 function isPublicUnauthenticatedRoute(pathname) {
   return PUBLIC_UNAUTHENTICATED_ROUTE_PATTERN.test(sanitizeString(pathname, 2_000) || "");
+}
+
+function isHealthRoute(pathname) {
+  return pathname === "/health" || pathname === "/health/ready";
 }
 
 function resolvePublicRateLimitClientKey(request) {

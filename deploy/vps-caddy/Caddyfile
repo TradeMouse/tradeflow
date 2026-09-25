@@ -9,6 +9,7 @@
   }
 
   # Cap inbound bodies at the edge so oversized uploads never reach Node.
+  # Request rate stays on the backend (stock caddy:2-alpine has no rate_limit).
   request_body {
     max_size 80MB
   }
