@@ -805,19 +805,34 @@ function normalizeComparableCaptureValue(value) {
 function mergeCapturedDraftWithExtraction(originalJob, job, extraction) {
   const currentJob = job && typeof job === "object" ? job : {};
   const original = originalJob && typeof originalJob === "object" ? originalJob : {};
+  // Recapture / "additional time" recordings must not wipe a prior estimate.
+  // First capture (empty transcript, still drafting) still lets extraction fill.
+  const preserveExistingEstimate = shouldPreserveExistingEstimate(original);
   const mergedCustomer = mergeCapturedCustomer(original.customer, currentJob.customer, extraction.customer);
-  const summary = mergeCapturedTextField(currentJob.summary, original.summary, extraction.summary);
+  const summary = mergeCapturedTextField(
+    currentJob.summary,
+    original.summary,
+    extraction.summary,
+    preserveExistingEstimate
+  );
   const recommendedFollowUp = mergeCapturedTextField(
     currentJob.recommendedFollowUp,
     original.recommendedFollowUp,
-    extraction.recommendedFollowUp
+    extraction.recommendedFollowUp,
+    preserveExistingEstimate
   );
   const customerMessage = mergeCapturedTextField(
     currentJob.customerMessage,
     original.customerMessage,
-    extraction.customerMessage
+    extraction.customerMessage,
+    preserveExistingEstimate
   );
-  const lineItems = mergeCapturedLineItems(original.lineItems, currentJob.lineItems, extraction.lineItems);
+  const lineItems = mergeCapturedLineItems(
+    original.lineItems,
+    currentJob.lineItems,
+    extraction.lineItems,
+    preserveExistingEstimate
+  );
 
   return {
     ...currentJob,
@@ -827,6 +842,15 @@ function mergeCapturedDraftWithExtraction(originalJob, job, extraction) {
     customerMessage,
     lineItems
   };
+}
+
+function shouldPreserveExistingEstimate(job) {
+  const status = sanitizeString(job?.status, "");
+  if (status === "ready_for_review") {
+    return true;
+  }
+
+  return Boolean(sanitizeString(job?.rawTranscript, ""));
 }
 
 function mergeCapturedCustomer(originalCustomer, currentCustomer, extractedCustomer) {
@@ -869,13 +893,19 @@ function mergeCapturedCustomer(originalCustomer, currentCustomer, extractedCusto
   return merged;
 }
 
-function mergeCapturedTextField(currentValue, originalValue, extractedValue) {
+function mergeCapturedTextField(currentValue, originalValue, extractedValue, preserveExisting = false) {
   const current = sanitizeString(currentValue, "");
   const original = sanitizeString(originalValue, "");
   const extracted = sanitizeString(extractedValue, "");
 
   if (current && current !== original) {
     return current;
+  }
+
+  // On recapture, keep the contractor's existing estimate text unless they
+  // explicitly voice-edited it this session.
+  if (preserveExisting && original) {
+    return original;
   }
 
   if (extracted) {
@@ -885,16 +915,34 @@ function mergeCapturedTextField(currentValue, originalValue, extractedValue) {
   return current;
 }
 
-function mergeCapturedLineItems(originalLineItems, currentLineItems, extractedLineItems) {
+function mergeCapturedLineItems(
+  originalLineItems,
+  currentLineItems,
+  extractedLineItems,
+  preserveExisting = false
+) {
   const normalizedOriginal = normalizeLineItemsForMerge(originalLineItems);
   const normalizedCurrent = normalizeLineItemsForMerge(currentLineItems);
   const normalizedExtracted = normalizeLineItemsForMerge(extractedLineItems);
 
   if (normalizedCurrent.length !== normalizedOriginal.length) {
+    if (preserveExisting) {
+      // Voice already changed the line items — keep that result. Do not layer
+      // extraction replacements on top during recapture.
+      return normalizedCurrent;
+    }
+
     return mergeUniqueLineItems(normalizedCurrent, normalizedExtracted);
   }
 
   if (normalizedExtracted.length > 0) {
+    // Recapture must keep the prior estimate. Voice-added line items already
+    // diverge current from original (handled above). Do not let extraction
+    // replace or append over an unchanged estimate.
+    if (preserveExisting && normalizedCurrent.length > 0) {
+      return normalizedCurrent;
+    }
+
     return normalizedExtracted;
   }
 

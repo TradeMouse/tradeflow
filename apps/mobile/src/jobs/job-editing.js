@@ -130,17 +130,30 @@ function applyVoiceEditInstructions(job, transcript) {
 
   applyStringCommand(
     lowerTranscript,
-    /(?:schedule(?:d)?(?:\s+for|\s+on)?|dispatch(?:ed)?(?:\s+for|\s+to)?)(?:\s+and)?\s*(?:is|to|for|on|=|:)?\s*([^.;]+)/i,
+    // Word-boundary connectors are required: a bare `to` alternative used to
+    // swallow the leading letters of "today"/"tomorrow" (capture became
+    // "day"/"morrow"), normalize returned "", and existing schedules were wiped.
+    /(?:schedule(?:d)?(?:\s+for|\s+on)?|dispatch(?:ed)?(?:\s+for|\s+to)?)(?:\s+and)?\s*(?:\bis\b|\bto\b|\bfor\b|\bon\b|=|:)?\s*([^.;]+)/i,
     (value) => {
-      nextJob.scheduledFor = normalizeScheduleDateValue(value);
+      const scheduledFor = normalizeScheduleDateValue(value);
+      // Only apply when the spoken date actually parses — never clear an
+      // existing schedule because the voice phrase was ambiguous.
+      if (scheduledFor) {
+        nextJob.scheduledFor = scheduledFor;
+      }
     }
   );
 
   applyStringCommand(
     lowerTranscript,
-    /(?:assign(?:ed)? to|dispatch(?:ed)?(?:\s+to)?|technician is|dispatcher is|crew is)\s+(?:is|to|=|:)?\s*([^.;]+)/i,
+    // Require "dispatch … to" so "dispatch for <date>" stays a schedule phrase
+    // and does not overwrite assignedTo with the date fragment.
+    /(?:assign(?:ed)? to|dispatch(?:ed)?\s+to|technician is|dispatcher is|crew is)\s+(?:is|to|=|:)?\s*([^.;]+)/i,
     (value) => {
-      nextJob.assignedTo = sanitizeString(value, "");
+      const assignedTo = sanitizeString(value, "");
+      if (assignedTo) {
+        nextJob.assignedTo = assignedTo;
+      }
     }
   );
 
