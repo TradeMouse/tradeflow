@@ -17,6 +17,7 @@ export class JournalBackedJobStore {
   #loadPromise = null;
   #writeQueue = Promise.resolve();
   #lastPersistence;
+  #lastAtomicWriteDetail = "";
   #walOpsSinceCheckpoint = 0;
   #walBytesSinceCheckpoint = 0;
 
@@ -586,7 +587,8 @@ export class JournalBackedJobStore {
         return this.#createPersistenceStatus({
           attempted: true,
           persisted: false,
-          reason: "file_write_failed"
+          reason: "file_write_failed",
+          detail: this.#lastAtomicWriteDetail
         });
       }
 
@@ -595,7 +597,8 @@ export class JournalBackedJobStore {
         return this.#createPersistenceStatus({
           attempted: true,
           persisted: false,
-          reason: "file_write_failed"
+          reason: "file_write_failed",
+          detail: this.#lastAtomicWriteDetail
         });
       }
 
@@ -645,11 +648,12 @@ export class JournalBackedJobStore {
       try {
         await mkdir(dirname(this.#walFilePath), { recursive: true });
         await appendFile(this.#walFilePath, line, { encoding: "utf8", mode: 0o600 });
-      } catch {
+      } catch (error) {
         return this.#createPersistenceStatus({
           attempted: true,
           persisted: false,
-          reason: "file_write_failed"
+          reason: "file_write_failed",
+          detail: formatFilesystemErrorDetail(error)
         });
       }
 
@@ -658,7 +662,15 @@ export class JournalBackedJobStore {
 
       if (this.#shouldCheckpoint()) {
         const checkpointSource = recordsForCheckpoint instanceof Map ? recordsForCheckpoint : this.#records;
-        await this.#checkpointFromQueue(checkpointSource);
+        const checkpointed = await this.#checkpointFromQueue(checkpointSource);
+        if (!checkpointed) {
+          return this.#createPersistenceStatus({
+            attempted: true,
+            persisted: false,
+            reason: "file_write_failed",
+            detail: this.#lastAtomicWriteDetail
+          });
+        }
       }
 
       return this.#createPersistenceStatus({
@@ -691,11 +703,12 @@ export class JournalBackedJobStore {
       try {
         await mkdir(dirname(this.#walFilePath), { recursive: true });
         await appendFile(this.#walFilePath, line, { encoding: "utf8", mode: 0o600 });
-      } catch {
+      } catch (error) {
         return this.#createPersistenceStatus({
           attempted: true,
           persisted: false,
-          reason: "file_write_failed"
+          reason: "file_write_failed",
+          detail: formatFilesystemErrorDetail(error)
         });
       }
 
@@ -714,7 +727,8 @@ export class JournalBackedJobStore {
         return this.#createPersistenceStatus({
           attempted: true,
           persisted: false,
-          reason: "file_write_failed"
+          reason: "file_write_failed",
+          detail: this.#lastAtomicWriteDetail
         });
       }
 
@@ -757,6 +771,7 @@ export class JournalBackedJobStore {
 
   async #writeAtomicFile(filePath, body) {
     const temporaryPath = this.#helpers.buildTemporaryStorePath(filePath);
+    this.#lastAtomicWriteDetail = "";
     try {
       await mkdir(dirname(filePath), { recursive: true });
       // Preserve an existing restrictive mode, or default new snapshot/WAL
@@ -765,7 +780,8 @@ export class JournalBackedJobStore {
       await writeFile(temporaryPath, body, { encoding: "utf8", mode: targetFileMode });
       await rename(temporaryPath, filePath);
       return true;
-    } catch {
+    } catch (error) {
+      this.#lastAtomicWriteDetail = formatFilesystemErrorDetail(error);
       try {
         await unlink(temporaryPath);
       } catch {
