@@ -1,27 +1,15 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
+import {
+  installMobileSourceTranspiler,
+  installModuleLoadStubs,
+  mobileRequire,
+  mobileSourceRoot
+} from "./helpers/mobile-source-loader.js";
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const repoRoot = path.resolve(here, "..");
-const mobilePackageJson = path.join(repoRoot, "apps/mobile/package.json");
-const mobileSourceRoot = path.join(repoRoot, "apps/mobile/src");
 const backendConfigStorePath = path.join(mobileSourceRoot, "storage/backend-config-store.js");
 const backendConfigPolicyPath = path.join(mobileSourceRoot, "storage/backend-config-policy.js");
-const mobileRequire = createRequire(mobilePackageJson);
-const { Module } = mobileRequire("module");
-const { transformSync } = mobileRequire("@babel/core");
-const babelPresetExpoModule = mobileRequire("babel-preset-expo");
-const babelPresetExpo = typeof babelPresetExpoModule === "function"
-  ? babelPresetExpoModule
-  : babelPresetExpoModule.default;
-const transformModulesCommonjsModule = mobileRequire("@babel/plugin-transform-modules-commonjs");
-const transformModulesCommonjs = typeof transformModulesCommonjsModule === "function"
-  ? transformModulesCommonjsModule
-  : transformModulesCommonjsModule.default;
 
 globalThis.__DEV__ = false;
 
@@ -37,39 +25,12 @@ const reactNativeStub = {
   }
 };
 
-function installMobileSourceTranspiler() {
-  const originalJsExtension = Module._extensions[".js"];
-
-  Module._extensions[".js"] = function transpileMobileSource(module, filename) {
-    if (filename.startsWith(mobileSourceRoot)) {
-      const source = fs.readFileSync(filename, "utf8");
-      const result = transformSync(source, {
-        filename,
-        babelrc: false,
-        configFile: false,
-        presets: [babelPresetExpo],
-        plugins: [transformModulesCommonjs]
-      });
-
-      module._compile(result?.code || source, filename);
-      return;
-    }
-
-    return originalJsExtension(module, filename);
-  };
-
-  return () => {
-    Module._extensions[".js"] = originalJsExtension;
-  };
-}
-
 function loadBackendConfigStore({
   platformOS = "ios",
   storedValue = null,
   managedBaseUrlEnv = ""
 } = {}) {
   const previousManagedBaseUrlEnv = process.env.EXPO_PUBLIC_TRADEFLOW_MANAGED_BASE_URL;
-  const originalModuleLoad = Module._load;
   const restoreMobileSourceTranspiler = installMobileSourceTranspiler();
   asyncStorageState.value = storedValue;
   asyncStorageState.getCalls = [];
@@ -79,26 +40,19 @@ function loadBackendConfigStore({
   delete mobileRequire.cache[backendConfigStorePath];
   delete mobileRequire.cache[backendConfigPolicyPath];
 
-  Module._load = function loadMobileStub(request, parent, isMain) {
-    if (request === "react-native") {
-      return reactNativeStub;
+  const restoreModuleLoadStubs = installModuleLoadStubs({
+    "react-native": reactNativeStub,
+    "@react-native-async-storage/async-storage": {
+      async getItem(key) {
+        asyncStorageState.getCalls.push(key);
+        return asyncStorageState.value;
+      },
+      async setItem(key, value) {
+        asyncStorageState.setCalls.push([key, value]);
+        asyncStorageState.value = value;
+      }
     }
-
-    if (request === "@react-native-async-storage/async-storage") {
-      return {
-        async getItem(key) {
-          asyncStorageState.getCalls.push(key);
-          return asyncStorageState.value;
-        },
-        async setItem(key, value) {
-          asyncStorageState.setCalls.push([key, value]);
-          asyncStorageState.value = value;
-        }
-      };
-    }
-
-    return originalModuleLoad.call(this, request, parent, isMain);
-  };
+  });
 
   try {
     const module = mobileRequire("./src/storage/backend-config-store.js");
@@ -131,7 +85,7 @@ function loadBackendConfigStore({
     };
   } finally {
     restoreMobileSourceTranspiler();
-    Module._load = originalModuleLoad;
+    restoreModuleLoadStubs();
   }
 }
 

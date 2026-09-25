@@ -41,7 +41,8 @@ import {
   isJobSendRetryable,
   isPlaceholderCustomerName,
   prepareEstimateRevision
-} from "../jobs/job-editing";import { sanitizeString } from "../utils/sanitize.js";
+} from "../jobs/job-editing";
+import { sanitizeString } from "../utils/sanitize.js";
 import { buildDeliveryMetadataView } from "../ui/delivery-metadata.js";
 
 const COLORS = Object.freeze({
@@ -136,7 +137,6 @@ export function JobDetailScreen({
   captureResultText,
   captureReviewState,
   savingJob,
-  workflowState,
   onClearCaptureReview
 }) {
   const lineItemKeySequenceRef = useRef(0);
@@ -281,10 +281,6 @@ export function JobDetailScreen({
     };
   }, [windowWidth]);
   const activeWorkflowState = useMemo(() => {
-    if (workflowState) {
-      return workflowState;
-    }
-
     if (processingCapture) {
       return {
         title: "Applying your recorded changes",
@@ -322,7 +318,7 @@ export function JobDetailScreen({
     }
 
     return null;
-  }, [approving, captureStatusText, processingCapture, savingJob, workflowState]);
+  }, [approving, captureStatusText, processingCapture, savingJob]);
 
   function updateFormField(field, value) {
     hasUnsavedEditsRef.current = true;

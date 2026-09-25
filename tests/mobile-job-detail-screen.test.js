@@ -1,29 +1,14 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
 import test from "node:test";
-import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
 import React from "react";
 import TestRenderer from "react-test-renderer";
+import {
+  installMobileSourceTranspiler,
+  installModuleLoadStubs,
+  mobileRequire
+} from "./helpers/mobile-source-loader.js";
 
 const { act } = TestRenderer;
-
-const here = path.dirname(fileURLToPath(import.meta.url));
-const repoRoot = path.resolve(here, "..");
-const mobilePackageJson = path.join(repoRoot, "apps/mobile/package.json");
-const mobileSourceRoot = path.join(repoRoot, "apps/mobile/src");
-const mobileRequire = createRequire(mobilePackageJson);
-const { Module } = mobileRequire("module");
-const { transformSync } = mobileRequire("@babel/core");
-const babelPresetExpoModule = mobileRequire("babel-preset-expo");
-const babelPresetExpo = typeof babelPresetExpoModule === "function"
-  ? babelPresetExpoModule
-  : babelPresetExpoModule.default;
-const transformModulesCommonjsModule = mobileRequire("@babel/plugin-transform-modules-commonjs");
-const transformModulesCommonjs = typeof transformModulesCommonjsModule === "function"
-  ? transformModulesCommonjsModule
-  : transformModulesCommonjsModule.default;
 
 globalThis.__DEV__ = false;
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -111,62 +96,21 @@ const imagePickerStub = {
   }
 };
 
-function installMobileSourceTranspiler() {
-  const originalJsExtension = Module._extensions[".js"];
-
-  Module._extensions[".js"] = function transpileMobileSource(module, filename) {
-    if (filename.startsWith(mobileSourceRoot)) {
-      const source = fs.readFileSync(filename, "utf8");
-      const result = transformSync(source, {
-        filename,
-        babelrc: false,
-        configFile: false,
-        presets: [babelPresetExpo],
-        plugins: [transformModulesCommonjs]
-      });
-
-      module._compile(result?.code || source, filename);
-      return;
+const restoreModuleLoadStubs = installModuleLoadStubs({
+  react: React,
+  "react-native": reactNativeStub,
+  "expo-audio": {
+    AudioModule: audioModuleStub,
+    RecordingPresets: {
+      HIGH_QUALITY: {}
+    },
+    async setAudioModeAsync() {},
+    useAudioRecorder() {
+      return audioRecorderStub;
     }
-
-    return originalJsExtension(module, filename);
-  };
-
-  return () => {
-    Module._extensions[".js"] = originalJsExtension;
-  };
-}
-
-const originalModuleLoad = Module._load;
-Module._load = function loadMobileStub(request, parent, isMain) {
-  if (request === "react") {
-    return React;
-  }
-
-  if (request === "react-native") {
-    return reactNativeStub;
-  }
-
-  if (request === "expo-audio") {
-    return {
-      AudioModule: audioModuleStub,
-      RecordingPresets: {
-        HIGH_QUALITY: {}
-      },
-      async setAudioModeAsync() {},
-      useAudioRecorder() {
-        return audioRecorderStub;
-      }
-    };
-  }
-
-  if (request === "expo-image-picker") {
-    return imagePickerStub;
-  }
-
-  return originalModuleLoad.call(this, request, parent, isMain);
-};
-
+  },
+  "expo-image-picker": imagePickerStub
+});
 const restoreMobileSourceTranspiler = installMobileSourceTranspiler();
 const jobDetailScreenModule = mobileRequire("./src/screens/job-detail-screen.js");
 const { JobDetailScreen } = jobDetailScreenModule;
@@ -181,7 +125,7 @@ const {
   toReadableStatus
 } = jobDetailScreenModule;
 restoreMobileSourceTranspiler();
-Module._load = originalModuleLoad;
+restoreModuleLoadStubs();
 
 const {
   Image,

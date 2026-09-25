@@ -819,26 +819,6 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     fontSize: 12
   },
-  advancedToggle: {
-    marginTop: 8,
-    alignSelf: "flex-start",
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: COLORS.line,
-    backgroundColor: COLORS.accentWash,
-    paddingHorizontal: 10,
-    paddingVertical: 8
-  },
-  advancedToggleText: {
-    color: COLORS.accentDark,
-    fontWeight: "700"
-  },
-  advancedPanel: {
-    marginTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.line,
-    paddingTop: 2
-  },
   readOnlyPanel: {
     marginTop: 8
   },
@@ -1098,11 +1078,3 @@ function normalizeOptionalMoney(value) {
   return Math.round(parsed * 100) / 100;
 }
 
-function formatLaborRate(value) {
-  const amount = normalizeOptionalMoney(value);
-  if (amount === null) {
-    return "";
-  }
-
-  return `$${amount.toFixed(2)}`;
-}

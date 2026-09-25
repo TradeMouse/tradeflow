@@ -3,6 +3,7 @@ import {
   validateAndNormalizeStructuredExtraction,
   validateTranscriptionOutput
 } from "../../web/src/adapters.js";
+import { sanitizeString } from "./sanitize-string.js";
 
 const DEFAULT_TIMEOUT_MS = 20_000;
 const DEEPGRAM_DEFAULT_URL = "https://api.deepgram.com/v1/listen";
@@ -958,19 +959,6 @@ function parseTimeout(value, fallback) {
     return fallback;
   }
   return Math.floor(parsed);
-}
-
-function sanitizeString(value, maxLength) {
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-    return trimmed.slice(0, maxLength);
-  }
-
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return String(value).slice(0, maxLength);
-  }
-
-  return "";
 }
 
 function toFiniteNumber(value, fallback) {

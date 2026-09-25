@@ -26,34 +26,49 @@ export class ProcessJobVoiceNoteUseCase {
   }
 
   async execute({ jobId, onStatusChange = async () => {} }) {
-    const job = await this.repository.findById(jobId);
-    if (!job) {
+    const storedJob = await this.repository.findById(jobId);
+    if (!storedJob) {
       throw new Error(`Job not found: ${jobId}`);
     }
 
-    await this.#transition(job, JobStatus.RecordingAdded, onStatusChange);
-    await this.#transition(job, JobStatus.Transcribing, onStatusChange);
+    // Work on a local copy through the whole run instead of mutating the
+    // object handed back by the repository - `findById` isn't guaranteed by
+    // every implementation to return an isolated clone, so mutating it in
+    // place risked corrupting whatever the repository holds internally.
+    //
+    // The four pipeline stages below used to each call `repository.save()`
+    // before notifying `onStatusChange` - one save per stage, four per run.
+    // Nothing in this codebase ever resumes a job from a mid-pipeline status
+    // (there is no "was transcribing when the tab closed, pick back up"
+    // code path anywhere), so those intermediate saves bought no
+    // recoverability - only three extra round-trips to the repository,
+    // which is a real network write when backed by `HttpJobRepository`.
+    // `onStatusChange` already exists for callers that want per-stage
+    // progress, so it still fires once per stage, in the same order; only
+    // the terminal `ReadyForReview` state is persisted.
+    let job = { ...storedJob, status: JobStatus.RecordingAdded };
+    await onStatusChange(job.status);
+
+    job = { ...job, status: JobStatus.Transcribing };
+    await onStatusChange(job.status);
     const transcript = await this.transcriptionAdapter.transcribe({ transcript: job.rawTranscript });
 
-    await this.#transition(job, JobStatus.Extracting, onStatusChange);
+    job = { ...job, status: JobStatus.Extracting };
+    await onStatusChange(job.status);
     const draft = await this.aiExtractionAdapter.extract({ job, transcript });
 
-    Object.assign(job, {
+    job = {
+      ...job,
+      status: JobStatus.ReadyForReview,
       rawTranscript: transcript,
       summary: draft.summary,
       lineItems: draft.lineItems,
       recommendedFollowUp: draft.recommendedFollowUp,
       customerMessage: draft.customerMessage
-    });
+    };
+    await onStatusChange(job.status);
 
-    await this.#transition(job, JobStatus.ReadyForReview, onStatusChange);
     return this.repository.save(job);
-  }
-
-  async #transition(job, status, onStatusChange) {
-    job.status = status;
-    await this.repository.save(job);
-    await onStatusChange(status);
   }
 }
 
@@ -67,7 +82,6 @@ export class ApproveAndSendJobUseCase {
     if (!job) {
       throw new Error(`Job not found: ${jobId}`);
     }
-    job.status = JobStatus.Approved;
-    return this.repository.save(job);
+    return this.repository.save({ ...job, status: JobStatus.Approved });
   }
 }

@@ -8,14 +8,24 @@ export function parseBootstrapAccessCode(input) {
     return "";
   }
 
-  const embeddedQueryCode = extractAccessCodeFromText(raw);
-  if (embeddedQueryCode) {
-    return embeddedQueryCode;
-  }
+  // Both extraction strategies below only make sense when the pasted input
+  // actually embeds a link (an invite URL, optionally inside a sentence like
+  // "Join here: https://..."). A bare, literal access code is never itself a
+  // URL, so gate on the presence of a scheme separator before trying to
+  // pull a `key=value` query pair out of it - otherwise a real code that
+  // happens to contain "code=", "token=", etc. (e.g. "crew-token=99887766")
+  // gets silently truncated to whatever follows the "=", discarding the
+  // rest of the real code entirely.
+  if (raw.includes("://")) {
+    const embeddedQueryCode = extractAccessCodeFromText(raw);
+    if (embeddedQueryCode) {
+      return embeddedQueryCode;
+    }
 
-  const parsedUrlCode = extractAccessCodeFromUrl(raw);
-  if (parsedUrlCode) {
-    return parsedUrlCode;
+    const parsedUrlCode = extractAccessCodeFromUrl(raw);
+    if (parsedUrlCode) {
+      return parsedUrlCode;
+    }
   }
 
   return raw;

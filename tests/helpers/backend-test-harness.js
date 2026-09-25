@@ -1,8 +1,8 @@
 import { spawn } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { reserveListeningPort } from "./reserved-port.js";
 
 export const TEST_AUTH_TOKEN_MAP = JSON.stringify({
   "dev-local-token": { orgId: "org-demo", userId: "user-dev" },
@@ -42,7 +42,10 @@ export async function startBackend({
     }
   }
 
-  const port = await allocateFreePort();
+  // Hold the listening socket open and hand the fd to the child so nothing
+  // else can steal the port between allocation and child.listen() (C-16).
+  const reserved = await reserveListeningPort();
+  const port = reserved.port;
   const baseUrl = `http://127.0.0.1:${port}`;
   const child = spawn(process.execPath, ["apps/backend/src/server.js"], {
     cwd: process.cwd(),
@@ -52,10 +55,12 @@ export async function startBackend({
       TRADEFLOW_AUTH_ALLOW_INSECURE_DEV_DEFAULTS: "false",
       ...envOverrides,
       TRADEFLOW_BACKEND_PORT: String(port),
+      TRADEFLOW_BACKEND_LISTEN_FD: "3",
       TRADEFLOW_BACKEND_DATA_FILE: dataFile
     },
-    stdio: ["ignore", "pipe", "pipe"]
+    stdio: ["ignore", "pipe", "pipe", reserved.handle]
   });
+  await reserved.release();
 
   let stdout = "";
   let stderr = "";
@@ -116,31 +121,6 @@ async function mkdtempBackendWorkspace() {
   return mkdtemp(join(tmpdir(), "tradeflow-backend-test-"));
 }
 
-async function allocateFreePort() {
-  return new Promise((resolve, reject) => {
-    const socket = createNetServer();
-    socket.unref();
-    socket.on("error", reject);
-    socket.listen(0, "127.0.0.1", () => {
-      const address = socket.address();
-      const port = typeof address === "object" && address ? address.port : 0;
-      socket.close((error) => {
-        if (error) {
-          reject(error);
-          return;
-        }
-
-        if (!port) {
-          reject(new Error("Could not allocate free port."));
-          return;
-        }
-
-        resolve(port);
-      });
-    });
-  });
-}
-
 async function waitForHealth(baseUrl, { child, getLogs } = {}) {
   for (let i = 0; i < 80; i += 1) {
     if (child && child.exitCode !== null) {
@@ -181,6 +161,6 @@ async function waitForExit(child) {
 
   await new Promise((resolve) => {
     child.once("exit", () => resolve());
-    setTimeout(() => resolve(), 2_000);
+    setTimeout(resolve, 2_000);
   });
 }

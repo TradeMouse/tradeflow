@@ -5,6 +5,7 @@ export const JobStatus = Object.freeze({
   Extracting: "extracting",
   ReadyForReview: "ready_for_review",
   Approved: "approved",
+  CustomerSignedOff: "customer_signed_off",
   Scheduled: "scheduled",
   InProgress: "in_progress",
   Completed: "completed",

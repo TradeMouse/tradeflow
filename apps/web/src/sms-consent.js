@@ -14,17 +14,20 @@ const TRUSTED_API_ORIGINS = new Set([
   "https://api.tradeflow-llc.com"
 ]);
 
-const elements = {
-  consentCheckbox: document.getElementById("consentCheckbox"),
-  consentForm: document.getElementById("consentForm"),
-  fullName: document.getElementById("fullName"),
-  jobReference: document.getElementById("jobReference"),
-  mobileNumber: document.getElementById("mobileNumber"),
-  statusBanner: document.getElementById("statusBanner"),
-  submitButton: document.getElementById("submitButton"),
-  successState: document.getElementById("successState"),
-  successText: document.getElementById("successText")
-};
+const REQUIRED_ELEMENT_IDS = [
+  "consentCheckbox",
+  "consentForm",
+  "fullName",
+  "jobReference",
+  "mobileNumber",
+  "statusBanner",
+  "submitButton",
+  "successState",
+  "successText"
+];
+
+/** @type {Record<string, HTMLElement | null>} */
+let elements = {};
 
 const state = {
   submitting: false,
@@ -33,15 +36,56 @@ const state = {
   smsConsent: null
 };
 
-elements.consentForm.addEventListener("submit", handleSubmit);
-elements.consentCheckbox.addEventListener("change", syncSubmitState);
-elements.fullName.addEventListener("input", syncSubmitState);
-elements.mobileNumber.addEventListener("input", syncSubmitState);
+function bindUi() {
+  elements = {
+    consentCheckbox: document.getElementById("consentCheckbox"),
+    consentForm: document.getElementById("consentForm"),
+    fullName: document.getElementById("fullName"),
+    jobReference: document.getElementById("jobReference"),
+    mobileNumber: document.getElementById("mobileNumber"),
+    statusBanner: document.getElementById("statusBanner"),
+    submitButton: document.getElementById("submitButton"),
+    successState: document.getElementById("successState"),
+    successText: document.getElementById("successText")
+  };
 
-elements.consentForm.classList.add("hidden");
-showBanner("Loading consent page...", "neutral");
-syncSubmitState();
-void bootstrap();
+  const missing = REQUIRED_ELEMENT_IDS.filter((id) => !elements[id]);
+  if (missing.length > 0) {
+    showBindFailure(`Consent page is missing required elements: ${missing.join(", ")}.`);
+    return;
+  }
+
+  elements.consentForm.addEventListener("submit", handleSubmit);
+  elements.consentCheckbox.addEventListener("change", syncSubmitState);
+  elements.fullName.addEventListener("input", syncSubmitState);
+  elements.mobileNumber.addEventListener("input", syncSubmitState);
+
+  elements.consentForm.classList.add("hidden");
+  showBanner("Loading consent page...", "neutral");
+  syncSubmitState();
+  void bootstrap();
+}
+
+function showBindFailure(message) {
+  const text = sanitizeString(message) || "Consent page failed to initialize.";
+  if (elements.statusBanner) {
+    elements.statusBanner.textContent = text;
+    elements.statusBanner.dataset.tone = "error";
+    elements.statusBanner.classList.remove("hidden");
+    return;
+  }
+
+  const banner = document.createElement("p");
+  banner.setAttribute("role", "alert");
+  banner.textContent = text;
+  document.body.prepend(banner);
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", bindUi);
+} else {
+  bindUi();
+}
 
 async function bootstrap() {
   const params = new URLSearchParams(window.location.search);

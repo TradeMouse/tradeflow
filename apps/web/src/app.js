@@ -15,6 +15,7 @@ import { ApproveAndSendJobUseCase, CreateJobUseCase, ProcessJobVoiceNoteUseCase 
 import { sanitizeString } from "./utils/sanitize.js";
 
 let persistenceWarning = null;
+let privacyNotice = null;
 const repositoryConfig = resolveRepositoryConfig();
 const providerConfig = resolveProviderConfig(repositoryConfig);
 const repository = createRepository({
@@ -47,6 +48,8 @@ const photoStrip = document.querySelector("#photoStrip");
 const recordButton = document.querySelector("#recordButton");
 const loadSample = document.querySelector("#loadSample");
 persistenceWarning = document.querySelector("#persistenceWarning");
+privacyNotice = document.querySelector("#privacyNotice");
+renderPrivacyNotice(!shouldUseHttpRepository(repositoryConfig));
 
 let currentJobId = null;
 let photos = [];
@@ -106,6 +109,12 @@ loadSample.addEventListener("click", () => {
 });
 
 photoInput.addEventListener("change", () => {
+  for (const photo of photos) {
+    if (photo?.url) {
+      URL.revokeObjectURL(photo.url);
+    }
+  }
+
   photos = Array.from(photoInput.files || []).map((file) => ({
     name: file.name,
     url: URL.createObjectURL(file)
@@ -200,6 +209,11 @@ function isComplete(stepName, currentStatus) {
 function renderPersistenceWarning(isDegraded) {
   if (!persistenceWarning) return;
   persistenceWarning.classList.toggle("hidden", !isDegraded);
+}
+
+function renderPrivacyNotice(isVisible) {
+  if (!privacyNotice) return;
+  privacyNotice.classList.toggle("hidden", !isVisible);
 }
 
 function normalizePersistenceSignal(signal) {

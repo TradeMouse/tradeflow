@@ -217,6 +217,13 @@ export function createOfflineOperationQueue({
           return operation;
         }
 
+        // List-level "Retry Queue" (no jobId) only re-arms pending ops.
+        // Conflict entries need an explicit per-job retry so a global tap
+        // cannot silently reset every conflicted job at once (M17).
+        if (!filterJobId && operation.status === OPERATION_STATUS.CONFLICT) {
+          return operation;
+        }
+
         changed = true;
         return {
           ...operation,
@@ -622,14 +629,10 @@ function buildSnapshot(state) {
 
   let pendingCount = 0;
   let conflictCount = 0;
-  let nextRetryAt = "";
 
   for (const operation of operations) {
     if (operation.status === OPERATION_STATUS.PENDING) {
       pendingCount += 1;
-      if (!nextRetryAt || operation.nextAttemptAt < nextRetryAt) {
-        nextRetryAt = operation.nextAttemptAt;
-      }
       continue;
     }
 
@@ -637,6 +640,23 @@ function buildSnapshot(state) {
       conflictCount += 1;
     }
   }
+
+  // The queue is strictly FIFO: flush() always starts at index 0 and stops
+  // at the first operation that isn't ready yet (backoff) or needs manual
+  // intervention (conflict) - see runFlush's `break` on `blockedReason`
+  // above. So the one thing that governs when the *next* flush attempt can
+  // make progress is the head operation, not whichever pending operation
+  // happens to have the earliest nextAttemptAt. This used to take the
+  // minimum nextAttemptAt across every pending operation instead: a
+  // freshly-enqueued operation with no failure of its own yet is
+  // immediately "due" (nextAttemptAt = its own enqueue time), so once the
+  // head backed off into the future, any operation queued behind it made
+  // nextRetryAt look like "now" - a scheduler consumer (App.js's auto-flush
+  // effect) reading that value then re-armed a ~250ms timer over and over,
+  // busy-looping on no-op flush attempts while the real blocker (the
+  // backed-off head) went untouched until its own backoff finally elapsed.
+  const head = operations[0];
+  const nextRetryAt = head && head.status === OPERATION_STATUS.PENDING ? head.nextAttemptAt : "";
 
   return {
     totalCount: operations.length,
@@ -897,7 +917,17 @@ function toTimestampMs(value) {
     return parsed;
   }
 
-  return Date.now();
+  // Fall back to the epoch, not "now". This value feeds normalizeOperation()
+  // on every load (queuedAt/nextAttemptAt), which in turn feeds
+  // pruneOperationsForRetention()'s TTL check. Falling back to Date.now()
+  // made a corrupted/unparseable stored timestamp look freshly-queued on
+  // every single rehydrate - permanently immune to TTL pruning, since
+  // "queued right now" never ages past the cutoff. Treating an unparseable
+  // timestamp as maximally old instead makes it eligible for cleanup on the
+  // very next retention pass (and, for a corrupted nextAttemptAt, also reads
+  // as immediately due - a safe outcome, since the alternative is silently
+  // discarding real queued work).
+  return 0;
 }
 
 function cloneValue(value) {

@@ -1,26 +1,14 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
+import {
+  installMobileSourceTranspiler,
+  installModuleLoadStubs,
+  mobileRequire,
+  mobileSourceRoot
+} from "./helpers/mobile-source-loader.js";
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const repoRoot = path.resolve(here, "..");
-const mobilePackageJson = path.join(repoRoot, "apps/mobile/package.json");
-const mobileSourceRoot = path.join(repoRoot, "apps/mobile/src");
 const crashReportingPath = path.join(mobileSourceRoot, "telemetry/crash-reporting.js");
-const mobileRequire = createRequire(mobilePackageJson);
-const { Module } = mobileRequire("module");
-const { transformSync } = mobileRequire("@babel/core");
-const babelPresetExpoModule = mobileRequire("babel-preset-expo");
-const babelPresetExpo = typeof babelPresetExpoModule === "function"
-  ? babelPresetExpoModule
-  : babelPresetExpoModule.default;
-const transformModulesCommonjsModule = mobileRequire("@babel/plugin-transform-modules-commonjs");
-const transformModulesCommonjs = typeof transformModulesCommonjsModule === "function"
-  ? transformModulesCommonjsModule
-  : transformModulesCommonjsModule.default;
 
 const sentryStubState = {
   initOptions: null,
@@ -89,37 +77,15 @@ function createConstantsStub() {
   };
 }
 
-function installMobileSourceTranspiler() {
-  const originalJsExtension = Module._extensions[".js"];
+function rewriteCrashReportingDynamicImports(filename, source) {
+  if (filename !== crashReportingPath) {
+    return source;
+  }
 
-  Module._extensions[".js"] = function transpileMobileSource(module, filename) {
-    if (filename.startsWith(mobileSourceRoot)) {
-      let source = fs.readFileSync(filename, "utf8");
-      if (filename === crashReportingPath) {
-        source = source.replace(
-          /import\((['"][^'"]+['"])\)/g,
-          "Promise.resolve().then(() => require($1))"
-        );
-      }
-
-      const result = transformSync(source, {
-        filename,
-        babelrc: false,
-        configFile: false,
-        presets: [babelPresetExpo],
-        plugins: [transformModulesCommonjs]
-      });
-
-      module._compile(result?.code || source, filename);
-      return;
-    }
-
-    return originalJsExtension(module, filename);
-  };
-
-  return () => {
-    Module._extensions[".js"] = originalJsExtension;
-  };
+  return source.replace(
+    /import\((['"][^'"]+['"])\)/g,
+    "Promise.resolve().then(() => require($1))"
+  );
 }
 
 function loadCrashReportingModule({
@@ -158,8 +124,13 @@ function loadCrashReportingModule({
   constantsStub = createConstantsStub();
   constantsStub.default = constantsStub;
 
-  const originalModuleLoad = Module._load;
-  const restoreMobileSourceTranspiler = installMobileSourceTranspiler();
+  const restoreMobileSourceTranspiler = installMobileSourceTranspiler({
+    transformSource: rewriteCrashReportingDynamicImports
+  });
+  const restoreModuleLoadStubs = installModuleLoadStubs({
+    "@sentry/react-native": sentryStub,
+    "expo-constants": constantsStub
+  });
   let hooksRestored = false;
   const restoreModuleHooks = () => {
     if (hooksRestored) {
@@ -167,20 +138,8 @@ function loadCrashReportingModule({
     }
 
     restoreMobileSourceTranspiler();
-    Module._load = originalModuleLoad;
+    restoreModuleLoadStubs();
     hooksRestored = true;
-  };
-
-  Module._load = function loadCrashReportingStub(request, parent, isMain) {
-    if (request === "@sentry/react-native") {
-      return sentryStub;
-    }
-
-    if (request === "expo-constants") {
-      return constantsStub;
-    }
-
-    return originalModuleLoad.call(this, request, parent, isMain);
   };
 
   try {

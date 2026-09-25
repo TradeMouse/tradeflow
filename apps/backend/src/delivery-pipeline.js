@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { sanitizeString } from "./sanitize-string.js";
 
 const DEFAULT_TIMEOUT_MS = 20_000;
 const TWILIO_DEFAULT_URL = "https://api.twilio.com/2010-04-01/Accounts";
@@ -693,13 +694,3 @@ function toE164SmsPhoneNumber(value) {
   return "";
 }
 
-function sanitizeString(value, maxLength) {
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-    return trimmed.slice(0, maxLength);
-  }
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return String(value).slice(0, maxLength);
-  }
-  return null;
-}

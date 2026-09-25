@@ -217,6 +217,66 @@ test("offline queue prunes expired operations using TTL controls", async () => {
   assert.equal(rehydrated.conflictCount, 0);
 });
 
+test("offline queue does not let a corrupted queuedAt make an operation permanently TTL-immune (M17)", async () => {
+  // Regression test for a nit deferred from PR #51: "a corrupted timestamp
+  // makes a queued op permanently TTL-immune." toTimestampMs() fell back to
+  // Date.now() whenever it couldn't parse a stored value. That fallback runs
+  // on every load (normalizeOperation calls it on queuedAt), so a queuedAt
+  // that got corrupted on disk (a partial write, manual tampering, a future
+  // storage-schema bug) didn't just lose its original enqueue time - it
+  // looked freshly-queued forever, on every single rehydrate, which means
+  // pruneOperationsForRetention's TTL check (queuedAtMs < cutoffMs) could
+  // never fire for it. The operation would sit in the queue forever, past
+  // any TTL, past the max-operation cap eventually pushing out real work.
+  const storage = createMemoryStorage();
+  const storageKey = "sync-test-corrupted-queued-at";
+  let clock = Date.parse("2026-05-24T00:15:00.000Z");
+
+  const queueA = createOfflineOperationQueue({
+    storage,
+    storageKey,
+    now: () => clock,
+    baseBackoffMs: 1000,
+    maxBackoffMs: 8000,
+    operationTtlMs: 60_000
+  });
+  await queueA.enqueueSave(createJob("job-corrupted-timestamp"));
+
+  // Simulate on-disk corruption of just the timestamp field, as could
+  // happen from a partial write or a future schema change - the rest of the
+  // record is intact.
+  const raw = await storage.getItem(storageKey);
+  const parsed = JSON.parse(raw);
+  parsed.operations[0].queuedAt = "not-a-valid-timestamp";
+  await storage.setItem(storageKey, JSON.stringify(parsed));
+
+  // Advance well past the TTL and rehydrate repeatedly, simulating the app
+  // being reopened many times over many days.
+  for (let i = 0; i < 5; i += 1) {
+    clock += 60_001;
+    const queue = createOfflineOperationQueue({
+      storage,
+      storageKey,
+      now: () => clock,
+      baseBackoffMs: 1000,
+      maxBackoffMs: 8000,
+      operationTtlMs: 60_000
+    });
+    await queue.hydrate();
+  }
+
+  const finalQueue = createOfflineOperationQueue({
+    storage,
+    storageKey,
+    now: () => clock,
+    baseBackoffMs: 1000,
+    maxBackoffMs: 8000,
+    operationTtlMs: 60_000
+  });
+  const finalSnapshot = await finalQueue.hydrate();
+  assert.equal(finalSnapshot.totalCount, 0, "operation with a corrupted queuedAt must eventually be pruned by TTL, not persist forever");
+});
+
 test("offline queue enforces max-operation cap and preserves FIFO order for retained items", async () => {
   const storage = createMemoryStorage();
   let clock = Date.parse("2026-05-24T00:11:00.000Z");
@@ -599,7 +659,7 @@ test("offline queue classifies 409 as conflict and requires manual retry to repl
   assert.equal(blockedFlush.attemptedCount, 0);
   assert.equal(blockedFlush.blockedReason, "conflict");
 
-  await queue.retryNow();
+  await queue.retryNow({ jobId: "job-conflict-1" });
   const replayFlush = await queue.flush({
     force: true,
     runSave: async ({ job }) => ({ job }),
@@ -610,6 +670,115 @@ test("offline queue classifies 409 as conflict and requires manual retry to repl
   assert.equal(replayFlush.pendingCount, 0);
   assert.equal(replayFlush.conflictCount, 0);
   assert.equal(replayFlush.appliedJobs.length, 1);
+});
+
+test("offline queue global retryNow re-arms pending ops but leaves conflicts alone (M17)", async () => {
+  // Regression for the list-level "Retry Queue" surprise: calling retryNow()
+  // with no jobId used to flip every conflicted operation back to pending,
+  // so one tap on the job list could silently re-fire conflicted jobs for
+  // every customer. Conflicts must stay blocked until an explicit per-job
+  // retry (or clear).
+  const storage = createMemoryStorage();
+  const queue = createOfflineOperationQueue({
+    storage,
+    storageKey: "sync-test-global-retry-scopes-conflicts"
+  });
+
+  await queue.enqueueSend(createJob("job-conflict-a"), "Conflict A");
+  await queue.flush({
+    runSave: async ({ job }) => ({ job }),
+    runSend: async () => {
+      throw createStatusError(409, "Version conflict A");
+    }
+  });
+
+  await queue.enqueueSend(createJob("job-pending-b"), "Pending B");
+  // Force the pending op into backoff so retryNow has something to re-arm.
+  await queue.flush({
+    runSave: async ({ job }) => ({ job }),
+    runSend: async ({ job }) => {
+      if (job.id === "job-pending-b") {
+        throw createStatusError(503, "Temporary outage");
+      }
+      return { job };
+    }
+  });
+
+  const before = await queue.getSnapshot();
+  assert.equal(before.conflictCount, 1);
+  assert.equal(before.pendingCount, 1);
+  assert.equal(
+    before.operations.find((operation) => operation.jobId === "job-conflict-a")?.status,
+    "conflict"
+  );
+
+  const afterGlobalRetry = await queue.retryNow();
+  assert.equal(
+    afterGlobalRetry.operations.find((operation) => operation.jobId === "job-conflict-a")?.status,
+    "conflict",
+    "global retry must not re-arm conflict entries"
+  );
+  assert.equal(
+    afterGlobalRetry.operations.find((operation) => operation.jobId === "job-pending-b")?.status,
+    "pending"
+  );
+
+  const afterJobRetry = await queue.retryNow({ jobId: "job-conflict-a" });
+  assert.equal(
+    afterJobRetry.operations.find((operation) => operation.jobId === "job-conflict-a")?.status,
+    "pending",
+    "per-job retry is allowed to re-arm a conflict"
+  );
+});
+
+test("offline queue reports nextRetryAt from the backed-off head operation, not an unrelated later-queued one (M16)", async () => {
+  // Regression test for a nit deferred from PR #51: "queue retry effect can
+  // re-arm every 250ms on a stuck head operation." The queue is strictly
+  // FIFO -- flush() always starts at index 0 and stops at the first
+  // operation that isn't ready yet -- so nextRetryAt is supposed to tell a
+  // scheduler "here's when the queue can next make progress." Before this
+  // fix, nextRetryAt took the *minimum* nextAttemptAt across every pending
+  // operation. A freshly-enqueued operation with no failure of its own yet
+  // is immediately "due" (nextAttemptAt = its own enqueue time), so once the
+  // head operation failed and backed off into the future, a second,
+  // never-yet-attempted operation behind it made nextRetryAt look like "now"
+  // -- even though the head, not that second operation, is what's actually
+  // blocking progress and won't be retried for seconds.
+  const storage = createMemoryStorage();
+  let clock = Date.parse("2026-05-24T00:12:00.000Z");
+  const queue = createOfflineOperationQueue({
+    storage,
+    storageKey: "sync-test-head-of-line-retry",
+    now: () => clock,
+    baseBackoffMs: 2000,
+    maxBackoffMs: 8000
+  });
+
+  await queue.enqueueSend(createJob("job-head-stuck"), "First message");
+
+  const stuckFlush = await queue.flush({
+    runSave: async ({ job }) => ({ job }),
+    runSend: async () => {
+      throw createStatusError(503, "Temporary outage");
+    }
+  });
+  assert.equal(stuckFlush.blockedReason, "backoff");
+  assert.equal(stuckFlush.operations[0].jobId, "job-head-stuck");
+  const headNextAttemptAt = stuckFlush.operations[0].nextAttemptAt;
+  assert.equal(Date.parse(headNextAttemptAt), clock + 2000, "head should back off by baseBackoffMs after one transient failure");
+
+  // A brand-new operation is queued right behind the stuck head. It has no
+  // failure of its own, so its own nextAttemptAt is "now" -- due
+  // immediately -- but flush() can never reach it while the head is stuck.
+  const afterEnqueue = await queue.enqueueSave(createJob("job-behind-stuck-head"));
+  assert.equal(afterEnqueue.operations[1].jobId, "job-behind-stuck-head");
+  assert.equal(Date.parse(afterEnqueue.operations[1].nextAttemptAt), clock);
+
+  assert.equal(
+    afterEnqueue.nextRetryAt,
+    headNextAttemptAt,
+    "nextRetryAt must reflect the blocking head operation, not the later operation's earlier-but-unreachable due time"
+  );
 });
 
 test("offline sync error classification keeps conflict separate from transient failures", () => {

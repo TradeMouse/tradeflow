@@ -358,10 +358,17 @@ test("auth sign-in reuses active session for the same principal", async () => {
 });
 
 test("auth sign-in rotates an already-expired access token instead of reissuing it", async () => {
+  const clockFile = join(tmpdir(), `tradeflow-auth-clock-${Date.now()}-${Math.random().toString(16).slice(2)}.txt`);
+  let clock = Date.parse("2026-05-24T12:00:00.000Z");
+  await writeFile(clockFile, String(clock), "utf8");
+
   const backend = await startBackend({
     envOverrides: {
       TRADEFLOW_AUTH_SESSION_TTL_SECONDS: "1",
-      TRADEFLOW_AUTH_REFRESH_TTL_SECONDS: "60"
+      TRADEFLOW_AUTH_REFRESH_TTL_SECONDS: "60",
+      TRADEFLOW_AUTH_ALLOW_TEST_CLOCK: "true",
+      TRADEFLOW_AUTH_CLOCK_FILE: clockFile,
+      NODE_ENV: "test"
     }
   });
 
@@ -380,7 +387,8 @@ test("auth sign-in rotates an already-expired access token instead of reissuing 
     assert.equal(firstResponse.status, 200);
     const firstBody = await firstResponse.json();
 
-    await wait(1_150);
+    clock += 1_500;
+    await writeFile(clockFile, String(clock), "utf8");
 
     const secondResponse = await fetch(`${backend.baseUrl}/api/auth/sign-in`, {
       method: "POST",
@@ -396,7 +404,7 @@ test("auth sign-in rotates an already-expired access token instead of reissuing 
     assert.equal(secondBody.session?.refreshToken, firstBody.session?.refreshToken);
     // ...but the access token must be freshly minted and not the expired one.
     assert.notEqual(secondBody.session?.accessToken, firstBody.session?.accessToken);
-    assert.ok(new Date(secondBody.session?.expiresAt).getTime() > Date.now());
+    assert.ok(new Date(secondBody.session?.expiresAt).getTime() > clock);
 
     const usableResponse = await fetch(`${backend.baseUrl}/api/jobs`, {
       headers: sessionHeaders({
@@ -456,10 +464,17 @@ test("auth sign-in does not reuse sessions across colliding principal delimiters
 });
 
 test("auth session endpoints enforce org scope and expiration checks", async () => {
+  const clockFile = join(tmpdir(), `tradeflow-auth-clock-${Date.now()}-${Math.random().toString(16).slice(2)}.txt`);
+  let clock = Date.parse("2026-05-24T12:00:00.000Z");
+  await writeFile(clockFile, String(clock), "utf8");
+
   const backend = await startBackend({
     envOverrides: {
       TRADEFLOW_AUTH_SESSION_TTL_SECONDS: "1",
-      TRADEFLOW_AUTH_REFRESH_TTL_SECONDS: "1"
+      TRADEFLOW_AUTH_REFRESH_TTL_SECONDS: "1",
+      TRADEFLOW_AUTH_ALLOW_TEST_CLOCK: "true",
+      TRADEFLOW_AUTH_CLOCK_FILE: clockFile,
+      NODE_ENV: "test"
     }
   });
 
@@ -491,7 +506,8 @@ test("auth session endpoints enforce org scope and expiration checks", async () 
     const crossOrgRefreshBody = await crossOrgRefreshResponse.json();
     assert.match(crossOrgRefreshBody.error, /Cross-org access denied/);
 
-    await wait(1_150);
+    clock += 1_500;
+    await writeFile(clockFile, String(clock), "utf8");
 
     const expiredAccessResponse = await fetch(`${backend.baseUrl}/api/jobs`, {
       method: "GET",
