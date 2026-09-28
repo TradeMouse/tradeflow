@@ -75,11 +75,28 @@ Keep `.env` on the host only. Do not commit it.
 
 ## Start The Backend
 
-From the repository checkout on the server:
+Prefer the deploy script (chowns the data volume to uid/gid `1000` and waits for `/health/ready`):
+
+```bash
+/opt/tradeflow/deploy/vps-caddy/deploy-on-vm.sh
+```
+
+Or, from the repository checkout on the server:
 
 ```bash
 cd /opt/tradeflow/deploy/vps-caddy
 docker compose --env-file .env up -d --build
+```
+
+The backend image entrypoint also chowns the mounted data/media/consent paths to `node` (1000) before dropping privileges, so a plain Compose restart still keeps durable writes working.
+
+If `/health/ready` returns `503` with `persistence.reason=file_write_failed` after a manual restart, repair host ownership and restart:
+
+```bash
+sudo chown -R 1000:1000 /var/lib/tradeflow
+cd /opt/tradeflow/deploy/vps-caddy
+docker compose --env-file .env up -d --force-recreate backend
+curl -i https://api.tradeflow-llc.com/health/ready
 ```
 
 Check containers:

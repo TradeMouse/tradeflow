@@ -96,8 +96,15 @@ ensure_host_directory() {
     fi
   fi
 
-  if [[ ! -w "${directory}" ]] && command -v sudo >/dev/null 2>&1; then
+  # Always normalize ownership to the container's `node` uid/gid (1000).
+  # Previously we only chowned when the deploy user could not write the
+  # directory; that skipped repair when the deploy user owned the dir but
+  # existing jobs.json / WAL files were still root-owned from pre-USER-node
+  # containers, which then failed every write after the unprivileged switch.
+  if command -v sudo >/dev/null 2>&1; then
     sudo -n chown -R 1000:1000 "${directory}" >/dev/null 2>&1 || true
+  elif [[ "$(id -u)" -eq 0 ]]; then
+    chown -R 1000:1000 "${directory}" >/dev/null 2>&1 || true
   fi
 }
 
