@@ -481,6 +481,43 @@ test("applyVoiceEditInstructions covers alternate aliases and priced line-item p
   });
 });
 
+test("applyVoiceEditInstructions schedules today/tomorrow without clearing existing schedule", () => {
+  // Regression: optional connector `(?:is|to|for|on|=|:)?` used to match the
+  // leading "to" inside today/tomorrow, normalize returned "", and PUT wiped
+  // the prior scheduledFor while the contractor was trying to schedule.
+  const scheduledJob = {
+    ...BASE_JOB,
+    scheduledFor: "2026-06-30",
+    assignedTo: "Mike"
+  };
+
+  const tomorrowJob = applyVoiceEditInstructions(scheduledJob, "Schedule for tomorrow.");
+  assert.match(tomorrowJob.scheduledFor, /^\d{4}-\d{2}-\d{2}$/);
+  assert.notEqual(tomorrowJob.scheduledFor, "");
+  assert.notEqual(tomorrowJob.scheduledFor, "2026-06-30");
+  assert.equal(tomorrowJob.assignedTo, "Mike");
+  assert.deepEqual(tomorrowJob.lineItems, scheduledJob.lineItems);
+  assert.equal(tomorrowJob.summary, scheduledJob.summary);
+
+  const todayJob = applyVoiceEditInstructions(scheduledJob, "scheduled for today");
+  assert.match(todayJob.scheduledFor, /^\d{4}-\d{2}-\d{2}$/);
+  assert.notEqual(todayJob.scheduledFor, "");
+  assert.equal(todayJob.assignedTo, "Mike");
+
+  // Ambiguous spoken dates must not clear an existing schedule.
+  const ambiguous = applyVoiceEditInstructions(
+    scheduledJob,
+    "Need to schedule this job for next Tuesday."
+  );
+  assert.equal(ambiguous.scheduledFor, "2026-06-30");
+  assert.equal(ambiguous.assignedTo, "Mike");
+
+  // "dispatch for <date>" is schedule, not assignment.
+  const dispatchFor = applyVoiceEditInstructions(scheduledJob, "dispatch for tomorrow");
+  assert.match(dispatchFor.scheduledFor, /^\d{4}-\d{2}-\d{2}$/);
+  assert.equal(dispatchFor.assignedTo, "Mike");
+});
+
 test("job editing helpers normalize sparse null jobs and blank transcripts", () => {
   const blankTranscriptUpdate = applyVoiceEditInstructions(null, "   ");
   assert.deepEqual(blankTranscriptUpdate.customer, {});

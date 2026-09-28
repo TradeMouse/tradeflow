@@ -989,6 +989,12 @@ test("mobile client processCapturedJob supports ready-for-review recapture witho
     recommendedFollowUp: "Original follow-up",
     customerMessage: "Original message",
     rawTranscript: "Original transcript",
+    scheduledFor: "2026-06-30",
+    assignedTo: "Mike",
+    laborRate: 95,
+    lineItems: [
+      { description: "Existing labor", quantity: 2, unitPrice: 95, total: 190 }
+    ],
     photos: [{ name: "before.jpg", url: "file:///tmp/before.jpg" }]
   });
 
@@ -1009,7 +1015,7 @@ test("mobile client processCapturedJob supports ready-for-review recapture witho
 
     if (url.endsWith("/api/providers/transcribe")) {
       return createJsonResponse(200, {
-        transcript: "Updated transcript for additional work.",
+        transcript: "Add one hour of additional labor for diagnosis.",
         meta: { source: "provider", usedFallback: false }
       });
     }
@@ -1017,8 +1023,8 @@ test("mobile client processCapturedJob supports ready-for-review recapture witho
     if (url.endsWith("/api/providers/extract")) {
       return createJsonResponse(200, {
         extraction: {
-          summary: "Updated repair scope",
-          lineItems: [{ description: "Additional labor", quantity: 1, unitPrice: 125, total: 125 }],
+          summary: "Updated repair scope that must not wipe the prior estimate",
+          lineItems: [{ description: "Replacement-only labor", quantity: 9, unitPrice: 1, total: 9 }],
           recommendedFollowUp: "Confirm added work.",
           customerMessage: "Updated estimate is ready."
         }
@@ -1035,8 +1041,20 @@ test("mobile client processCapturedJob supports ready-for-review recapture witho
     });
 
     assert.equal(result.job.status, "ready_for_review");
-    assert.equal(result.job.rawTranscript, "Updated transcript for additional work.");
-    assert.equal(result.job.summary, "Updated repair scope");
+    assert.equal(result.job.rawTranscript, "Add one hour of additional labor for diagnosis.");
+    // Recapture must preserve prior estimate text/schedule. Explicit voice
+    // line-item adds are kept; extraction must not replace the estimate.
+    assert.equal(result.job.summary, "Original summary");
+    assert.equal(result.job.recommendedFollowUp, "Original follow-up");
+    assert.equal(result.job.customerMessage, "Original message");
+    assert.equal(result.job.scheduledFor, "2026-06-30");
+    assert.equal(result.job.assignedTo, "Mike");
+    assert.equal(result.job.lineItems.length, 2);
+    assert.equal(result.job.lineItems[0].description, "Existing labor");
+    assert.equal(result.job.lineItems[0].total, 190);
+    assert.equal(result.job.lineItems[1].description, "additional labor for diagnosis");
+    assert.equal(result.job.lineItems[1].quantity, 1);
+    assert.equal(result.job.lineItems[1].unitPrice, 95);
     assert.equal(result.job.photos.length, 2);
 
     const jobSaves = requests
@@ -1049,8 +1067,93 @@ test("mobile client processCapturedJob supports ready-for-review recapture witho
       ["ready_for_review", "ready_for_review", "ready_for_review"]
     );
     assert.equal(jobSaves[0].photos.length, 2);
-    assert.equal(jobSaves[1].rawTranscript, "Updated transcript for additional work.");
-    assert.equal(jobSaves[2].summary, "Updated repair scope");
+    assert.equal(jobSaves[1].rawTranscript, "Add one hour of additional labor for diagnosis.");
+    assert.equal(jobSaves[2].summary, "Original summary");
+    assert.equal(jobSaves[2].scheduledFor, "2026-06-30");
+    assert.equal(jobSaves[2].lineItems.length, 2);
+    assert.equal(jobSaves[2].lineItems[0].description, "Existing labor");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("mobile client processCapturedJob schedule voice note does not wipe estimate fields", async () => {
+  const requests = [];
+  const job = makeJob("job-mobile-schedule-voice", {
+    status: "ready_for_review",
+    summary: "Prior estimate summary",
+    recommendedFollowUp: "Prior follow-up",
+    customerMessage: "Prior customer message",
+    rawTranscript: "Prior transcript",
+    scheduledFor: "",
+    assignedTo: "",
+    laborRate: 95,
+    lineItems: [
+      { description: "Diagnostic labor", quantity: 1, unitPrice: 95, total: 95 },
+      { description: "Parts", quantity: 2, unitPrice: 40, total: 80 }
+    ]
+  });
+
+  const client = createTradeflowClient({
+    baseUrl: "https://backend.test",
+    authToken: "token-mobile",
+    orgId: "org-mobile"
+  });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    requests.push({ url, init });
+
+    if (url.endsWith(`/api/jobs/${encodeURIComponent(job.id)}`) && init.method === "PUT") {
+      const payload = JSON.parse(init.body || "{}");
+      return createJsonResponse(200, { job: payload });
+    }
+
+    if (url.endsWith("/api/providers/transcribe")) {
+      return createJsonResponse(200, {
+        transcript: "Schedule for tomorrow. Assign to Mike.",
+        meta: { source: "provider", usedFallback: false }
+      });
+    }
+
+    if (url.endsWith("/api/providers/extract")) {
+      return createJsonResponse(200, {
+        extraction: {
+          summary: "Extractor rewrite that must not replace the estimate",
+          lineItems: [{ description: "Wrong replacement labor", quantity: 9, unitPrice: 1, total: 9 }],
+          recommendedFollowUp: "Extractor follow-up",
+          customerMessage: "Extractor message"
+        }
+      });
+    }
+
+    return createJsonResponse(404, { error: "Not found" });
+  };
+
+  try {
+    const result = await client.processCapturedJob(job, {
+      transcript: "schedule voice note"
+    });
+
+    assert.match(result.job.scheduledFor, /^\d{4}-\d{2}-\d{2}$/);
+    assert.equal(result.job.assignedTo, "Mike");
+    assert.equal(result.job.summary, "Prior estimate summary");
+    assert.equal(result.job.recommendedFollowUp, "Prior follow-up");
+    assert.equal(result.job.customerMessage, "Prior customer message");
+    assert.equal(result.job.laborRate, 95);
+    assert.equal(result.job.lineItems.length, 2);
+    assert.equal(result.job.lineItems[0].description, "Diagnostic labor");
+    assert.equal(result.job.lineItems[0].total, 95);
+    assert.equal(result.job.lineItems[1].description, "Parts");
+    assert.equal(result.job.lineItems[1].total, 80);
+
+    const finalSave = requests
+      .filter((entry) => entry.url.endsWith(`/api/jobs/${encodeURIComponent(job.id)}`))
+      .map((entry) => JSON.parse(entry.init.body || "{}"))
+      .at(-1);
+    assert.equal(finalSave.summary, "Prior estimate summary");
+    assert.equal(finalSave.lineItems.length, 2);
+    assert.match(finalSave.scheduledFor, /^\d{4}-\d{2}-\d{2}$/);
   } finally {
     globalThis.fetch = originalFetch;
   }
