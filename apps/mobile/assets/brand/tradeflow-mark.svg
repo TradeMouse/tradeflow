@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Tradeflow mark">
+  <title>Tradeflow mark</title>
+  <rect x="24" y="24" width="464" height="464" rx="92" fill="#1F5C8B"/>
+  <rect x="318" y="92" width="102" height="30" rx="15" fill="#C56A27"/>
+  <g fill="none" stroke="#FFFFFF" stroke-width="28" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M144 214 L246 192 L368 214"/>
+    <path d="M144 286 L246 264 L368 286"/>
+    <path d="M144 358 L246 336 L368 358"/>
+  </g>
+</svg>

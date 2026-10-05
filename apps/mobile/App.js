@@ -17,6 +17,7 @@ import { clearBackendCredentials, shouldResetLocalJobState } from "./src/storage
 import { ScreenErrorBoundary } from "./src/ui/screen-error-boundary";
 import { classifyOfflineSyncError, createOfflineOperationQueue } from "./src/sync/offline-operation-queue";
 import { initializeCrashReporting } from "./src/telemetry/crash-reporting";
+import { COLORS } from "./src/ui/theme.js";
 import { logUiError, toUserFacingErrorMessage } from "./src/ui/user-facing-error";
 import { sanitizeString } from "./src/utils/sanitize.js";
 import { normalizeSessionAuth, sessionAuthEquals } from "./src/utils/session-auth.js";
@@ -1136,7 +1137,7 @@ export default function App() {
       <View style={styles.screen}>
         {detailLoading ? (
           <View style={styles.inlineLoader}>
-            <ActivityIndicator color="#0f766e" size="small" />
+            <ActivityIndicator color={COLORS.accent} size="small" />
             <Text style={styles.inlineLoaderText}>Updating job details...</Text>
           </View>
         ) : null}
@@ -1437,7 +1438,7 @@ function LoadingStateScreen({ title, body }) {
   return (
     <SafeAreaView style={styles.loadingScreen}>
       <View style={styles.loadingCard}>
-        <ActivityIndicator color="#0f766e" size="large" />
+        <ActivityIndicator color={COLORS.accent} size="large" />
         <Text style={styles.loadingText}>{title}</Text>
         <Text style={styles.loadingBody}>{body}</Text>
       </View>

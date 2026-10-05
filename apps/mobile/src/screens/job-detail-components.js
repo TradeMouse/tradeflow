@@ -10,22 +10,7 @@ import {
 } from "react-native";
 import { sanitizeString } from "../utils/sanitize.js";
 
-const COLORS = Object.freeze({
-  wash: "#eef3ef",
-  ink: "#16211d",
-  muted: "#66736d",
-  line: "#dce4df",
-  panel: "#ffffff",
-  sidebar: "#17231f",
-  sidebarText: "#f7fbf8",
-  accent: "#0f766e",
-  accentDark: "#0b504b",
-  accentWash: "#dbece8",
-  goodText: "#136f63",
-  goodBg: "rgba(15, 118, 110, 0.11)",
-  warnText: "#7a3d06",
-  warnBg: "rgba(200, 117, 42, 0.16)"
-});
+import { COLORS } from "../ui/theme.js";
 
 export function JobDetailHeroPanel({
   customerTitle,
@@ -734,7 +719,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     borderWidth: 1,
     borderColor: "#8bb8b1",
-    backgroundColor: "rgba(15, 118, 110, 0.08)",
+    backgroundColor: "rgba(31, 92, 139, 0.08)",
     paddingHorizontal: 12,
     paddingVertical: 12
   },
@@ -779,7 +764,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     borderWidth: 1,
     borderColor: "#8bb8b1",
-    backgroundColor: "rgba(15, 118, 110, 0.11)",
+    backgroundColor: "rgba(31, 92, 139, 0.11)",
     paddingHorizontal: 10,
     paddingVertical: 8
   },
@@ -863,7 +848,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     borderWidth: 1,
     borderColor: "#8bb8b1",
-    backgroundColor: "rgba(15, 118, 110, 0.11)",
+    backgroundColor: "rgba(31, 92, 139, 0.11)",
     paddingHorizontal: 10,
     paddingVertical: 8,
     flexDirection: "column"
@@ -979,8 +964,8 @@ const styles = StyleSheet.create({
     marginTop: 10,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: "#b7d7d2",
-    backgroundColor: "rgba(15, 118, 110, 0.08)",
+    borderColor: "#b7c9da",
+    backgroundColor: "rgba(31, 92, 139, 0.08)",
     padding: 12
   },
   signOffTitle: {

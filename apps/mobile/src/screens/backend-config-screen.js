@@ -30,23 +30,7 @@ import { parseBootstrapAccessCode } from "../utils/bootstrap-access-code.js";
 import { sanitizeString } from "../utils/sanitize.js";
 import { normalizeSessionAuth, resolveSessionToken } from "../utils/session-auth.js";
 
-const COLORS = Object.freeze({
-  wash: "#eef3ef",
-  ink: "#16211d",
-  muted: "#66736d",
-  line: "#dce4df",
-  panel: "#ffffff",
-  sidebar: "#17231f",
-  sidebarText: "#f7fbf8",
-  brandMark: "#e8c067",
-  accent: "#0f766e",
-  accentDark: "#0b504b",
-  accentWash: "#dbece8",
-  goodText: "#136f63",
-  goodBg: "rgba(15, 118, 110, 0.11)",
-  warnText: "#7a3d06",
-  warnBg: "rgba(200, 117, 42, 0.16)"
-});
+import { COLORS } from "../ui/theme.js";
 
 const EXPO_MANAGED_BASE_URL = sanitizeString(process.env.EXPO_PUBLIC_TRADEFLOW_MANAGED_BASE_URL, "");
 const DEFAULT_RUNTIME_MANAGED_BASE_URL = EXPO_MANAGED_BASE_URL || (
@@ -604,27 +588,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     marginBottom: 8
   },
-  brandMark: {
-    width: 40,
-    height: 40,
-    borderRadius: 8,
-    backgroundColor: COLORS.brandMark,
-    justifyContent: "center",
-    alignItems: "center",
-    marginRight: 10
-  },
-  brandMarkText: {
-    color: COLORS.sidebar,
-    fontWeight: "800",
-    fontSize: 16
-  },
   brandTitle: {
     color: COLORS.sidebarText,
     fontSize: 18,
     fontWeight: "700"
   },
   brandCopy: {
-    color: "#b8c5bf"
+    color: COLORS.brandCopyOnDark
   },
   eyebrow: {
     color: "#8ad8d2",

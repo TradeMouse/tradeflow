@@ -62,6 +62,7 @@ const reactNativeStub = {
   },
   Text: createStubComponent("Text"),
   TextInput: createStubComponent("TextInput"),
+  Image: createStubComponent("Image"),
   View: createStubComponent("View")
 };
 

@@ -8,7 +8,7 @@
     "splash": {
       "image": "./assets/tradeflow-icon-512.png",
       "resizeMode": "contain",
-      "backgroundColor": "#0f172a"
+      "backgroundColor": "#121A26"
     },
     "icon": "./assets/tradeflow-icon-512.png",
     "assetBundlePatterns": [
@@ -43,7 +43,7 @@
       ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/tradeflow-icon-512.png",
-        "backgroundColor": "#0f172a"
+        "backgroundColor": "#121A26"
       }
     },
     "web": {
