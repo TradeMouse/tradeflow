@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 const root = dirname(fileURLToPath(import.meta.url));
 const staticRoot = join(root, "src");
+const assetsRoot = join(root, "assets");
 const envPort = typeof process !== "undefined" ? process.env.PORT : undefined;
 const port = Number(envPort || 4173);
 const host = "127.0.0.1";
@@ -15,7 +16,9 @@ const mimeTypes = {
   ".css": "text/css; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
   ".json": "application/json; charset=utf-8",
-  ".svg": "image/svg+xml"
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".webp": "image/webp"
 };
 
 function securityHeaders(extra = {}) {
@@ -23,8 +26,9 @@ function securityHeaders(extra = {}) {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "strict-origin-when-cross-origin",
+    // Fonts: Google Fonts for public consent/sign-off (Sora + Source Sans 3).
     "Content-Security-Policy":
-      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; base-uri 'self'; form-action 'self'",
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' blob: data:; connect-src 'self'; base-uri 'self'; form-action 'self'",
     ...extra
   };
 }
@@ -50,6 +54,20 @@ function resolvePath(url) {
     const normalizedPath = normalize(pathname).replace(/^\/+/, "");
     const candidate = join(root, normalizedPath);
     const relativePath = relative(staticRoot, candidate).replaceAll("\\", "/");
+
+    if (isUnsafeRelativePath(relativePath)) {
+      throw new Error("Not found");
+    }
+
+    return candidate;
+  }
+
+  // Brand logos and other public static assets (GitHub Pages serves these
+  // directly from apps/web; the local demo server must too).
+  if (pathname.startsWith("/assets/")) {
+    const normalizedPath = normalize(pathname).replace(/^\/+/, "");
+    const candidate = join(root, normalizedPath);
+    const relativePath = relative(assetsRoot, candidate).replaceAll("\\", "/");
 
     if (isUnsafeRelativePath(relativePath)) {
       throw new Error("Not found");
