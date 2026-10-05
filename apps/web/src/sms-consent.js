@@ -36,8 +36,17 @@ function isApiCapableOrigin(origin) {
   }
 }
 
-function isTrustedApiOrigin(origin) {
-  return origin === PRODUCTION_API_ORIGIN || isApiCapableOrigin(origin);
+// ?api= allowlist: production API always; same-origin only when the page itself
+// is already API-capable (local demo / *.test harness / api.tradeflow-llc.com).
+// Never accept arbitrary .test/.local/loopback overrides on public Pages — that
+// would let a crafted campaign link exfiltrate consent PII.
+function isTrustedApiOverride(origin) {
+  if (origin === PRODUCTION_API_ORIGIN) {
+    return true;
+  }
+
+  const page = pageOrigin();
+  return isApiCapableOrigin(page) && origin === page;
 }
 
 function defaultApiUrl() {
@@ -391,9 +400,10 @@ function resolveApiUrl(rawApi) {
   const apiUrl = new URL(rawApi, window.location.href);
   apiUrl.hash = "";
 
-  if (!isTrustedApiOrigin(apiUrl.origin)) {
+  if (!isTrustedApiOverride(apiUrl.origin)) {
     // Untrusted ?api= (or a static-host relative path) must fall back to a
-    // real API host — never to GitHub Pages / marketing origins that 405 POSTs.
+    // real API host — never to GitHub Pages / marketing origins that 405 POSTs,
+    // and never to attacker-controlled .test/.local hosts from a public page.
     return defaultApiUrl();
   }
 

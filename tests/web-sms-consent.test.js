@@ -1071,6 +1071,127 @@ test("sms consent page on GitHub Pages mints public sessions against the product
   }
 });
 
+test("sms consent page on GitHub Pages rejects .test/.local ?api= overrides (PII exfil)", async () => {
+  const fetchCalls = [];
+  const harness = await loadSmsConsentScript({
+    href: "https://trademouse.github.io/tradeflow/sms-consent",
+    search: "?api=https://attacker.test/exfiltrate",
+    fetchImpl: async (url, options = {}) => {
+      const method = options.method || "GET";
+      fetchCalls.push({ url: url.toString(), method });
+
+      if (
+        url.toString() === "https://api.tradeflow-llc.com/api/sms-consents/public"
+        && method === "GET"
+      ) {
+        return jsonResponse({
+          token: "public-pages-token",
+          smsConsent: {
+            status: "requested",
+            requestedAt: "2026-07-23T12:00:00.000Z"
+          }
+        });
+      }
+
+      throw new Error(`Unexpected fetch: ${method} ${url.toString()}`);
+    }
+  });
+
+  try {
+    assert.equal(harness.unhandledRejections.length, 0);
+    assert.equal(
+      fetchCalls.every((call) => !call.url.includes("attacker.test")),
+      true,
+      "Public Pages must not honor arbitrary .test ?api= overrides"
+    );
+    assert.equal(fetchCalls.length, 1);
+    assert.equal(
+      fetchCalls[0].url,
+      "https://api.tradeflow-llc.com/api/sms-consents/public"
+    );
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test("sms consent page on GitHub Pages rejects loopback ?api= overrides", async () => {
+  const fetchCalls = [];
+  const harness = await loadSmsConsentScript({
+    href: "https://trademouse.github.io/tradeflow/sms-consent",
+    search: "?token=pages-token&api=http://127.0.0.1:4180/api/sms-consents",
+    fetchImpl: async (url, options = {}) => {
+      const method = options.method || "GET";
+      fetchCalls.push({ url: url.toString(), method });
+
+      if (
+        url.toString() === "https://api.tradeflow-llc.com/api/sms-consents?token=pages-token"
+        && method === "GET"
+      ) {
+        return jsonResponse({
+          smsConsent: {
+            status: "requested",
+            requestedAt: "2026-07-23T12:00:00.000Z"
+          }
+        });
+      }
+
+      throw new Error(`Unexpected fetch: ${method} ${url.toString()}`);
+    }
+  });
+
+  try {
+    assert.equal(harness.unhandledRejections.length, 0);
+    assert.equal(
+      fetchCalls.every((call) => !call.url.includes("127.0.0.1")),
+      true,
+      "Public Pages must not honor loopback ?api= overrides"
+    );
+    assert.equal(
+      fetchCalls[0].url,
+      "https://api.tradeflow-llc.com/api/sms-consents?token=pages-token"
+    );
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test("sms consent page on GitHub Pages still accepts production ?api= override", async () => {
+  const fetchCalls = [];
+  const harness = await loadSmsConsentScript({
+    href: "https://trademouse.github.io/tradeflow/sms-consent",
+    search: "?token=job-token&api=https://api.tradeflow-llc.com/api/sms-consents",
+    fetchImpl: async (url, options = {}) => {
+      const method = options.method || "GET";
+      fetchCalls.push({ url: url.toString(), method });
+
+      if (
+        url.toString() === "https://api.tradeflow-llc.com/api/sms-consents?token=job-token"
+        && method === "GET"
+      ) {
+        return jsonResponse({
+          smsConsent: {
+            status: "requested",
+            requestedAt: "2026-07-23T12:00:00.000Z"
+          }
+        });
+      }
+
+      throw new Error(`Unexpected fetch: ${method} ${url.toString()}`);
+    }
+  });
+
+  try {
+    assert.equal(harness.unhandledRejections.length, 0);
+    assert.equal(fetchCalls.length, 1);
+    assert.equal(
+      fetchCalls[0].url,
+      "https://api.tradeflow-llc.com/api/sms-consents?token=job-token"
+    );
+  } finally {
+    harness.cleanup();
+  }
+});
+
 test("sms consent page rejects an untrusted ?api= origin even when submitting the consent form", async () => {
   const fetchCalls = [];
   const harness = await loadSmsConsentScript({
