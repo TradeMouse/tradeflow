@@ -14,6 +14,8 @@ COPY packages ./packages
 COPY apps/web/signoff.html ./apps/web/signoff.html
 COPY apps/web/sms-consent.html ./apps/web/sms-consent.html
 COPY apps/web/src ./apps/web/src
+# Brand mark + related assets referenced by API-hosted consent/sign-off HTML.
+COPY apps/web/assets ./apps/web/assets
 COPY apps/backend ./apps/backend
 COPY apps/backend/docker-entrypoint.sh /usr/local/bin/tradeflow-entrypoint.sh
 

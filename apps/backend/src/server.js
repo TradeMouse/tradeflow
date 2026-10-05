@@ -42,7 +42,20 @@ const DEFAULT_PORT = 4180;
 const moduleDirectory = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_DATA_FILE = resolve(moduleDirectory, "../data/jobs.json");
 const CUSTOMER_SIGNOFF_PAGE_PATH = resolve(moduleDirectory, "../../web/signoff.html");
+// Shared by consent + sign-off: Blueprint Forge tokens and brand mark. Must stay
+// allowlisted and present in the backend Docker image (see Dockerfile COPY).
+const PUBLIC_PAGE_SHARED_ASSET_ROUTES = Object.freeze({
+  "/src/public-tokens.css": {
+    path: resolve(moduleDirectory, "../../web/src/public-tokens.css"),
+    contentType: "text/css; charset=utf-8"
+  },
+  "/assets/brand/tradeflow-mark.svg": {
+    path: resolve(moduleDirectory, "../../web/assets/brand/tradeflow-mark.svg"),
+    contentType: "image/svg+xml; charset=utf-8"
+  }
+});
 const CUSTOMER_SIGNOFF_ASSET_ROUTES = Object.freeze({
+  ...PUBLIC_PAGE_SHARED_ASSET_ROUTES,
   "/src/signoff.css": {
     path: resolve(moduleDirectory, "../../web/src/signoff.css"),
     contentType: "text/css; charset=utf-8"
@@ -64,6 +77,7 @@ const CUSTOMER_SIGNOFF_DOCUMENT_ROUTES = new Set([
 ]);
 const SMS_CONSENT_PAGE_PATH = resolve(moduleDirectory, "../../web/sms-consent.html");
 const SMS_CONSENT_ASSET_ROUTES = Object.freeze({
+  ...PUBLIC_PAGE_SHARED_ASSET_ROUTES,
   "/src/sms-consent.css": {
     path: resolve(moduleDirectory, "../../web/src/sms-consent.css"),
     contentType: "text/css; charset=utf-8"
