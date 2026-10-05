@@ -300,11 +300,14 @@ function showError(message) {
 function showSuccess(message) {
   const text = sanitizeString(message);
   elements.successText.textContent = text;
-  elements.successState.classList.toggle("hidden", !text);
+  const visible = Boolean(text);
+  elements.successState.classList.toggle("hidden", !visible);
+  elements.successState.classList.toggle("success-enter", visible);
 }
 
 function hideSuccess() {
   elements.successState.classList.add("hidden");
+  elements.successState.classList.remove("success-enter");
   elements.successText.textContent = "";
 }
 

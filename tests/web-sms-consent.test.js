@@ -291,6 +291,7 @@ test("sms consent page bootstraps a public issue session when loaded without a t
     });
     assert.equal(elements.consentForm.classList.contains("hidden"), true);
     assert.match(elements.successText.textContent, /Consent recorded\./);
+    assert.equal(elements.successState.classList.contains("success-enter"), true);
   } finally {
     harness.cleanup();
   }
