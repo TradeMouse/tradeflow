@@ -27,6 +27,31 @@ const reactNativeStub = Object.freeze({
     alert() {}
   },
   ActivityIndicator: createStubComponent("ActivityIndicator"),
+  Animated: {
+    View: createStubComponent("Animated.View"),
+    Value: class AnimatedValue {
+      constructor(value) {
+        this._value = value;
+      }
+
+      setValue(value) {
+        this._value = value;
+      }
+
+      interpolate() {
+        return "40%";
+      }
+    },
+    timing() {
+      return {
+        start(callback) {
+          if (typeof callback === "function") {
+            callback({ finished: true });
+          }
+        }
+      };
+    }
+  },
   Image: createStubComponent("Image"),
   KeyboardAvoidingView: createStubComponent("KeyboardAvoidingView"),
   Linking: {
@@ -116,10 +141,14 @@ const jobDetailScreenModule = mobileRequire("./src/screens/job-detail-screen.js"
 const { JobDetailScreen } = jobDetailScreenModule;
 const {
   addDays,
+  canJumpToJobDetailStep,
   canShowOperationalStatusControls,
   formatHistoryDate,
+  getJobDetailStepProgress,
   isSafePhotoPreviewUrl,
   isTrustedMediaUrl,
+  JOB_DETAIL_STEPS,
+  normalizeJobDetailStepIndex,
   toReadableChannel,
   toReadableDeliveryStatus,
   toReadableStatus
@@ -218,6 +247,23 @@ function findViewByOnLayout(root) {
   return matches[0];
 }
 
+async function pressNextStep(root, times = 1) {
+  for (let index = 0; index < times; index += 1) {
+    await act(async () => {
+      findPressableForText(root, "Next").props.onPress();
+    });
+  }
+}
+
+async function goToJobDetailStep(root, stepKey, fromStepKey = "capture") {
+  const fromIndex = JOB_DETAIL_STEPS.findIndex((step) => step.key === fromStepKey);
+  const targetIndex = JOB_DETAIL_STEPS.findIndex((step) => step.key === stepKey);
+  assert.ok(fromIndex >= 0, `Unknown job detail step "${fromStepKey}"`);
+  assert.ok(targetIndex >= 0, `Unknown job detail step "${stepKey}"`);
+  assert.ok(targetIndex >= fromIndex, `Cannot advance from "${fromStepKey}" to earlier step "${stepKey}"`);
+  await pressNextStep(root, targetIndex - fromIndex);
+}
+
 function exercisePressableStyles(root) {
   for (const node of root.findAll(
     (candidate) => candidate.type === Pressable && typeof candidate.props?.style === "function"
@@ -295,11 +341,18 @@ test("job detail screen renders safely when the selected job is missing", async 
       );
     });
 
-    findTextNode(renderer.root, "Jump to a section");
+    findTextNode(renderer.root, "Job workflow");
+    findTextNode(renderer.root, "Capture · 1 of 5");
     findTextNode(renderer.root, "Voice & Photo Capture");
+    findTextNode(renderer.root, "Next");
+
+    await goToJobDetailStep(renderer.root, "details");
     findTextNode(renderer.root, "Customer & Job Details");
+
+    await goToJobDetailStep(renderer.root, "review", "details");
     findTextNode(renderer.root, "No delivery record yet");
     findTextNode(renderer.root, "No consent record yet");
+    findTextNode(renderer.root, "Review and send below");
   } finally {
     if (renderer) {
       await act(async () => {
@@ -322,6 +375,8 @@ test("job detail screen keeps unsaved edits when a background job update lands m
         React.createElement(JobDetailScreen, createProps(dirtyEditJob))
       );
     });
+
+    await goToJobDetailStep(renderer.root, "details");
 
     assert.equal(findTextInputByPlaceholder(renderer.root, "Customer name").props.value, "Original Customer");
 
@@ -358,6 +413,7 @@ test("job detail screen keeps unsaved edits when a background job update lands m
       );
     });
 
+    await goToJobDetailStep(renderer.root, "details");
     assert.equal(findTextInputByPlaceholder(renderer.root, "Customer name").props.value, "Other Job Customer");
   } finally {
     if (renderer) {
@@ -380,9 +436,13 @@ test("job detail screen resyncs the edit form after a save succeeds", async () =
       );
     });
 
+    await goToJobDetailStep(renderer.root, "details");
+
     await act(async () => {
       findTextInputByPlaceholder(renderer.root, "Customer name").props.onChangeText("Saved Customer");
     });
+
+    await goToJobDetailStep(renderer.root, "review", "details");
 
     await act(async () => {
       await findPressableForText(renderer.root, "Save Changes").props.onPress();
@@ -390,7 +450,7 @@ test("job detail screen resyncs the edit form after a save succeeds", async () =
 
     // After a successful save, a subsequent job update (e.g. the server's
     // saved copy coming back through the normal refresh path) should be
-    // trusted again.
+    // trusted again. Same job id keeps the guided step position.
     const savedJob = {
       ...BASE_JOB,
       customer: { ...BASE_JOB.customer, name: "Saved Customer" }
@@ -404,6 +464,12 @@ test("job detail screen resyncs the edit form after a save succeeds", async () =
       );
     });
 
+    await act(async () => {
+      findPressableByAccessibilityLabel(
+        renderer.root,
+        "2. Customer. Confirm customer and job details."
+      ).props.onPress();
+    });
     assert.equal(findTextInputByPlaceholder(renderer.root, "Customer name").props.value, "Saved Customer");
   } finally {
     if (renderer) {
@@ -523,7 +589,9 @@ test("job detail screen prompts to send a consent link for an unconsented phone 
     // editableJob.customerPhone (a path that never exists — buildEditableJobUpdate
     // always nests phone under customer.phone), so this hint never rendered for
     // any job regardless of whether the customer had a phone number on file.
+    await goToJobDetailStep(renderer.root, "review");
     findTextNode(renderer.root, "Send Consent Link");
+    findTextNode(renderer.root, "Consent required");
   } finally {
     if (renderer) {
       await act(async () => {
@@ -548,6 +616,7 @@ test("job detail screen does not prompt for consent when the customer has no pho
       );
     });
 
+    await goToJobDetailStep(renderer.root, "review");
     findTextNode(renderer.root, "Send Estimate");
     const consentLinkMatches = renderer.root.findAll(
       (node) => node.type === Text && getTextContent(node) === "Send Consent Link"
@@ -589,6 +658,8 @@ test("job detail dispatch chips update operational status through save path", as
       );
     });
 
+    await goToJobDetailStep(renderer.root, "schedule");
+
     findPressableByAccessibilityLabel(renderer.root, "Set job status to Scheduled");
     findPressableByAccessibilityLabel(renderer.root, "Set job status to In Progress");
     findPressableByAccessibilityLabel(renderer.root, "Set job status to Completed");
@@ -602,6 +673,8 @@ test("job detail dispatch chips update operational status through save path", as
     });
 
     findTextNode(renderer.root, "In Progress");
+
+    await goToJobDetailStep(renderer.root, "review", "schedule");
 
     await act(async () => {
       await findPressableForText(renderer.root, "Save Changes").props.onPress();
@@ -630,12 +703,91 @@ test("job detail hides operational status chips for draft jobs", async () => {
       );
     });
 
+    await goToJobDetailStep(renderer.root, "schedule");
+
     const matches = renderer.root.findAll(
       (node) => node.type === Pressable
         && typeof node.props?.accessibilityLabel === "string"
         && node.props.accessibilityLabel.startsWith("Set job status to ")
     );
     assert.equal(matches.length, 0);
+  } finally {
+    if (renderer) {
+      await act(async () => {
+        renderer.unmount();
+      });
+    }
+  }
+});
+
+test("job detail guided step helpers gate progress and jump targets", () => {
+  assert.equal(JOB_DETAIL_STEPS.length, 5);
+  assert.deepEqual(
+    JOB_DETAIL_STEPS.map((step) => step.key),
+    ["capture", "details", "schedule", "estimate", "review"]
+  );
+  assert.equal(normalizeJobDetailStepIndex(-2), 0);
+  assert.equal(normalizeJobDetailStepIndex(99), 4);
+  assert.equal(normalizeJobDetailStepIndex("nope"), 0);
+  assert.equal(canJumpToJobDetailStep(0, 0), true);
+  assert.equal(canJumpToJobDetailStep(1, 0), false);
+  assert.equal(canJumpToJobDetailStep(2, 2), true);
+  assert.equal(canJumpToJobDetailStep(3, 2), false);
+  assert.equal(getJobDetailStepProgress(0), 0.2);
+  assert.equal(getJobDetailStepProgress(4), 1);
+});
+
+test("job detail guided flow advances with Next and blocks skipping ahead", async () => {
+  let renderer;
+  try {
+    await act(async () => {
+      renderer = TestRenderer.create(
+        React.createElement(JobDetailScreen, createProps(BASE_JOB))
+      );
+    });
+
+    findTextNode(renderer.root, "Capture · 1 of 5");
+    const lockedEstimate = findPressableByAccessibilityLabel(
+      renderer.root,
+      "4. Estimate. Review line items and the customer message."
+    );
+    assert.equal(lockedEstimate.props.disabled, true);
+
+    await pressNextStep(renderer.root, 1);
+    findTextNode(renderer.root, "Customer · 2 of 5");
+    findTextNode(renderer.root, "Customer & Job Details");
+
+    await pressNextStep(renderer.root, 1);
+    findTextNode(renderer.root, "Schedule · 3 of 5");
+
+    await act(async () => {
+      findPressableByAccessibilityLabel(
+        renderer.root,
+        "1. Capture. Record the job and attach photos."
+      ).props.onPress();
+    });
+    findTextNode(renderer.root, "Capture · 1 of 5");
+    findTextNode(renderer.root, "Voice & Photo Capture");
+
+    await act(async () => {
+      findPressableByAccessibilityLabel(
+        renderer.root,
+        "3. Schedule. Pick the service day and assignee."
+      ).props.onPress();
+    });
+    findTextNode(renderer.root, "Schedule · 3 of 5");
+
+    await act(async () => {
+      findPressableByAccessibilityLabel(
+        renderer.root,
+        "5. Review. Consent, delivery, and send."
+      ).props.onPress();
+    });
+    findTextNode(renderer.root, "Schedule · 3 of 5");
+
+    await pressNextStep(renderer.root, 2);
+    findTextNode(renderer.root, "Review · 5 of 5");
+    findTextNode(renderer.root, "Review and send below");
   } finally {
     if (renderer) {
       await act(async () => {
@@ -940,11 +1092,28 @@ test("job detail subcomponents render the major delivery, consent, and action st
     findTextNode(heroRenderer.root, "Consent Requested");
     findTextNode(workflowRenderer.root, "Applying your recorded changes");
     findTextNode(workflowRenderer.root, "Sync failed");
-    findTextNode(workflowRenderer.root, "Capture failed");
-    findTextNode(workflowRenderer.root, "Review needed");
     findTextNode(workflowRenderer.root, "Job sync queue");
     findTextNode(workflowRenderer.root, "Retry Queue");
-    findTextNode(progressRenderer.root, "Voice note queued.");
+    // Workflow owns the primary interrupt slot — capture/review banners stay collapsed.
+    assert.equal(
+      workflowRenderer.root.findAll(
+        (node) => node.type === Text && getTextContent(node) === "Review needed"
+      ).length,
+      0
+    );
+    assert.equal(
+      workflowRenderer.root.findAll(
+        (node) => node.type === Text && getTextContent(node) === "Capture failed"
+      ).length,
+      0
+    );
+    findTextNode(progressRenderer.root, "Processing voice note");
+    assert.equal(
+      progressRenderer.root.findAll(
+        (node) => node.type === Text && getTextContent(node) === "Voice note queued."
+      ).length,
+      0
+    );
     findTextNode(deliveryRenderer.root, "Status Consent Requested");
     findTextNode(deliveryRenderer.root, "Delivered to all contacts");
     findTextNode(deliveryRenderer.root, "No delivery record yet");
@@ -964,8 +1133,9 @@ test("job detail subcomponents render the major delivery, consent, and action st
     findTextNode(actionRenderer.root, "Save Revised Estimate");
     findTextNode(actionRenderer.root, "Saving...");
     findTextNode(actionRenderer.root, "Send Estimate");
-    findTextNode(actionRenderer.root, "Consent link sent. After the customer opts in, tap Queue Estimate to send the follow-up message.");
-    findTextNode(actionRenderer.root, "Send did not complete. Fix customer contact details if needed, then retry.");
+    findTextNode(actionRenderer.root, "Waiting on consent");
+    findTextNode(actionRenderer.root, "Consent link sent. After the customer opts in, tap Queue Estimate.");
+    findTextNode(actionRenderer.root, "Send did not complete. Fix contact details if needed, then retry.");
   } finally {
     heroRenderer.unmount();
     workflowRenderer.unmount();
@@ -1209,19 +1379,25 @@ test("job detail screen supports editing, dispatch, capture, and send actions", 
 
     exercisePressableStyles(renderer.root);
 
-    findTextNode(renderer.root, "Jump to a section");
-    findTextNode(renderer.root, "Matched by phone");
-    findTextNode(renderer.root, "Matched by email");
-    findTextNode(renderer.root, "Matched by address");
-    findTextNode(renderer.root, "Matched by name");
-    findTextNode(renderer.root, "Date unavailable");
-    findTextNode(renderer.root, "Unable to sync latest changes.");
-    findTextNode(renderer.root, "Processing voice note");
-    findTextNode(renderer.root, "Voice note queued.");
+    findTextNode(renderer.root, "Job workflow");
+    findTextNode(renderer.root, "Capture · 1 of 5");
     findTextNode(renderer.root, "Review needed");
     findTextNode(renderer.root, "Clear Conflicts");
     findTextNode(renderer.root, "Retry Queue");
     findTextNode(renderer.root, "Reviewed");
+    // Review banner wins over capture status/result when both are present.
+    assert.equal(
+      renderer.root.findAll(
+        (node) => node.type === Text && getTextContent(node) === "Processing voice note"
+      ).length,
+      0
+    );
+    assert.equal(
+      renderer.root.findAll(
+        (node) => node.type === Text && getTextContent(node) === "Voice note queued."
+      ).length,
+      0
+    );
 
     await act(async () => {
       await findPressableForText(renderer.root, "Back").props.onPress();
@@ -1230,50 +1406,6 @@ test("job detail screen supports editing, dispatch, capture, and send actions", 
     });
 
     assert.deepEqual(actionCalls, ["back", "refresh", "settings"]);
-
-    await act(async () => {
-      findTextInputByPlaceholder(renderer.root, "Dispatcher, tech, or crew").props.onChangeText("Taylor");
-    });
-
-    await act(async () => {
-      findPressableForText(renderer.root, "Today").props.onPress();
-    });
-
-    findTextNode(renderer.root, "Scheduled Today - Assigned to Taylor");
-
-    await act(async () => {
-      findPressableByAccessibilityLabel(
-        renderer.root,
-        "4. Estimate. Summary, line items, and message."
-      ).props.onPress();
-    });
-
-    findTextNode(renderer.root, "4/6");
-
-    const pagerShell = findViewByOnLayout(renderer.root);
-    const pager = findScrollViewByProp(renderer.root, "pagingEnabled");
-
-    await act(async () => {
-      pagerShell.props.onLayout({
-        nativeEvent: {
-          layout: {
-            width: 320
-          }
-        }
-      });
-    });
-
-    await act(async () => {
-      pager.props.onMomentumScrollEnd({
-        nativeEvent: {
-          contentOffset: {
-            x: 640
-          }
-        }
-      });
-    });
-
-    findTextNode(renderer.root, "3/6");
 
     await act(async () => {
       await findPressableForText(renderer.root, "Capture Photo").props.onPress();
@@ -1324,6 +1456,54 @@ test("job detail screen supports editing, dispatch, capture, and send actions", 
     assert.deepEqual(retryCalls, ["job-active-1"]);
     assert.equal(alertCalls.length > 0, true);
 
+    await goToJobDetailStep(renderer.root, "schedule");
+
+    findTextNode(renderer.root, "Matched by phone");
+    findTextNode(renderer.root, "Matched by email");
+    findTextNode(renderer.root, "Matched by address");
+    findTextNode(renderer.root, "Matched by name");
+    findTextNode(renderer.root, "Date unavailable");
+    findTextNode(renderer.root, "Unable to sync latest changes.");
+
+    await act(async () => {
+      findTextInputByPlaceholder(renderer.root, "Dispatcher, tech, or crew").props.onChangeText("Taylor");
+    });
+
+    await act(async () => {
+      findPressableForText(renderer.root, "Today").props.onPress();
+    });
+
+    findTextNode(renderer.root, "Scheduled Today - Assigned to Taylor");
+
+    await act(async () => {
+      findPressableByAccessibilityLabel(
+        renderer.root,
+        "4. Estimate. Review line items and the customer message."
+      ).props.onPress();
+    });
+
+    // Future steps stay locked until Next unlocks them.
+    findTextNode(renderer.root, "Schedule · 3 of 5");
+
+    await goToJobDetailStep(renderer.root, "estimate", "schedule");
+    findTextNode(renderer.root, "Estimate · 4 of 5");
+
+    await act(async () => {
+      findPressableByAccessibilityLabel(
+        renderer.root,
+        "2. Customer. Confirm customer and job details."
+      ).props.onPress();
+    });
+    findTextNode(renderer.root, "Customer · 2 of 5");
+
+    await act(async () => {
+      findPressableByAccessibilityLabel(
+        renderer.root,
+        "4. Estimate. Review line items and the customer message."
+      ).props.onPress();
+    });
+    findTextNode(renderer.root, "Estimate · 4 of 5");
+
     await act(async () => {
       findTextInputByPlaceholder(renderer.root, "Message shown to the customer").props.onChangeText("Send before 5 PM");
     });
@@ -1373,6 +1553,10 @@ test("job detail screen supports editing, dispatch, capture, and send actions", 
     await act(async () => {
       await removeButtons[removeButtons.length - 1].props.onPress();
     });
+
+    await goToJobDetailStep(renderer.root, "review", "estimate");
+    findTextNode(renderer.root, "Review · 5 of 5");
+    findTextNode(renderer.root, "Review and send below");
 
     await act(async () => {
       await findPressableForText(renderer.root, "Save Revised Estimate").props.onPress();

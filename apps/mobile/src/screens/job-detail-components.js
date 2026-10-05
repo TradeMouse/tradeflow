@@ -87,13 +87,22 @@ export function JobDetailStatusStack({
   onRetryOfflineQueue,
   jobId
 }) {
+  // Prefer one primary interrupt banner so the field screen does not stack
+  // workflow + capture + review chrome at once. Queue remains secondary.
+  const showWorkflow = Boolean(activeWorkflowState);
+  const showError = Boolean(errorText);
+  const showCaptureError = Boolean(captureErrorText) && !showWorkflow;
+  const showReview = Boolean(captureReviewState) && !showWorkflow;
+  const showCaptureStatus = Boolean(captureStatusText) && !showWorkflow && !showReview && !showCaptureError;
+  const showCaptureResult = Boolean(captureResultText) && !showWorkflow && !showReview && !showCaptureError && !showCaptureStatus;
+
   const hasContent = Boolean(
-    activeWorkflowState
-      || errorText
-      || captureErrorText
-      || captureStatusText
-      || captureResultText
-      || captureReviewState
+    showWorkflow
+      || showError
+      || showCaptureError
+      || showCaptureStatus
+      || showCaptureResult
+      || showReview
       || hasQueuedOperations
   );
 
@@ -103,7 +112,7 @@ export function JobDetailStatusStack({
 
   return (
     <>
-      {activeWorkflowState ? (
+      {showWorkflow ? (
         <View style={styles.workflowBanner}>
           <ActivityIndicator color={COLORS.accent} size="small" />
           <View style={styles.workflowBannerContent}>
@@ -122,32 +131,32 @@ export function JobDetailStatusStack({
         </View>
       ) : null}
 
-      {errorText ? (
+      {showError ? (
         <View style={styles.warningBanner}>
           <Text style={styles.warningText}>{errorText}</Text>
         </View>
       ) : null}
 
-      {captureErrorText ? (
+      {showCaptureError ? (
         <View style={styles.warningBanner}>
           <Text style={styles.warningText}>{captureErrorText}</Text>
         </View>
       ) : null}
 
-      {!activeWorkflowState && captureStatusText ? (
+      {showCaptureStatus ? (
         <View style={styles.progressBanner}>
           <ActivityIndicator color={COLORS.accent} size="small" />
           <Text style={styles.progressText}>{captureStatusText}</Text>
         </View>
       ) : null}
 
-      {captureResultText ? (
+      {showCaptureResult ? (
         <View style={styles.successBanner}>
           <Text style={styles.successText}>{captureResultText}</Text>
         </View>
       ) : null}
 
-      {captureReviewState ? (
+      {showReview ? (
         <View style={styles.reviewBanner}>
           <View style={styles.reviewBannerHeader}>
             <View style={styles.reviewBannerHeaderText}>
@@ -477,8 +486,36 @@ export function JobDetailActionPanel({
           ? "Send Estimate"
           : "Complete Details Before Sending";
 
+  const sendStatusChip = pendingConsentDelivery
+    ? "Waiting on consent"
+    : hasSuccessfulDelivery
+      ? "Delivered"
+      : retryableSend
+        ? "Send failed — retry"
+        : needsSmsConsent
+          ? "Consent required"
+          : canSend
+            ? "Ready to send"
+            : "Finish details first";
+
+  const helperNote = pendingConsentDelivery
+    ? "Consent link sent. After the customer opts in, tap Queue Estimate."
+    : retryableSend
+      ? "Send did not complete. Fix contact details if needed, then retry."
+      : needsSmsConsent
+        ? "Send the consent link first. The estimate queues after approval."
+        : !canSend
+          ? (hasSuccessfulDelivery
+            ? "Edit and save this estimate before sending a new revision."
+            : "Finish voice note processing before sending this estimate.")
+          : null;
+
   return (
     <>
+      <View style={styles.sendStatusChip} accessibilityRole="text">
+        <Text style={styles.sendStatusChipText}>{sendStatusChip}</Text>
+      </View>
+
       <View style={styles.actionFooterRow}>
         <Pressable
           disabled={savingJob || approving || processingCapture}
@@ -507,28 +544,8 @@ export function JobDetailActionPanel({
         </Pressable>
       </View>
 
-      {pendingConsentDelivery ? (
-        <Text style={styles.pendingNote}>
-          Consent link sent. After the customer opts in, tap Queue Estimate to send the follow-up message.
-        </Text>
-      ) : null}
-
-      {retryableSend && !pendingConsentDelivery ? (
-        <Text style={styles.pendingNote}>
-          Send did not complete. Fix customer contact details if needed, then retry.
-        </Text>
-      ) : null}
-
-      {needsSmsConsent && !pendingConsentDelivery ? (
-        <Text style={styles.pendingNote}>
-          Send the consent link first. The estimate queues after approval.
-        </Text>
-      ) : null}
-
-      {!canSend ? (
-        <Text style={styles.pendingNote}>
-          {hasSuccessfulDelivery ? "Edit and save this estimate before sending a new revision." : "Finish voice note processing before sending this estimate."}
-        </Text>
+      {helperNote ? (
+        <Text style={styles.pendingNote}>{helperNote}</Text>
       ) : null}
     </>
   );
@@ -1151,6 +1168,21 @@ const styles = StyleSheet.create({
     marginTop: 14,
     paddingVertical: 11,
     alignItems: "center"
+  },
+  sendStatusChip: {
+    alignSelf: "flex-start",
+    marginTop: 12,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: COLORS.line,
+    backgroundColor: COLORS.accentWash,
+    paddingHorizontal: 10,
+    paddingVertical: 6
+  },
+  sendStatusChipText: {
+    color: COLORS.accentDark,
+    fontSize: 12,
+    fontWeight: "700"
   },
   actionFooterRow: {
     flexDirection: "row",
