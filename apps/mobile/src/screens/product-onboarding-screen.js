@@ -7,20 +7,8 @@ import {
   Text,
   View
 } from "react-native";
-
-const COLORS = Object.freeze({
-  wash: "#eef3ef",
-  ink: "#16211d",
-  muted: "#66736d",
-  line: "#dce4df",
-  panel: "#ffffff",
-  sidebar: "#17231f",
-  sidebarText: "#f7fbf8",
-  brandMark: "#e8c067",
-  accent: "#0f766e",
-  accentDark: "#0b504b",
-  accentWash: "#dbece8"
-});
+import { BrandMark } from "../ui/brand-mark.js";
+import { COLORS } from "../ui/theme.js";
 
 const ONBOARDING_STEPS = Object.freeze([
   {
@@ -59,9 +47,7 @@ export function ProductOnboardingScreen({
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.heroPanel}>
           <View style={styles.brandRow}>
-            <View style={styles.brandMark}>
-              <Text style={styles.brandMarkText}>TF</Text>
-            </View>
+            <BrandMark size={40} />
             <View>
               <Text style={styles.brandTitle}>tradeflow</Text>
               <Text style={styles.brandCopy}>Voice-first work orders</Text>
@@ -141,31 +127,17 @@ const styles = StyleSheet.create({
     alignItems: "center",
     marginBottom: 14
   },
-  brandMark: {
-    width: 40,
-    height: 40,
-    borderRadius: 8,
-    backgroundColor: COLORS.brandMark,
-    justifyContent: "center",
-    alignItems: "center",
-    marginRight: 10
-  },
-  brandMarkText: {
-    color: COLORS.sidebar,
-    fontSize: 16,
-    fontWeight: "800"
-  },
   brandTitle: {
     color: COLORS.sidebarText,
     fontSize: 18,
     fontWeight: "700"
   },
   brandCopy: {
-    color: "#b8c5bf",
+    color: COLORS.brandCopyOnDark,
     marginTop: 1
   },
   eyebrow: {
-    color: "#8ad8d2",
+    color: COLORS.accentWash,
     fontSize: 12,
     fontWeight: "800",
     marginBottom: 8,
@@ -178,7 +150,7 @@ const styles = StyleSheet.create({
     lineHeight: 30
   },
   subtitle: {
-    color: "#dbece8",
+    color: COLORS.brandCopyOnDark,
     lineHeight: 20,
     marginTop: 10
   },

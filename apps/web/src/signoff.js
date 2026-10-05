@@ -26,6 +26,8 @@ const REQUIRED_ELEMENT_IDS = [
   "totalText"
 ];
 
+const OPTIONAL_ELEMENT_IDS = ["orgName"];
+
 /** @type {Record<string, HTMLElement | null>} */
 let elements = {};
 
@@ -43,6 +45,7 @@ function bindUi() {
     lineItems: document.getElementById("lineItems"),
     loadingState: document.getElementById("loadingState"),
     noteInput: document.getElementById("noteInput"),
+    orgName: document.getElementById("orgName"),
     statusBanner: document.getElementById("statusBanner"),
     successState: document.getElementById("successState"),
     successText: document.getElementById("successText"),
@@ -54,6 +57,12 @@ function bindUi() {
   if (missing.length > 0) {
     showBindFailure(`Sign-off page is missing required elements: ${missing.join(", ")}.`);
     return;
+  }
+
+  for (const id of OPTIONAL_ELEMENT_IDS) {
+    if (!elements[id]) {
+      elements[id] = null;
+    }
   }
 
   elements.approvalForm.addEventListener("submit", handleApproveSubmit);
@@ -172,6 +181,7 @@ async function handleApproveSubmit(event) {
 function renderEstimate(estimate) {
   const summaryText = sanitizeString(estimate.summary) || "No summary was provided.";
   elements.summaryText.textContent = summaryText;
+  renderOrgContext(estimate.orgDisplayName);
 
   const items = Array.isArray(estimate.lineItems) ? estimate.lineItems : [];
   elements.lineItems.replaceChildren();
@@ -190,6 +200,17 @@ function renderEstimate(estimate) {
   }
 
   elements.totalText.textContent = formatCurrency(estimate.total, estimate.currency);
+}
+
+function renderOrgContext(orgDisplayName) {
+  if (!elements.orgName) {
+    return;
+  }
+
+  const name = sanitizeString(orgDisplayName);
+  elements.orgName.textContent = name
+    ? `Estimate from ${name}`
+    : "Estimate from your contractor";
 }
 
 function createLineItemNode(item, currency) {
@@ -285,6 +306,16 @@ function normalizeEstimatePayload(payload) {
     lineItems,
     currency,
     total,
+    orgDisplayName: firstText(
+      payload?.orgDisplayName,
+      payload?.organizationName,
+      payload?.orgName,
+      payload?.organization?.name,
+      payload?.org?.name,
+      payload?.job?.orgDisplayName,
+      payload?.job?.organizationName,
+      payload?.job?.orgName
+    ),
     signOff: normalizeCustomerSignOff(signOffSource)
   };
 }
@@ -298,6 +329,7 @@ function normalizeApprovalPayload(payload, previousEstimate, note) {
     lineItems: estimate.lineItems.length > 0 ? estimate.lineItems : previousEstimate.lineItems,
     currency: estimate.currency || previousEstimate.currency,
     total: Number.isFinite(estimate.total) ? estimate.total : previousEstimate.total,
+    orgDisplayName: estimate.orgDisplayName || previousEstimate.orgDisplayName,
     signOff: estimate.signOff || previousEstimate.signOff
   };
 
@@ -644,10 +676,12 @@ function hideForm() {
 }
 
 function showSuccess(text) {
-  if (sanitizeString(text)) {
-    elements.successText.textContent = text;
+  const message = sanitizeString(text);
+  if (message) {
+    elements.successText.textContent = message;
   }
   elements.successState.classList.remove("hidden");
+  elements.successState.classList.add("success-enter");
 }
 
 function showStatus(text, tone = "neutral") {

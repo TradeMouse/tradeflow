@@ -1,22 +1,8 @@
 import React from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { describeJobSchedule } from "../jobs/scheduling.js";
-
-const COLORS = Object.freeze({
-  wash: "#eef3ef",
-  ink: "#16211d",
-  muted: "#66736d",
-  line: "#dce4df",
-  panel: "#ffffff",
-  sidebar: "#17231f",
-  sidebarText: "#f7fbf8",
-  brandMark: "#e8c067",
-  accent: "#0f766e",
-  accentDark: "#0b504b",
-  accentWash: "#dbece8",
-  warningText: "#7a3d06",
-  warningBg: "rgba(200, 117, 42, 0.16)"
-});
+import { BrandMark } from "../ui/brand-mark.js";
+import { COLORS } from "../ui/theme.js";
 
 export const JOB_LIST_COLORS = COLORS;
 
@@ -38,9 +24,7 @@ export function JobListHero({
   return (
     <View style={styles.heroCard}>
       <View style={styles.brandRow}>
-        <View style={styles.brandMark}>
-          <Text style={styles.brandMarkText}>TF</Text>
-        </View>
+        <BrandMark size={40} />
         <View>
           <Text style={styles.brandTitle}>tradeflow</Text>
           <Text style={styles.brandCopy}>Voice-first closeout</Text>
@@ -269,27 +253,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     marginBottom: 10
   },
-  brandMark: {
-    width: 40,
-    height: 40,
-    borderRadius: 8,
-    backgroundColor: COLORS.brandMark,
-    justifyContent: "center",
-    alignItems: "center",
-    marginRight: 10
-  },
-  brandMarkText: {
-    color: COLORS.sidebar,
-    fontWeight: "800",
-    fontSize: 16
-  },
   brandTitle: {
     color: COLORS.sidebarText,
     fontSize: 18,
     fontWeight: "700"
   },
   brandCopy: {
-    color: "#b8c5bf",
+    color: COLORS.brandCopyOnDark,
     marginTop: 1
   },
   metricRow: {
@@ -395,7 +365,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     borderWidth: 1,
     borderColor: "#8bb8b1",
-    backgroundColor: "rgba(15, 118, 110, 0.11)",
+    backgroundColor: "rgba(31, 92, 139, 0.11)",
     paddingHorizontal: 10,
     paddingVertical: 8,
     marginBottom: 10,

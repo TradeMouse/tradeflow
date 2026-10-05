@@ -7,18 +7,35 @@
     <meta name="referrer" content="no-referrer">
     <meta name="robots" content="noindex,nofollow,noarchive">
     <title>Tradeflow Estimate Approval</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+      href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700&family=Source+Sans+3:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    >
     <link rel="stylesheet" href="src/signoff.css">
   </head>
   <body>
+    <div class="atmosphere" aria-hidden="true"></div>
     <main class="shell">
-      <section class="card" aria-labelledby="pageTitle">
-        <div class="heading">
-          <p class="eyebrow">Customer approval</p>
-          <h1 id="pageTitle">Review and approve the estimate</h1>
+      <article class="letter" aria-labelledby="pageTitle">
+        <header class="brand-hero">
+          <div class="brand-lockup" aria-label="Tradeflow">
+            <img
+              class="brand-lockup__mark"
+              src="assets/brand/tradeflow-mark.svg"
+              width="44"
+              height="44"
+              alt=""
+            >
+            <span class="brand-lockup__name">tradeflow</span>
+          </div>
+          <p id="orgName" class="brand-context">Estimate from your contractor</p>
+          <h1 id="pageTitle">Review and approve</h1>
           <p class="lede">
-            Only the estimate summary, line items, and total are shown here.
+            This is the estimate summary for your job. Approve when you are ready to move forward.
           </p>
-        </div>
+        </header>
 
         <div id="statusBanner" class="banner hidden" role="status" aria-live="polite"></div>
         <div id="errorBanner" class="banner error hidden" role="alert"></div>
@@ -29,12 +46,12 @@
         </div>
 
         <form id="approvalForm" class="form hidden" novalidate>
-          <section class="block" aria-labelledby="summaryLabel">
+          <section class="estimate-block" aria-labelledby="summaryLabel">
             <p id="summaryLabel" class="section-label">Estimate summary</p>
             <p id="summaryText" class="summary-text"></p>
           </section>
 
-          <section class="block" aria-labelledby="lineItemsLabel">
+          <section class="estimate-block" aria-labelledby="lineItemsLabel">
             <p id="lineItemsLabel" class="section-label">Line items</p>
             <div id="lineItems" class="line-items"></div>
           </section>
@@ -49,7 +66,7 @@
             id="noteInput"
             class="note-input"
             maxlength="500"
-            rows="4"
+            rows="3"
             placeholder="Add a note for the worker"
           ></textarea>
 
@@ -59,10 +76,23 @@
         </form>
 
         <section id="successState" class="state success hidden" aria-live="polite">
+          <div class="success-mark" aria-hidden="true">
+            <svg viewBox="0 0 48 48" width="56" height="56" focusable="false">
+              <circle class="success-ring" cx="24" cy="24" r="22" fill="none" stroke-width="2"></circle>
+              <path
+                class="success-check"
+                d="M14 24.5 L21 31.5 L34 17.5"
+                fill="none"
+                stroke-width="2.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              ></path>
+            </svg>
+          </div>
           <p class="section-label">Approved</p>
           <p id="successText"></p>
         </section>
-      </section>
+      </article>
     </main>
 
     <script type="module" src="src/signoff.js"></script>

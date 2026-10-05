@@ -9,25 +9,42 @@
     <title>TradeFlow Text Message Consent</title>
     <link rel="canonical" href="https://www.tradeflow-llc.com/sms-consent">
     <meta property="og:url" content="https://www.tradeflow-llc.com/sms-consent">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+      href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700&family=Source+Sans+3:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    >
     <link rel="stylesheet" href="src/sms-consent.css">
   </head>
   <body>
+    <div class="atmosphere" aria-hidden="true"></div>
     <main class="shell">
-      <article class="panel" aria-labelledby="pageTitle">
-        <header class="hero">
-          <p class="eyebrow">Public SMS consent</p>
-          <h1 id="pageTitle">Approve text consent for TradeFlow</h1>
+      <article class="letter" aria-labelledby="pageTitle">
+        <header class="brand-hero">
+          <div class="brand-lockup" aria-label="Tradeflow">
+            <img
+              class="brand-lockup__mark"
+              src="assets/brand/tradeflow-mark.svg"
+              width="44"
+              height="44"
+              alt=""
+            >
+            <span class="brand-lockup__name">tradeflow</span>
+          </div>
+          <p class="brand-context">Texts from your contractor, sent via Tradeflow</p>
+          <h1 id="pageTitle">Approve texts for this job</h1>
           <p class="lede">
-            Use this page only if you want TradeFlow LLC to send job-related text messages.
-            Texting is optional.
-          </p>
-          <p class="consent-note">
-            Consent to receive texts is not required as a condition of purchase, receiving an
-            estimate, completing a transaction, or obtaining service. You can decline texts and
-            still receive estimates and updates by email, phone, or in person. If you do opt in,
-            the first SMS is sent only after you approve this form.
+            Opt in only if you want job-related text updates. Texting is optional — you can leave
+            this page without approving and still get estimates by email, phone, or in person.
           </p>
         </header>
+
+        <p class="consent-note">
+          Consent to receive texts is not required as a condition of purchase, receiving an
+          estimate, completing a transaction, or obtaining service. If you do opt in, the first
+          SMS is sent only after you approve this form.
+        </p>
 
         <section class="section" aria-labelledby="updatesLabel">
           <h2 id="updatesLabel">What you will receive if you opt in</h2>
@@ -38,12 +55,12 @@
           </ul>
         </section>
 
-        <section class="section" aria-labelledby="termsLabel">
+        <section class="section terms-compact" aria-labelledby="termsLabel">
           <h2 id="termsLabel">Message terms</h2>
           <ul class="bullet-list">
             <li>Message frequency varies by job or estimate.</li>
             <li>Message and data rates may apply.</li>
-            <li>Reply STOP to opt out or HELP for help.</li>
+            <li>Reply <strong>STOP</strong> to opt out or <strong>HELP</strong> for help.</li>
           </ul>
         </section>
 
@@ -57,7 +74,7 @@
               JavaScript is required to submit SMS consent on this page.
             </p>
           </noscript>
-          <form id="consentForm" class="form" method="get" action="#" novalidate>
+          <form id="consentForm" class="form" novalidate>
             <div class="field-grid">
               <label class="field" for="fullName">
                 <span>Full name</span>
@@ -105,6 +122,10 @@
               Send me text updates
             </button>
 
+            <p class="decline-path">
+              Prefer not to text? Close this page — you can still receive updates another way.
+            </p>
+
             <p class="helper-copy">
               Review the <a href="./privacy">Privacy Policy</a> and
               <a href="./campaign-terms">Campaign Terms and Conditions</a> before submitting.
@@ -115,6 +136,19 @@
         <div id="statusBanner" class="banner hidden" role="status" aria-live="polite"></div>
 
         <section id="successState" class="success-state hidden" aria-live="polite">
+          <div class="success-mark" aria-hidden="true">
+            <svg viewBox="0 0 48 48" width="48" height="48" focusable="false">
+              <circle class="success-ring" cx="24" cy="24" r="22" fill="none" stroke-width="2"></circle>
+              <path
+                class="success-check"
+                d="M14 24.5 L21 31.5 L34 17.5"
+                fill="none"
+                stroke-width="2.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              ></path>
+            </svg>
+          </div>
           <p class="section-label">Consent recorded</p>
           <p id="successText"></p>
         </section>
@@ -123,7 +157,6 @@
           <a href="./privacy">Privacy Policy</a>
           <a href="./campaign-terms">Campaign Terms and Conditions</a>
           <a href="./data-retention">Data Retention Policy</a>
-          <a href="./index.html">Back to TradeFlow demo</a>
         </nav>
       </article>
     </main>

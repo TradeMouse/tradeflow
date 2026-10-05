@@ -1,23 +1,9 @@
 import React from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { logUiError } from "./user-facing-error";
+import { COLORS } from "./theme.js";
 
 const e = React.createElement;
-
-const COLORS = Object.freeze({
-  wash: "#eef3ef",
-  ink: "#16211d",
-  muted: "#66736d",
-  line: "#dce4df",
-  panel: "#ffffff",
-  sidebar: "#17231f",
-  sidebarText: "#f7fbf8",
-  accent: "#0f766e",
-  accentDark: "#0b504b",
-  accentWash: "#dbece8",
-  warnText: "#7a3d06",
-  warnBg: "rgba(200, 117, 42, 0.16)"
-});
 
 export class ScreenErrorBoundary extends React.Component {
   constructor(props) {

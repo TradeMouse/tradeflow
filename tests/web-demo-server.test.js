@@ -125,11 +125,34 @@ test("demo server sends baseline security headers on HTML responses", async () =
     assert.ok(csp);
     assert.match(csp, /default-src 'self'/);
     assert.match(csp, /script-src 'self'/);
-    assert.match(csp, /style-src 'self' 'unsafe-inline'/);
+    assert.match(csp, /style-src 'self' 'unsafe-inline' https:\/\/fonts\.googleapis\.com/);
+    assert.match(csp, /font-src 'self' https:\/\/fonts\.gstatic\.com/);
     assert.match(csp, /img-src 'self' blob: data:/);
     assert.match(csp, /connect-src 'self'/);
     assert.match(csp, /base-uri 'self'/);
     assert.match(csp, /form-action 'self'/);
+  } finally {
+    await server.stop();
+  }
+});
+
+test("demo server serves Blueprint Forge public tokens and brand mark assets", async () => {
+  const server = await startDemoServer();
+
+  try {
+    const tokens = await fetch(`${server.baseUrl}/src/public-tokens.css`);
+    assert.equal(tokens.status, 200);
+    assert.match(tokens.headers.get("content-type") || "", /text\/css/);
+    const tokensText = await tokens.text();
+    assert.match(tokensText, /--accent:\s*#1f5c8b/i);
+    assert.match(tokensText, /--font-display:\s*"Sora"/);
+
+    const mark = await fetch(`${server.baseUrl}/assets/brand/tradeflow-mark.svg`);
+    assert.equal(mark.status, 200);
+    assert.match(mark.headers.get("content-type") || "", /image\/svg\+xml/);
+    const markText = await mark.text();
+    assert.match(markText, /#1F5C8B/i);
+    assert.match(markText, /#C56A27/i);
   } finally {
     await server.stop();
   }
@@ -144,6 +167,9 @@ test("demo server rejects dotfile and nested secret path traversal", async () =>
 
     const nested = await fetch(`${server.baseUrl}/src/foo/.secret`);
     assert.equal(nested.status, 404);
+
+    const assetsDotfile = await fetch(`${server.baseUrl}/assets/.env`);
+    assert.equal(assetsDotfile.status, 404);
   } finally {
     await server.stop();
   }

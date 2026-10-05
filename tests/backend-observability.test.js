@@ -30,6 +30,8 @@ test("inferRoutePattern groups the public/auth surface instead of collapsing it 
   assert.equal(inferRoutePattern("GET", "/sms-consent"), "/sms-consent");
   assert.equal(inferRoutePattern("GET", "/sms-consent.html"), "/sms-consent");
   assert.equal(inferRoutePattern("GET", "/src/sms-consent.css"), "/sms-consent");
+  assert.equal(inferRoutePattern("GET", "/src/public-tokens.css"), "/public-page-assets");
+  assert.equal(inferRoutePattern("GET", "/assets/brand/tradeflow-mark.svg"), "/public-page-assets");
 });
 
 test("http metrics cardinality stays bounded for repeated unknown paths", () => {

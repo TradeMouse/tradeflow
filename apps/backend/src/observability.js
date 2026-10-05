@@ -366,12 +366,26 @@ export function inferRoutePattern(_method, pathname) {
     return "/api/sms-consents";
   }
 
-  if (/^\/(signoff|customer-signoff)(\.html)?$/i.test(normalizedPath) || /^\/src\/signoff/i.test(normalizedPath)) {
+  if (
+    /^\/(signoff|customer-signoff)(\.html)?$/i.test(normalizedPath)
+    || /^\/src\/signoff/i.test(normalizedPath)
+  ) {
     return "/signoff";
   }
 
-  if (/^\/sms-consent(\.html)?$/i.test(normalizedPath) || /^\/src\/sms-consent/i.test(normalizedPath)) {
+  if (
+    /^\/sms-consent(\.html)?$/i.test(normalizedPath)
+    || /^\/src\/sms-consent/i.test(normalizedPath)
+  ) {
     return "/sms-consent";
+  }
+
+  // Shared CSS tokens + brand mark used by both public pages on the API host.
+  if (
+    /^\/src\/public-tokens(\.css)?$/i.test(normalizedPath)
+    || /^\/assets\/brand\//i.test(normalizedPath)
+  ) {
+    return "/public-page-assets";
   }
 
   return UNKNOWN_ROUTE_PATTERN;

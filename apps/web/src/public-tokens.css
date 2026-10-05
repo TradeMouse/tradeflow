@@ -1,0 +1,64 @@
+/**
+ * Tradeflow public design tokens — Blueprint Forge (light-only v1).
+ * Mirrored in apps/mobile/src/ui/theme.js. Consumed by consent + sign-off.
+ * Demo workspace (index.html / styles.css) is out of GUI polish scope.
+ */
+
+:root {
+  color-scheme: light;
+
+  /* Core surfaces */
+  --ink: #152033;
+  --muted: #5b6b7c;
+  --line: #d5dde6;
+  --panel: #ffffff;
+  --wash: #e9eef4;
+  --bg: var(--wash);
+
+  /* Brand / accent */
+  --accent: #1f5c8b;
+  --accent-dark: #163f5f;
+  --accent-wash: #dde8f2;
+  --brand-mark: #1f5c8b;
+  --brand-signal: #c56a27;
+  --sidebar: #121a26;
+  --sidebar-text: #f4f7fb;
+
+  /* Semantic */
+  --good: #1f7a4c;
+  --good-bg: rgba(31, 122, 76, 0.12);
+  --warning: #8a4b12;
+  --warning-bg: rgba(197, 106, 39, 0.14);
+  --error: #8a4b12;
+  --error-bg: rgba(197, 106, 39, 0.14);
+  --danger: #b42318;
+  --danger-bg: rgba(180, 35, 24, 0.12);
+
+  /* Elevation */
+  --shadow: 0 18px 40px rgba(21, 32, 51, 0.12);
+
+  /* Typography — Sora (display) + Source Sans 3 (UI/body) */
+  --font-display: "Sora", "Source Sans 3", ui-sans-serif, system-ui, sans-serif;
+  --font-body: "Source Sans 3", "Sora", ui-sans-serif, system-ui, sans-serif;
+
+  /* Spacing (8-base) */
+  --space-xxs: 4px;
+  --space-xs: 8px;
+  --space-sm: 12px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 32px;
+  --space-xxl: 48px;
+
+  /* Radius */
+  --radius-tight: 4px;
+  --radius: 8px;
+  --radius-soft: 12px;
+
+  /* Motion trio */
+  --motion-record-pulse-ms: 900ms;
+  --motion-stepper-ms: 220ms;
+  --motion-approve-success-ms: 420ms;
+  --motion-ease: ease-out;
+  --motion-ease-pulse: ease-in-out;
+}
