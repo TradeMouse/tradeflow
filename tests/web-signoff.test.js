@@ -106,6 +106,7 @@ const elements = {
   lineItems: createElementStub("lineItems"),
   loadingState: createElementStub("loadingState"),
   noteInput: createElementStub("noteInput"),
+  orgName: createElementStub("orgName"),
   statusBanner: createElementStub("statusBanner"),
   successState: createElementStub("successState"),
   successText: createElementStub("successText"),
@@ -265,6 +266,78 @@ test("sign-off page trusts an explicitly allowlisted production api= origin", as
       fetchCalls[0],
       "https://api.tradeflow-llc.com/api/customer-signoffs?token=signoff-token-1"
     );
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test("sign-off page renders org display name when the API provides one", async () => {
+  const harness = await loadSignoffScript({
+    search: "?token=signoff-token-org",
+    fetchImpl: async () => jsonResponse({
+      orgDisplayName: "Northside Plumbing",
+      estimate: { summary: "Water heater install", lineItems: [], total: 1200 },
+      customerSignOff: { status: "pending" }
+    })
+  });
+
+  try {
+    assert.equal(harness.unhandledRejections.length, 0);
+    assert.equal(elements.orgName.textContent, "Estimate from Northside Plumbing");
+    assert.equal(elements.summaryText.textContent, "Water heater install");
+    assert.match(elements.totalText.textContent, /1,200|1200/);
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test("sign-off approval plays the branded success enter state", async () => {
+  const harness = await loadSignoffScript({
+    search: "?token=signoff-token-approve",
+    fetchImpl: async (url, options = {}) => {
+      const method = options.method || "GET";
+      if (method === "GET") {
+        return jsonResponse({
+          estimate: {
+            summary: "Drain clearing",
+            lineItems: [{ description: "Service call", quantity: 1, unitPrice: 95, total: 95 }],
+            total: 95,
+            currency: "USD"
+          },
+          customerSignOff: { status: "pending" }
+        });
+      }
+
+      return jsonResponse({
+        estimate: {
+          summary: "Drain clearing",
+          lineItems: [{ description: "Service call", quantity: 1, unitPrice: 95, total: 95 }],
+          total: 95,
+          currency: "USD"
+        },
+        customerSignOff: {
+          status: "signed_off",
+          signedOffAt: "2026-07-23T15:00:00.000Z"
+        }
+      });
+    }
+  });
+
+  try {
+    assert.equal(harness.unhandledRejections.length, 0);
+    assert.equal(elements.approvalForm.classList.contains("hidden"), false);
+
+    elements.approvalForm.dispatchEvent({
+      type: "submit",
+      preventDefault() {}
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(elements.approvalForm.classList.contains("hidden"), true);
+    assert.equal(elements.successState.classList.contains("hidden"), false);
+    assert.equal(elements.successState.classList.contains("success-enter"), true);
+    assert.match(elements.successText.textContent, /Approval recorded/);
   } finally {
     harness.cleanup();
   }

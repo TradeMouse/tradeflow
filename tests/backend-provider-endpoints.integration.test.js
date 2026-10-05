@@ -1262,7 +1262,9 @@ test("approved sms consent falls back to the public signoff page route when no e
     const pageResponse = await fetch(body.job?.customerSignOff?.signOffUrl || "");
     assert.equal(pageResponse.status, 200);
     assert.match(pageResponse.headers.get("content-type") || "", /text\/html/);
-    assert.match(await pageResponse.text(), /Review and approve the estimate/);
+    const pageHtml = await pageResponse.text();
+    assert.match(pageHtml, /Review and approve/);
+    assert.match(pageHtml, /tradeflow-mark\.svg/);
 
     const scriptResponse = await fetch(`${backend.baseUrl}/src/signoff.js`);
     assert.equal(scriptResponse.status, 200);
@@ -1438,8 +1440,9 @@ test("sms consent page is served by backend", async () => {
     assert.match(response.headers.get("content-type") || "", /text\/html/);
 
     const text = await response.text();
-    assert.match(text, /Approve text consent for TradeFlow/);
+    assert.match(text, /Approve texts for this job/);
     assert.match(text, /Text message sign-up/);
+    assert.match(text, /tradeflow-mark\.svg/);
   } finally {
     await backend.stop();
   }
