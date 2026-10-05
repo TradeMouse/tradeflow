@@ -8,11 +8,54 @@ const CONSENT_STORAGE_KEY = "tradeflow.smsConsentRecords";
 // rendered the genuine, correctly-branded consent form on the genuine domain
 // and posted the customer's PII to the attacker -- a link-only attack (no
 // XSS needed) that could be pasted straight into a text message.
+//
+// Static hosts (GitHub Pages campaign URL, marketing site) must never be
+// treated as an API origin: POST to those hosts returns HTML 405 and the page
+// surfaces "Request failed (405)". Prefer the production API unless the page
+// itself is served from an origin that also hosts `/api/sms-consents`.
 const DEFAULT_API_PATH = "/api/sms-consents";
-const TRUSTED_API_ORIGINS = new Set([
-  new URL(window.location.href).origin,
-  "https://api.tradeflow-llc.com"
-]);
+const PRODUCTION_API_ORIGIN = "https://api.tradeflow-llc.com";
+
+function pageOrigin() {
+  return new URL(window.location.href).origin;
+}
+
+function isApiCapableOrigin(origin) {
+  try {
+    const hostname = new URL(origin).hostname.toLowerCase();
+    return (
+      hostname === "api.tradeflow-llc.com"
+      || hostname === "localhost"
+      || hostname === "127.0.0.1"
+      || hostname === "::1"
+      || hostname.endsWith(".test")
+      || hostname.endsWith(".local")
+    );
+  } catch {
+    return false;
+  }
+}
+
+// ?api= allowlist: production API always; same-origin only when the page itself
+// is already API-capable (local demo / *.test harness / api.tradeflow-llc.com).
+// Never accept arbitrary .test/.local/loopback overrides on public Pages — that
+// would let a crafted campaign link exfiltrate consent PII.
+function isTrustedApiOverride(origin) {
+  if (origin === PRODUCTION_API_ORIGIN) {
+    return true;
+  }
+
+  const page = pageOrigin();
+  return isApiCapableOrigin(page) && origin === page;
+}
+
+function defaultApiUrl() {
+  const origin = pageOrigin();
+  if (isApiCapableOrigin(origin)) {
+    return new URL(DEFAULT_API_PATH, origin);
+  }
+  return new URL(`${PRODUCTION_API_ORIGIN}${DEFAULT_API_PATH}`);
+}
 
 const REQUIRED_ELEMENT_IDS = [
   "consentCheckbox",
@@ -91,7 +134,7 @@ async function bootstrap() {
   const params = new URLSearchParams(window.location.search);
   const token = sanitizeString(params.get("token"));
   const rawApi = sanitizeString(params.get("api"));
-  state.apiUrl = resolveApiUrl(rawApi || DEFAULT_API_PATH);
+  state.apiUrl = resolveApiUrl(rawApi || defaultApiUrl().toString());
 
   try {
     if (token) {
@@ -357,8 +400,11 @@ function resolveApiUrl(rawApi) {
   const apiUrl = new URL(rawApi, window.location.href);
   apiUrl.hash = "";
 
-  if (!TRUSTED_API_ORIGINS.has(apiUrl.origin)) {
-    return new URL(DEFAULT_API_PATH, window.location.href);
+  if (!isTrustedApiOverride(apiUrl.origin)) {
+    // Untrusted ?api= (or a static-host relative path) must fall back to a
+    // real API host — never to GitHub Pages / marketing origins that 405 POSTs,
+    // and never to attacker-controlled .test/.local hosts from a public page.
+    return defaultApiUrl();
   }
 
   return apiUrl;
