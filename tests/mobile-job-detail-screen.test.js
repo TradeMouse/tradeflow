@@ -22,6 +22,18 @@ function createStubComponent(name) {
   return StubComponent;
 }
 
+const scrollToCalls = [];
+
+const ScrollViewStub = React.forwardRef(function ScrollViewStub(props, ref) {
+  React.useImperativeHandle(ref, () => ({
+    scrollTo(options) {
+      scrollToCalls.push(options);
+    }
+  }));
+  return React.createElement("ScrollView", props, props.children);
+});
+ScrollViewStub.displayName = "ScrollView";
+
 const reactNativeStub = Object.freeze({
   Alert: {
     alert() {}
@@ -64,7 +76,7 @@ const reactNativeStub = Object.freeze({
     }
   },
   Pressable: createStubComponent("Pressable"),
-  ScrollView: createStubComponent("ScrollView"),
+  ScrollView: ScrollViewStub,
   StyleSheet: {
     create(value) {
       return value;
@@ -145,6 +157,7 @@ const {
   canShowOperationalStatusControls,
   formatHistoryDate,
   getJobDetailStepProgress,
+  isJobDetailStepChangeBlocked,
   isSafePhotoPreviewUrl,
   isTrustedMediaUrl,
   JOB_DETAIL_STEPS,
@@ -735,9 +748,50 @@ test("job detail guided step helpers gate progress and jump targets", () => {
   assert.equal(canJumpToJobDetailStep(3, 2), false);
   assert.equal(getJobDetailStepProgress(0), 0.2);
   assert.equal(getJobDetailStepProgress(4), 1);
+  assert.equal(
+    isJobDetailStepChangeBlocked({
+      activeStepKey: "capture",
+      targetIndex: 1,
+      activeIndex: 0,
+      isRecording: true,
+      recordingBusy: false
+    }),
+    true
+  );
+  assert.equal(
+    isJobDetailStepChangeBlocked({
+      activeStepKey: "capture",
+      targetIndex: 1,
+      activeIndex: 0,
+      isRecording: false,
+      recordingBusy: true
+    }),
+    true
+  );
+  assert.equal(
+    isJobDetailStepChangeBlocked({
+      activeStepKey: "capture",
+      targetIndex: 0,
+      activeIndex: 0,
+      isRecording: true,
+      recordingBusy: false
+    }),
+    false
+  );
+  assert.equal(
+    isJobDetailStepChangeBlocked({
+      activeStepKey: "details",
+      targetIndex: 2,
+      activeIndex: 1,
+      isRecording: false,
+      recordingBusy: false
+    }),
+    false
+  );
 });
 
 test("job detail guided flow advances with Next and blocks skipping ahead", async () => {
+  scrollToCalls.length = 0;
   let renderer;
   try {
     await act(async () => {
@@ -756,6 +810,10 @@ test("job detail guided flow advances with Next and blocks skipping ahead", asyn
     await pressNextStep(renderer.root, 1);
     findTextNode(renderer.root, "Customer · 2 of 5");
     findTextNode(renderer.root, "Customer & Job Details");
+    assert.ok(
+      scrollToCalls.some((call) => call?.y === 0),
+      "Expected step change to scroll the screen back to the top"
+    );
 
     await pressNextStep(renderer.root, 1);
     findTextNode(renderer.root, "Schedule · 3 of 5");
@@ -788,6 +846,73 @@ test("job detail guided flow advances with Next and blocks skipping ahead", asyn
     await pressNextStep(renderer.root, 2);
     findTextNode(renderer.root, "Review · 5 of 5");
     findTextNode(renderer.root, "Review and send below");
+  } finally {
+    if (renderer) {
+      await act(async () => {
+        renderer.unmount();
+      });
+    }
+  }
+});
+
+test("job detail guided flow keeps Capture open while recording is active", async () => {
+  scrollToCalls.length = 0;
+  let renderer;
+  try {
+    await act(async () => {
+      renderer = TestRenderer.create(
+        React.createElement(JobDetailScreen, createProps(BASE_JOB))
+      );
+    });
+
+    await act(async () => {
+      await findPressableForText(renderer.root, "Start Voice Recording").props.onPress();
+    });
+
+    findTextNode(renderer.root, "Stop Recording & Process");
+    findTextNode(renderer.root, "Stop recording before leaving Capture.");
+
+    const nextWhileRecording = findPressableForText(renderer.root, "Next");
+    assert.equal(nextWhileRecording.props.disabled, true);
+
+    await act(async () => {
+      nextWhileRecording.props.onPress();
+    });
+    findTextNode(renderer.root, "Capture · 1 of 5");
+    findTextNode(renderer.root, "Stop Recording & Process");
+
+    // Reach a later step first, return to Capture, then start recording so rail
+    // jumps would otherwise be unlocked.
+    await act(async () => {
+      await findPressableForText(renderer.root, "Stop Recording & Process").props.onPress();
+    });
+
+    await pressNextStep(renderer.root, 2);
+    findTextNode(renderer.root, "Schedule · 3 of 5");
+
+    await act(async () => {
+      findPressableByAccessibilityLabel(
+        renderer.root,
+        "1. Capture. Record the job and attach photos."
+      ).props.onPress();
+    });
+
+    await act(async () => {
+      await findPressableForText(renderer.root, "Start Voice Recording").props.onPress();
+    });
+
+    findTextNode(renderer.root, "Stop Recording & Process");
+    const lockedSchedule = findPressableByAccessibilityLabel(
+      renderer.root,
+      "3. Schedule. Pick the service day and assignee."
+    );
+    assert.equal(lockedSchedule.props.disabled, true);
+
+    await act(async () => {
+      lockedSchedule.props.onPress();
+    });
+    findTextNode(renderer.root, "Capture · 1 of 5");
+    findTextNode(renderer.root, "Stop Recording & Process");
   } finally {
     if (renderer) {
       await act(async () => {

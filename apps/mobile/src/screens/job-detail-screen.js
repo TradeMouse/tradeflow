@@ -114,6 +114,31 @@ export function getJobDetailStepProgress(activeIndex, stepCount = JOB_DETAIL_STE
   return (normalized + 1) / count;
 }
 
+/** Block leaving Capture while the mic is live or busy stopping/starting. */
+export function isJobDetailStepChangeBlocked({
+  activeStepKey,
+  targetIndex,
+  activeIndex,
+  isRecording,
+  recordingBusy
+}) {
+  const normalizedTarget = Number(targetIndex);
+  const normalizedActive = Number(activeIndex);
+  if (
+    Number.isFinite(normalizedTarget)
+    && Number.isFinite(normalizedActive)
+    && normalizedTarget === normalizedActive
+  ) {
+    return false;
+  }
+
+  if (activeStepKey !== "capture") {
+    return false;
+  }
+
+  return Boolean(isRecording || recordingBusy);
+}
+
 const OPERATIONAL_STATUS_OPTIONS = Object.freeze([
   { value: "scheduled", label: "Scheduled" },
   { value: "in_progress", label: "In Progress" },
@@ -170,9 +195,11 @@ export function JobDetailScreen({
   const [depositAmountInput, setDepositAmountInput] = useState("");
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const recordingStartedAtRef = useRef(0);
+  const screenScrollRef = useRef(null);
   const stepProgressAnim = useRef(new Animated.Value(getJobDetailStepProgress(0))).current;
   const stepCount = JOB_DETAIL_STEPS.length;
   const activeStep = JOB_DETAIL_STEPS[normalizeJobDetailStepIndex(activeStepIndex, stepCount)];
+  const captureStepLocked = Boolean(isRecording || recordingBusy);
   const safeJob = useMemo(() => (job && typeof job === "object" ? job : {}), [job]);
   const hasUnsavedEditsRef = useRef(false);
 
@@ -209,6 +236,12 @@ export function JobDetailScreen({
       useNativeDriver: false
     }).start();
   }, [activeStepIndex, stepCount, stepProgressAnim]);
+
+  useEffect(() => {
+    // One shared ScrollView hosts every step; reset offset so long prior steps
+    // do not leave the next step's fields or send actions off-screen.
+    screenScrollRef.current?.scrollTo?.({ y: 0, animated: false });
+  }, [activeStepIndex]);
 
   useEffect(() => () => {
     audioRecorder.stop().catch(() => {});
@@ -374,6 +407,16 @@ export function JobDetailScreen({
       return;
     }
 
+    if (isJobDetailStepChangeBlocked({
+      activeStepKey: activeStep?.key,
+      targetIndex: normalizedIndex,
+      activeIndex: activeStepIndex,
+      isRecording,
+      recordingBusy
+    })) {
+      return;
+    }
+
     setActiveStepIndex(normalizedIndex);
   }
 
@@ -382,7 +425,18 @@ export function JobDetailScreen({
       return;
     }
 
-    setActiveStepIndex(activeStepIndex - 1);
+    const previousIndex = activeStepIndex - 1;
+    if (isJobDetailStepChangeBlocked({
+      activeStepKey: activeStep?.key,
+      targetIndex: previousIndex,
+      activeIndex: activeStepIndex,
+      isRecording,
+      recordingBusy
+    })) {
+      return;
+    }
+
+    setActiveStepIndex(previousIndex);
   }
 
   function handleStepNext() {
@@ -391,6 +445,16 @@ export function JobDetailScreen({
     }
 
     const nextIndex = activeStepIndex + 1;
+    if (isJobDetailStepChangeBlocked({
+      activeStepKey: activeStep?.key,
+      targetIndex: nextIndex,
+      activeIndex: activeStepIndex,
+      isRecording,
+      recordingBusy
+    })) {
+      return;
+    }
+
     setActiveStepIndex(nextIndex);
     setFurthestStepIndex((current) => Math.max(current, nextIndex));
   }
@@ -665,6 +729,7 @@ export function JobDetailScreen({
       style={styles.screen}
     >
       <ScrollView
+        ref={screenScrollRef}
         contentContainerStyle={styles.screenContent}
         keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
         keyboardShouldPersistTaps="handled"
@@ -706,6 +771,7 @@ export function JobDetailScreen({
           furthestIndex={furthestStepIndex}
           steps={JOB_DETAIL_STEPS}
           progressAnim={stepProgressAnim}
+          navigationLocked={captureStepLocked}
           onJump={goToStep}
         />
 
@@ -1068,6 +1134,7 @@ export function JobDetailScreen({
           <StepNavFooter
             activeIndex={activeStepIndex}
             stepCount={stepCount}
+            nextDisabled={captureStepLocked}
             onBack={handleStepBack}
             onNext={handleStepNext}
           />
@@ -1086,7 +1153,7 @@ function Section({ title, children }) {
   );
 }
 
-function StepProgressHeader({ activeIndex, furthestIndex, steps, progressAnim, onJump }) {
+function StepProgressHeader({ activeIndex, furthestIndex, steps, progressAnim, navigationLocked, onJump }) {
   const stepCount = Array.isArray(steps) ? steps.length : 0;
   const currentStep = steps?.[activeIndex];
 
@@ -1099,7 +1166,9 @@ function StepProgressHeader({ activeIndex, furthestIndex, steps, progressAnim, o
             {currentStep?.label || "Step"} · {activeIndex + 1} of {stepCount}
           </Text>
           <Text style={styles.stepProgressHint}>
-            {currentStep?.description || "Continue through each step to send."}
+            {navigationLocked
+              ? "Stop recording before leaving Capture."
+              : (currentStep?.description || "Continue through each step to send.")}
           </Text>
         </View>
       </View>
@@ -1121,7 +1190,11 @@ function StepProgressHeader({ activeIndex, furthestIndex, steps, progressAnim, o
       <View style={styles.stepProgressRail}>
         {steps.map((step, index) => {
           const selected = index === activeIndex;
-          const reachable = canJumpToJobDetailStep(index, furthestIndex, stepCount);
+          const reachable = selected
+            || (
+              !navigationLocked
+              && canJumpToJobDetailStep(index, furthestIndex, stepCount)
+            );
           return (
             <Pressable
               key={step.key}
@@ -1148,9 +1221,10 @@ function StepProgressHeader({ activeIndex, furthestIndex, steps, progressAnim, o
   );
 }
 
-function StepNavFooter({ activeIndex, stepCount, onBack, onNext }) {
+function StepNavFooter({ activeIndex, stepCount, nextDisabled, onBack, onNext }) {
   const isFirst = activeIndex <= 0;
   const isLast = activeIndex >= stepCount - 1;
+  const nextIsDisabled = Boolean(nextDisabled);
 
   return (
     <View style={styles.stepNavRow}>
@@ -1177,11 +1251,13 @@ function StepNavFooter({ activeIndex, stepCount, onBack, onNext }) {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Next step"
+          disabled={nextIsDisabled}
           onPress={onNext}
           style={({ pressed }) => [
             styles.stepNavButton,
             styles.stepNavNextButton,
-            pressed && styles.buttonPressed
+            nextIsDisabled && styles.buttonDisabled,
+            pressed && !nextIsDisabled && styles.buttonPressed
           ]}
         >
           <Text style={styles.stepNavNextText}>Next</Text>
