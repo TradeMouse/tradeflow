@@ -189,7 +189,7 @@ function renderEstimate(estimate) {
   if (items.length === 0) {
     const empty = document.createElement("p");
     empty.className = "empty-lines";
-    empty.textContent = "No line items were provided.";
+    empty.textContent = "No line items were included with this estimate. The total below still applies.";
     elements.lineItems.appendChild(empty);
   } else {
     const fragment = document.createDocumentFragment();

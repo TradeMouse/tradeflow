@@ -147,6 +147,18 @@ test("demo server serves Blueprint Forge public tokens and brand mark assets", a
     assert.match(tokensText, /--accent:\s*#1f5c8b/i);
     assert.match(tokensText, /--font-display:\s*"Sora"/);
 
+    const letter = await fetch(`${server.baseUrl}/src/public-letter.css`);
+    assert.equal(letter.status, 200);
+    assert.match(letter.headers.get("content-type") || "", /text\/css/);
+    const letterText = await letter.text();
+    assert.match(letterText, /@import\s+"\.\/public-tokens\.css"/);
+    assert.match(letterText, /success-mark-pop/);
+
+    const legal = await fetch(`${server.baseUrl}/src/public-legal.css`);
+    assert.equal(legal.status, 200);
+    const legalText = await legal.text();
+    assert.match(legalText, /@import\s+"\.\/public-letter\.css"/);
+
     const mark = await fetch(`${server.baseUrl}/assets/brand/tradeflow-mark.svg`);
     assert.equal(mark.status, 200);
     assert.match(mark.headers.get("content-type") || "", /image\/svg\+xml/);

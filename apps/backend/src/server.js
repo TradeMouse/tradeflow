@@ -49,6 +49,10 @@ const PUBLIC_PAGE_SHARED_ASSET_ROUTES = Object.freeze({
     path: resolve(moduleDirectory, "../../web/src/public-tokens.css"),
     contentType: "text/css; charset=utf-8"
   },
+  "/src/public-letter.css": {
+    path: resolve(moduleDirectory, "../../web/src/public-letter.css"),
+    contentType: "text/css; charset=utf-8"
+  },
   "/assets/brand/tradeflow-mark.svg": {
     path: resolve(moduleDirectory, "../../web/assets/brand/tradeflow-mark.svg"),
     contentType: "image/svg+xml; charset=utf-8"

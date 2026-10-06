@@ -380,9 +380,11 @@ export function inferRoutePattern(_method, pathname) {
     return "/sms-consent";
   }
 
-  // Shared CSS tokens + brand mark used by both public pages on the API host.
+  // Shared CSS tokens, letter chrome, and brand mark used by public pages on the API host.
   if (
     /^\/src\/public-tokens(\.css)?$/i.test(normalizedPath)
+    || /^\/src\/public-letter(\.css)?$/i.test(normalizedPath)
+    || /^\/src\/public-legal(\.css)?$/i.test(normalizedPath)
     || /^\/assets\/brand\//i.test(normalizedPath)
   ) {
     return "/public-page-assets";

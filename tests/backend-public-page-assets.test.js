@@ -20,11 +20,13 @@ test("backend allowlists public-tokens.css and brand mark for consent/sign-off",
   const source = await readFile(path.join(repoRoot, "apps/backend/src/server.js"), "utf8");
   assert.match(source, /PUBLIC_PAGE_SHARED_ASSET_ROUTES/);
   assert.match(source, /"\/src\/public-tokens\.css"/);
+  assert.match(source, /"\/src\/public-letter\.css"/);
   assert.match(source, /"\/assets\/brand\/tradeflow-mark\.svg"/);
   assert.match(source, /\.\.\.PUBLIC_PAGE_SHARED_ASSET_ROUTES/);
 });
 
 test("shared public brand asset paths are observable", () => {
   assert.equal(inferRoutePattern("GET", "/src/public-tokens.css"), "/public-page-assets");
+  assert.equal(inferRoutePattern("GET", "/src/public-letter.css"), "/public-page-assets");
   assert.equal(inferRoutePattern("GET", "/assets/brand/tradeflow-mark.svg"), "/public-page-assets");
 });
