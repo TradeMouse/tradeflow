@@ -76,8 +76,9 @@ export function ErrorBanner({ errorText }) {
     return null;
   }
 
+  // jobsError also carries create-job and offline-queue failures — keep title generic.
   return (
-    <Banner tone="warning" title="Could not refresh jobs">
+    <Banner tone="warning" title="Something went wrong">
       {errorText}
     </Banner>
   );
@@ -152,9 +153,12 @@ export function JobCard({ job, conflictDetail, onPress }) {
       <Text style={styles.cardScheduleMeta}>{schedule.label}</Text>
       {hasConflictDetail ? (
         <Banner tone="warning" title={`Sync conflict (${conflictDetail.conflictCount})`} style={styles.cardConflictBanner}>
-          {conflictDetail.lastError
-            ? `Last error: ${conflictDetail.lastError}`
-            : "Open this job, refresh, then tap Retry Queue."}
+          {[
+            conflictDetail.lastError ? `Last error: ${conflictDetail.lastError}` : null,
+            "Open this job, refresh, then tap Retry Queue."
+          ]
+            .filter(Boolean)
+            .join("\n")}
         </Banner>
       ) : null}
     </Pressable>
@@ -172,13 +176,14 @@ export function DispatchSectionHeader({ title, count }) {
   );
 }
 
-export function EmptyJobsState({ creatingJob, onCreateJob }) {
+export function EmptyJobsState({ creatingJob, loading, onCreateJob }) {
+  const actionBusy = Boolean(creatingJob || loading);
   return (
     <EmptyState
       title="No jobs yet"
       body="Create a job to start the voice → estimate → send loop."
       actionLabel={creatingJob ? "Creating..." : "Create Job"}
-      actionDisabled={Boolean(creatingJob)}
+      actionDisabled={actionBusy}
       onAction={onCreateJob}
     />
   );

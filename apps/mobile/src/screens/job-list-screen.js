@@ -100,7 +100,11 @@ export function JobListScreen({
           </>
         }
         ListEmptyComponent={
-          <EmptyJobsState creatingJob={creatingJob} onCreateJob={onCreateJob} />
+          <EmptyJobsState
+            creatingJob={creatingJob}
+            loading={loading}
+            onCreateJob={onCreateJob}
+          />
         }
         stickySectionHeadersEnabled={false}
       />

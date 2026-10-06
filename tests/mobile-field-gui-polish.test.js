@@ -293,6 +293,7 @@ test("EmptyJobsState exposes Create Job recovery action", async () => {
     renderer = TestRenderer.create(
       React.createElement(EmptyJobsState, {
         creatingJob: false,
+        loading: false,
         onCreateJob: () => {
           created += 1;
         }
@@ -303,6 +304,7 @@ test("EmptyJobsState exposes Create Job recovery action", async () => {
   const action = renderer.root.find(
     (node) => node.type === "Pressable" && node.props.accessibilityLabel === "Create Job"
   );
+  assert.equal(action.props.disabled, false);
   await act(async () => {
     action.props.onPress();
   });
@@ -310,7 +312,30 @@ test("EmptyJobsState exposes Create Job recovery action", async () => {
   renderer.unmount();
 });
 
-test("ErrorBanner and JobCard status pill stay quiet and token-aligned", async () => {
+test("EmptyJobsState disables Create Job while jobs are loading", async () => {
+  let created = 0;
+  let renderer;
+  await act(async () => {
+    renderer = TestRenderer.create(
+      React.createElement(EmptyJobsState, {
+        creatingJob: false,
+        loading: true,
+        onCreateJob: () => {
+          created += 1;
+        }
+      })
+    );
+  });
+
+  const action = renderer.root.find(
+    (node) => node.type === "Pressable" && node.props.accessibilityLabel === "Create Job"
+  );
+  assert.equal(action.props.disabled, true);
+  assert.equal(created, 0);
+  renderer.unmount();
+});
+
+test("ErrorBanner title stays generic for shared jobsError slot", async () => {
   let renderer;
   await act(async () => {
     renderer = TestRenderer.create(
@@ -318,6 +343,7 @@ test("ErrorBanner and JobCard status pill stay quiet and token-aligned", async (
         React.Fragment,
         null,
         React.createElement(ErrorBanner, { errorText: "Network unavailable" }),
+        React.createElement(ErrorBanner, { errorText: "Could not create job right now." }),
         React.createElement(JobCard, {
           job: {
             id: "job-1",
@@ -333,10 +359,44 @@ test("ErrorBanner and JobCard status pill stay quiet and token-aligned", async (
     );
   });
 
-  findText(renderer.root, "Could not refresh jobs");
+  const genericTitles = renderer.root.findAll(
+    (node) => node.type === "Text" && getTextContent(node) === "Something went wrong"
+  );
+  assert.equal(genericTitles.length, 2);
+  assertNoText(renderer.root, "Could not refresh jobs");
   findText(renderer.root, "Network unavailable");
+  findText(renderer.root, "Could not create job right now.");
   findText(renderer.root, "Ada Lovelace");
   findText(renderer.root, "Ready to Send");
+  renderer.unmount();
+});
+
+test("JobCard conflict banner keeps recovery hint when lastError is present", async () => {
+  let renderer;
+  await act(async () => {
+    renderer = TestRenderer.create(
+      React.createElement(JobCard, {
+        job: {
+          id: "job-conflict-1",
+          status: "draft",
+          tradeType: "Electrical",
+          customer: { name: "Grace Hopper" },
+          scheduledFor: "2026-10-07"
+        },
+        conflictDetail: {
+          conflictCount: 2,
+          lastError: "etag mismatch"
+        },
+        onPress: () => {}
+      })
+    );
+  });
+
+  findText(renderer.root, "Sync conflict (2)");
+  findText(
+    renderer.root,
+    "Last error: etag mismatch\nOpen this job, refresh, then tap Retry Queue."
+  );
   renderer.unmount();
 });
 
