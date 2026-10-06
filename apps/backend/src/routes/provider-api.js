@@ -10,7 +10,8 @@ export function createProviderApiRouteSupport({
   sanitizeProviderMetricReason,
   ProviderRequestError,
   tokenMap,
-  sessionStore
+  sessionStore,
+  assertOrgEntitled = null
 } = {}) {
   function parseProviderApiRoute(pathname) {
     if (pathname === "/api/providers/transcribe") {
@@ -46,6 +47,14 @@ export function createProviderApiRouteSupport({
     if (!orgResolution.ok) {
       writeJson(response, 403, { error: orgResolution.error });
       return;
+    }
+
+    if (typeof assertOrgEntitled === "function") {
+      const entitlement = await assertOrgEntitled(request, { feature: "providers" });
+      if (!entitlement.ok) {
+        writeJson(response, entitlement.status || 402, entitlement.body || { error: "Billing entitlement denied" });
+        return;
+      }
     }
 
     // Check the rate limit before reading the request body: readJsonBody buffers up
@@ -127,6 +136,14 @@ export function createProviderApiRouteSupport({
     if (!orgResolution.ok) {
       writeJson(response, 403, { error: orgResolution.error });
       return;
+    }
+
+    if (typeof assertOrgEntitled === "function") {
+      const entitlement = await assertOrgEntitled(request, { feature: "providers" });
+      if (!entitlement.ok) {
+        writeJson(response, entitlement.status || 402, entitlement.body || { error: "Billing entitlement denied" });
+        return;
+      }
     }
 
     // See the transcription handler above: check the limiter before buffering the

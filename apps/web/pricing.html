@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <meta name="description" content="Tradeflow plans for trade contractors — Starter and Pro, billed per workspace.">
+    <title>Tradeflow Plans</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+      href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700&family=Source+Sans+3:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    >
+    <link rel="stylesheet" href="src/public-tokens.css">
+    <link rel="stylesheet" href="src/public-legal.css">
+    <style>
+      .pricing-hero {
+        min-height: min(72vh, 640px);
+        display: grid;
+        align-content: end;
+        gap: var(--space-md);
+        padding: var(--space-xxl) var(--space-lg) var(--space-xl);
+        background:
+          linear-gradient(180deg, rgba(233, 238, 244, 0.2) 0%, rgba(233, 238, 244, 0.92) 55%, var(--wash) 100%),
+          radial-gradient(120% 80% at 12% 0%, rgba(31, 92, 139, 0.18), transparent 55%),
+          radial-gradient(90% 70% at 88% 18%, rgba(197, 106, 39, 0.14), transparent 50%),
+          var(--wash);
+      }
+      .pricing-hero .brand-lockup__name {
+        font-family: var(--font-display);
+        font-size: clamp(2.4rem, 6vw, 3.6rem);
+        letter-spacing: -0.04em;
+      }
+      .pricing-hero h1 {
+        font-family: var(--font-display);
+        font-size: clamp(1.5rem, 3.5vw, 2rem);
+        color: var(--ink);
+        margin: 0;
+        max-width: 18ch;
+      }
+      .pricing-hero .lede {
+        max-width: 42ch;
+        color: var(--muted);
+        margin: 0;
+      }
+      .cta-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-sm);
+        margin-top: var(--space-sm);
+      }
+      .cta-row a {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 48px;
+        padding: 0 var(--space-lg);
+        border-radius: var(--radius);
+        font-weight: 600;
+        text-decoration: none;
+        font-family: var(--font-body);
+      }
+      .cta-row a.primary {
+        background: var(--accent);
+        color: #fff;
+      }
+      .cta-row a.secondary {
+        background: transparent;
+        color: var(--accent-dark);
+        border: 1px solid var(--line);
+      }
+      .plans {
+        padding: var(--space-xl) var(--space-lg) var(--space-xxl);
+        max-width: 920px;
+        margin: 0 auto;
+      }
+      .plans h2 {
+        font-family: var(--font-display);
+        margin: 0 0 var(--space-sm);
+      }
+      .plans .support {
+        color: var(--muted);
+        margin: 0 0 var(--space-lg);
+        max-width: 48ch;
+      }
+      .plan-grid {
+        display: grid;
+        gap: var(--space-lg);
+      }
+      @media (min-width: 720px) {
+        .plan-grid { grid-template-columns: 1fr 1fr; }
+      }
+      .plan {
+        padding: var(--space-lg) 0;
+        border-top: 1px solid var(--line);
+      }
+      .plan h3 {
+        font-family: var(--font-display);
+        margin: 0 0 var(--space-xs);
+        font-size: 1.5rem;
+      }
+      .plan .price {
+        font-size: 1.25rem;
+        font-weight: 700;
+        color: var(--ink);
+        margin: 0 0 var(--space-sm);
+      }
+      .plan .price span {
+        font-weight: 500;
+        color: var(--muted);
+        font-size: 0.95rem;
+      }
+      .plan ul {
+        margin: 0;
+        padding-left: 1.1rem;
+        color: var(--muted);
+      }
+      .plan li { margin-bottom: 0.35rem; }
+      .footnote {
+        margin-top: var(--space-xl);
+        color: var(--muted);
+        font-size: 0.95rem;
+        max-width: 52ch;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="pricing-hero">
+      <div class="brand-lockup" aria-label="Tradeflow">
+        <img class="brand-lockup__mark" src="assets/brand/tradeflow-mark.svg" width="56" height="56" alt="">
+        <span class="brand-lockup__name">tradeflow</span>
+      </div>
+      <h1>Plans for the field loop</h1>
+      <p class="lede">
+        Voice to estimate to deposit — billed per workspace. SMS allotment included; overage at $0.02.
+      </p>
+      <div class="cta-row">
+        <a class="primary" href="/signup">Start with Starter</a>
+        <a class="secondary" href="/signup?plan=pro">Choose Pro</a>
+      </div>
+    </header>
+
+    <main class="plans">
+      <h2>Simple packaging</h2>
+      <p class="support">Annual billing is about two months free. AI voice and extraction stay bundled.</p>
+      <div class="plan-grid">
+        <article class="plan">
+          <h3>Starter</h3>
+          <p class="price">$49/mo <span>or $490/yr</span></p>
+          <ul>
+            <li>2 seats</li>
+            <li>100 SMS / month</li>
+            <li>Deposits entitled</li>
+            <li>$0.02 per SMS overage (auto-metered)</li>
+          </ul>
+        </article>
+        <article class="plan">
+          <h3>Pro</h3>
+          <p class="price">$99/mo <span>or $990/yr</span></p>
+          <ul>
+            <li>5 seats</li>
+            <li>400 SMS / month</li>
+            <li>Deposits entitled</li>
+            <li>$0.02 per SMS overage (auto-metered)</li>
+          </ul>
+        </article>
+      </div>
+      <p class="footnote">
+        Pilot workspaces stay free until you card Starter. Customer deposit checkouts are separate from
+        your Tradeflow subscription — deposit processing fees are not charged in this release.
+      </p>
+    </main>
+  </body>
+</html>

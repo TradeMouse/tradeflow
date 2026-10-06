@@ -21,12 +21,20 @@ const KNOWN_ROUTE_PATTERNS = new Set([
   "/api/jobs/:id/deposit",
   "/api/jobs/:id/deposit/status",
   "/api/jobs/:id",
+  "/api/billing",
+  "/api/billing/checkout",
+  "/api/billing/portal",
+  "/api/billing/signup",
+  "/api/billing/pricing",
+  "/api/billing/webhook",
   "/api/auth",
   "/api/orgs/data",
   "/api/customer-signoffs",
   "/api/sms-consents",
   "/signoff",
   "/sms-consent",
+  "/pricing",
+  "/signup",
   UNKNOWN_ROUTE_PATTERN
 ]);
 const SENSITIVE_LOG_FIELD_KEY_PATTERN = /(transcript|customer|message|auth|authorization|body|token|secret|password)/i;
@@ -344,6 +352,31 @@ export function inferRoutePattern(_method, pathname) {
 
   if (/^\/api\/jobs\/[^/]+$/i.test(normalizedPath)) {
     return "/api/jobs/:id";
+  }
+
+  if (normalizedPath === "/api/billing") {
+    return "/api/billing";
+  }
+  if (normalizedPath === "/api/billing/checkout") {
+    return "/api/billing/checkout";
+  }
+  if (normalizedPath === "/api/billing/portal") {
+    return "/api/billing/portal";
+  }
+  if (normalizedPath === "/api/billing/signup") {
+    return "/api/billing/signup";
+  }
+  if (normalizedPath === "/api/billing/pricing") {
+    return "/api/billing/pricing";
+  }
+  if (normalizedPath === "/api/billing/webhook") {
+    return "/api/billing/webhook";
+  }
+  if (normalizedPath === "/pricing" || normalizedPath === "/pricing.html") {
+    return "/pricing";
+  }
+  if (normalizedPath === "/signup" || normalizedPath === "/signup.html") {
+    return "/signup";
   }
 
   // The public/unauthenticated surface (sign-off, SMS consent, auth, org purge)

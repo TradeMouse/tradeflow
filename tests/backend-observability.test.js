@@ -33,6 +33,14 @@ test("inferRoutePattern groups the public/auth surface instead of collapsing it 
   assert.equal(inferRoutePattern("GET", "/src/public-tokens.css"), "/public-page-assets");
   assert.equal(inferRoutePattern("GET", "/src/public-letter.css"), "/public-page-assets");
   assert.equal(inferRoutePattern("GET", "/assets/brand/tradeflow-mark.svg"), "/public-page-assets");
+  assert.equal(inferRoutePattern("GET", "/api/billing"), "/api/billing");
+  assert.equal(inferRoutePattern("POST", "/api/billing/checkout"), "/api/billing/checkout");
+  assert.equal(inferRoutePattern("POST", "/api/billing/portal"), "/api/billing/portal");
+  assert.equal(inferRoutePattern("POST", "/api/billing/signup"), "/api/billing/signup");
+  assert.equal(inferRoutePattern("GET", "/api/billing/pricing"), "/api/billing/pricing");
+  assert.equal(inferRoutePattern("POST", "/api/billing/webhook"), "/api/billing/webhook");
+  assert.equal(inferRoutePattern("GET", "/pricing"), "/pricing");
+  assert.equal(inferRoutePattern("GET", "/signup.html"), "/signup");
 });
 
 test("http metrics cardinality stays bounded for repeated unknown paths", () => {

@@ -55,7 +55,7 @@ export function shouldAllowInsecureDevAuthDefaults({ requested = false, localCon
   return isLocalDevelopmentNodeEnv(nodeEnv);
 }
 
-export function authenticate(request, tokenMap, authSessionStore) {
+export function authenticate(request, tokenMap, authSessionStore, options = {}) {
   const authorization = request.headers.authorization;
   if (typeof authorization !== "string" || !authorization.startsWith("Bearer ")) {
     return {
@@ -96,6 +96,25 @@ export function authenticate(request, tokenMap, authSessionStore) {
       status: 401,
       error: "Invalid session token"
     };
+  }
+
+  // Self-serve signup access codes (hashed in the billing store). Optional sync resolver.
+  const resolveDynamicPrincipal = typeof options?.resolveDynamicPrincipal === "function"
+    ? options.resolveDynamicPrincipal
+    : typeof authSessionStore?.resolveDynamicPrincipal === "function"
+      ? authSessionStore.resolveDynamicPrincipal.bind(authSessionStore)
+      : null;
+  if (resolveDynamicPrincipal) {
+    const dynamicPrincipal = resolveDynamicPrincipal(token);
+    if (dynamicPrincipal?.orgId && dynamicPrincipal?.userId) {
+      return {
+        ok: true,
+        principal: {
+          orgId: dynamicPrincipal.orgId,
+          userId: dynamicPrincipal.userId
+        }
+      };
+    }
   }
 
   return {

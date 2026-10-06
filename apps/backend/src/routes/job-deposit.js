@@ -23,7 +23,8 @@ export function createJobDepositRouteSupport({
   verifyCheckoutSessionStatus = verifyStripeCheckoutSessionStatus,
   now = () => new Date(),
   tokenMap,
-  sessionStore
+  sessionStore,
+  assertOrgEntitled = null
 } = {}) {
   function parseJobDepositRoute(pathname) {
     const match = /^\/api\/jobs\/([^/]+)\/deposit$/.exec(pathname);
@@ -63,6 +64,14 @@ export function createJobDepositRouteSupport({
     if (request.method !== "POST") {
       writeJson(response, 405, { error: "Method not allowed" });
       return;
+    }
+
+    if (typeof assertOrgEntitled === "function") {
+      const entitlement = await assertOrgEntitled(request, { feature: "deposit" });
+      if (!entitlement.ok) {
+        writeJson(response, entitlement.status || 402, entitlement.body || { error: "Billing entitlement denied" });
+        return;
+      }
     }
 
     let payload;

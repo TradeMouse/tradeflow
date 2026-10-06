@@ -15,11 +15,13 @@ import {
   createJobDepositRouteSupport,
   normalizeDepositMetadata
 } from "./routes/job-deposit.js";
+import { createBillingRouteSupport } from "./routes/billing.js";
 import { createAuthSessionRouteSupport } from "./routes/auth-session.js";
 import { createPublicCustomerSignOffSupport } from "./routes/public-customer-signoff.js";
 import { createPublicSmsConsentSupport } from "./routes/public-sms-consent.js";
 import { JournalBackedJobStore } from "./storage/journal-backed-job-store.js";
 import { FileBackedSmsConsentRegistry } from "./storage/file-backed-sms-consent-registry.js";
+import { FileBackedBillingStore } from "./storage/file-backed-billing-store.js";
 import { sanitizeString } from "./sanitize-string.js";
 import {
   buildDecryptionKeys,
@@ -99,6 +101,21 @@ const SMS_CONSENT_DOCUMENT_ROUTES = new Set([
   "/sms-consent",
   "/sms-consent.html"
 ]);
+const PRICING_PAGE_PATH = resolve(moduleDirectory, "../../web/pricing.html");
+const SIGNUP_PAGE_PATH = resolve(moduleDirectory, "../../web/signup.html");
+const BILLING_PUBLIC_DOCUMENT_ROUTES = Object.freeze({
+  "/pricing": PRICING_PAGE_PATH,
+  "/pricing.html": PRICING_PAGE_PATH,
+  "/signup": SIGNUP_PAGE_PATH,
+  "/signup.html": SIGNUP_PAGE_PATH
+});
+const BILLING_PUBLIC_ASSET_ROUTES = Object.freeze({
+  ...PUBLIC_PAGE_SHARED_ASSET_ROUTES,
+  "/src/public-legal.css": {
+    path: resolve(moduleDirectory, "../../web/src/public-legal.css"),
+    contentType: "text/css; charset=utf-8"
+  }
+});
 const STATUS_SEQUENCE = Object.freeze([
   "draft",
   "recording_added",
@@ -217,6 +234,9 @@ const dataFile = resolve(process.env.TRADEFLOW_BACKEND_DATA_FILE || DEFAULT_DATA
 const smsConsentRegistryFile = resolve(
   process.env.TRADEFLOW_BACKEND_SMS_CONSENT_FILE || `${dataFile}.sms-consents.json`
 );
+const billingStoreFile = resolve(
+  process.env.TRADEFLOW_BACKEND_BILLING_FILE || `${dataFile}.billing.json`
+);
 const mediaDirectory = resolve(process.env.TRADEFLOW_BACKEND_MEDIA_DIR || resolve(dirname(dataFile), "media"));
 const storageMode = readStorageMode(process.env.TRADEFLOW_BACKEND_STORAGE_MODE);
 const storageLogFile = resolve(
@@ -305,8 +325,34 @@ const smsConsentRegistry = new FileBackedSmsConsentRegistry({
   encryptionKey,
   decryptionKeys
 });
+const billingStore = new FileBackedBillingStore({
+  filePath: billingStoreFile
+});
+// Eager-load so self-serve access codes resolve synchronously for Bearer auth.
+billingStore.warm().catch(() => {
+  // Non-fatal: first billing call will retry load.
+});
+
+function authenticateRequest(request, requestTokenMap = tokenMap, requestSessionStore = sessionStore) {
+  return authenticate(request, requestTokenMap, requestSessionStore, {
+    resolveDynamicPrincipal: (accessCode) => billingStore.resolveAccessCodePrincipalSync(accessCode)
+  });
+}
+
+const billingRoutes = createBillingRouteSupport({
+  authenticate: authenticateRequest,
+  resolveRequestOrg,
+  readJsonBody,
+  readRawBody,
+  writeJson,
+  billingStore,
+  resolveRequestOrigin,
+  sanitizeString,
+  tokenMap,
+  sessionStore
+});
 const providerRoutes = createProviderApiRouteSupport({
-  authenticate,
+  authenticate: authenticateRequest,
   resolveRequestOrg,
   readJsonBody,
   writeJson,
@@ -317,10 +363,11 @@ const providerRoutes = createProviderApiRouteSupport({
   sanitizeProviderMetricReason,
   ProviderRequestError,
   tokenMap,
-  sessionStore
+  sessionStore,
+  assertOrgEntitled: (request, options) => billingRoutes.assertOrgEntitled(request, options)
 });
 const mediaRoutes = createMediaApiRouteSupport({
-  authenticate,
+  authenticate: authenticateRequest,
   resolveRequestOrg,
   readJsonBody,
   writeJson,
@@ -357,7 +404,7 @@ const publicSmsConsent = createPublicSmsConsentSupport({
   normalizeDelivery
 });
 const jobSendRoutes = createJobSendRouteSupport({
-  authenticate,
+  authenticate: authenticateRequest,
   resolveRequestOrg,
   readJsonBody,
   writeJson,
@@ -375,10 +422,12 @@ const jobSendRoutes = createJobSendRouteSupport({
   smsConsentPageBaseUrl,
   persistenceStrictMode,
   tokenMap,
-  sessionStore
+  sessionStore,
+  assertOrgEntitled: (request, options) => billingRoutes.assertOrgEntitled(request, options),
+  recordSuccessfulSmsSend: (orgId, options) => billingRoutes.recordSuccessfulSmsSend(orgId, options)
 });
 const jobDepositRoutes = createJobDepositRouteSupport({
-  authenticate,
+  authenticate: authenticateRequest,
   resolveRequestOrg,
   readJsonBody,
   writeJson,
@@ -389,14 +438,16 @@ const jobDepositRoutes = createJobDepositRouteSupport({
   resolveRequestOrigin,
   createCheckoutSession: createDepositCheckoutSession,
   tokenMap,
-  sessionStore
+  sessionStore,
+  assertOrgEntitled: (request, options) => billingRoutes.assertOrgEntitled(request, options)
 });
 const authSessionRoutes = createAuthSessionRouteSupport({
   readJsonBody,
   writeJson,
   sanitizeString,
   sessionStore,
-  tokenMap
+  tokenMap,
+  resolveDynamicAccessCode: (accessCode) => billingStore.findPrincipalByAccessCode(accessCode)
 });
 let store = null;
 
@@ -533,6 +584,38 @@ const server = createServer(async (request, response) => {
       return;
     }
 
+    if (Object.prototype.hasOwnProperty.call(BILLING_PUBLIC_DOCUMENT_ROUTES, url.pathname)) {
+      if (request.method !== "GET") {
+        writeJson(response, 405, { error: "Method not allowed" });
+        return;
+      }
+
+      await serveStaticFile(response, {
+        path: BILLING_PUBLIC_DOCUMENT_ROUTES[url.pathname],
+        contentType: "text/html; charset=utf-8"
+      });
+      return;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(BILLING_PUBLIC_ASSET_ROUTES, url.pathname)) {
+      if (request.method !== "GET") {
+        writeJson(response, 405, { error: "Method not allowed" });
+        return;
+      }
+
+      await serveStaticFile(response, BILLING_PUBLIC_ASSET_ROUTES[url.pathname]);
+      return;
+    }
+
+    const billingRoute = billingRoutes.parseBillingRoute(url.pathname);
+    if (billingRoute) {
+      await billingRoutes.handleBillingRequest(request, response, {
+        action: billingRoute.action,
+        requestContext
+      });
+      return;
+    }
+
     const publicCustomerSignOffRoute = publicCustomerSignOff.parsePublicCustomerSignOffRoute(url.pathname);
     if (publicCustomerSignOffRoute) {
       if (publicCustomerSignOffRoute.action === "lookup") {
@@ -565,7 +648,7 @@ const server = createServer(async (request, response) => {
     }
 
     if (request.method === "GET" && url.pathname === "/metrics") {
-      const auth = authenticate(request, tokenMap, sessionStore);
+      const auth = authenticateRequest(request, tokenMap, sessionStore);
       if (!auth.ok) {
         writeJson(response, auth.status, { error: auth.error });
         return;
@@ -586,7 +669,7 @@ const server = createServer(async (request, response) => {
     }
 
     if (url.pathname === "/api/orgs/data" || url.pathname === "/api/orgs/data/retention") {
-      const auth = authenticate(request, tokenMap, sessionStore);
+      const auth = authenticateRequest(request, tokenMap, sessionStore);
       if (!auth.ok) {
         writeJson(response, auth.status, { error: auth.error });
         return;
@@ -773,7 +856,7 @@ const server = createServer(async (request, response) => {
       return;
     }
     if (url.pathname === "/api/jobs" && request.method === "GET") {
-      const auth = authenticate(request, tokenMap, sessionStore);
+      const auth = authenticateRequest(request, tokenMap, sessionStore);
       if (!auth.ok) {
         writeJson(response, auth.status, { error: auth.error });
         return;
@@ -834,7 +917,7 @@ const server = createServer(async (request, response) => {
 
     const jobId = parseJobId(url.pathname);
     if (jobId) {
-      const auth = authenticate(request, tokenMap, sessionStore);
+      const auth = authenticateRequest(request, tokenMap, sessionStore);
       if (!auth.ok) {
         writeJson(response, auth.status, { error: auth.error });
         return;
@@ -1807,7 +1890,7 @@ function writeSensitiveField(job, fieldPath, value) {
   }
 }
 
-async function readJsonBody(request) {
+async function readRawBody(request) {
   const chunks = [];
   let size = 0;
   const limit = requestBodyLimit;
@@ -1820,12 +1903,17 @@ async function readJsonBody(request) {
     chunks.push(chunk);
   }
 
-  if (chunks.length === 0) {
+  return Buffer.concat(chunks);
+}
+
+async function readJsonBody(request) {
+  const raw = await readRawBody(request);
+  if (raw.length === 0) {
     throw new Error("Request body is required");
   }
 
   try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    return JSON.parse(raw.toString("utf8"));
   } catch {
     throw new Error("Request body must be valid JSON");
   }
@@ -2446,7 +2534,7 @@ function readProviderRateLimit(value, fallback, { min, max } = {}) {
   return parsed;
 }
 
-const PUBLIC_UNAUTHENTICATED_ROUTE_PATTERN = /^\/api\/(customer-signoffs(\/approve)?|public\/customer-signoffs\/[^/]+(\/approve)?|sms-consents(\/public|\/approve)?)$/;
+const PUBLIC_UNAUTHENTICATED_ROUTE_PATTERN = /^\/api\/(customer-signoffs(\/approve)?|public\/customer-signoffs\/[^/]+(\/approve)?|sms-consents(\/public|\/approve)?|billing\/(pricing|signup|webhook))$/;
 
 function isPublicUnauthenticatedRoute(pathname) {
   return PUBLIC_UNAUTHENTICATED_ROUTE_PATTERN.test(sanitizeString(pathname, 2_000) || "");

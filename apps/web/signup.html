@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <meta name="description" content="Create a Tradeflow workspace and subscribe to Starter or Pro.">
+    <title>Tradeflow Signup</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+      href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700&family=Source+Sans+3:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    >
+    <link rel="stylesheet" href="src/public-tokens.css">
+    <link rel="stylesheet" href="src/public-legal.css">
+    <style>
+      body {
+        margin: 0;
+        font-family: var(--font-body);
+        color: var(--ink);
+        background:
+          radial-gradient(100% 70% at 0% 0%, rgba(31, 92, 139, 0.12), transparent 50%),
+          radial-gradient(80% 60% at 100% 0%, rgba(197, 106, 39, 0.1), transparent 45%),
+          var(--wash);
+        min-height: 100vh;
+      }
+      .shell {
+        max-width: 520px;
+        margin: 0 auto;
+        padding: var(--space-xxl) var(--space-lg);
+      }
+      .brand-lockup {
+        display: flex;
+        align-items: center;
+        gap: var(--space-sm);
+        margin-bottom: var(--space-lg);
+      }
+      .brand-lockup__name {
+        font-family: var(--font-display);
+        font-size: 2rem;
+        letter-spacing: -0.03em;
+        font-weight: 700;
+      }
+      h1 {
+        font-family: var(--font-display);
+        font-size: 1.75rem;
+        margin: 0 0 var(--space-xs);
+      }
+      .lede {
+        color: var(--muted);
+        margin: 0 0 var(--space-lg);
+      }
+      form {
+        display: grid;
+        gap: var(--space-md);
+      }
+      label {
+        display: grid;
+        gap: 6px;
+        font-weight: 600;
+      }
+      input, select {
+        min-height: 48px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        padding: 0 var(--space-md);
+        font: inherit;
+        background: var(--panel);
+        color: var(--ink);
+      }
+      button {
+        min-height: 48px;
+        border: 0;
+        border-radius: var(--radius);
+        background: var(--accent);
+        color: #fff;
+        font-weight: 700;
+        font: inherit;
+        cursor: pointer;
+      }
+      button:disabled { opacity: 0.55; cursor: wait; }
+      .status {
+        margin-top: var(--space-md);
+        padding: var(--space-md);
+        border-radius: var(--radius);
+        background: var(--accent-wash);
+        color: var(--ink);
+        display: none;
+        white-space: pre-wrap;
+      }
+      .status[data-visible="true"] { display: block; }
+      .status[data-tone="error"] {
+        background: var(--danger-bg);
+        color: var(--danger);
+      }
+      .hint {
+        margin-top: var(--space-lg);
+        color: var(--muted);
+        font-size: 0.95rem;
+      }
+      .hint a { color: var(--accent-dark); }
+    </style>
+  </head>
+  <body>
+    <main class="shell">
+      <div class="brand-lockup" aria-label="Tradeflow">
+        <img src="assets/brand/tradeflow-mark.svg" width="48" height="48" alt="">
+        <span class="brand-lockup__name">tradeflow</span>
+      </div>
+      <h1>Create your workspace</h1>
+      <p class="lede">Self-serve signup opens Stripe Checkout for your organization plan. Save the access code — it is shown once.</p>
+
+      <form id="signupForm" novalidate>
+        <label>
+          Company / shop name
+          <input id="orgName" name="orgName" autocomplete="organization" required maxlength="120" placeholder="Acme Plumbing">
+        </label>
+        <label>
+          Billing email
+          <input id="email" name="email" type="email" autocomplete="email" required maxlength="200" placeholder="you@shop.com">
+        </label>
+        <label>
+          Plan
+          <select id="planId" name="planId">
+            <option value="starter">Starter — $49/mo</option>
+            <option value="pro">Pro — $99/mo</option>
+          </select>
+        </label>
+        <label>
+          Billing interval
+          <select id="interval" name="interval">
+            <option value="month">Monthly</option>
+            <option value="year">Annual (≈2 months free)</option>
+          </select>
+        </label>
+        <button type="submit" id="submitBtn">Continue to checkout</button>
+      </form>
+
+      <div class="status" id="status" role="status"></div>
+      <p class="hint">Compare plans on the <a href="/pricing">pricing page</a>. Deposit checkouts for your customers are separate from this subscription.</p>
+    </main>
+    <script>
+      (function () {
+        const params = new URLSearchParams(window.location.search);
+        const planFromQuery = (params.get("plan") || "").toLowerCase();
+        if (planFromQuery === "pro" || planFromQuery === "starter") {
+          document.getElementById("planId").value = planFromQuery;
+        }
+
+        const form = document.getElementById("signupForm");
+        const statusEl = document.getElementById("status");
+        const submitBtn = document.getElementById("submitBtn");
+
+        function showStatus(message, tone) {
+          statusEl.textContent = message;
+          statusEl.dataset.visible = "true";
+          statusEl.dataset.tone = tone || "info";
+        }
+
+        form.addEventListener("submit", async function (event) {
+          event.preventDefault();
+          submitBtn.disabled = true;
+          showStatus("Creating workspace…", "info");
+
+          const body = {
+            orgName: document.getElementById("orgName").value.trim(),
+            email: document.getElementById("email").value.trim(),
+            planId: document.getElementById("planId").value,
+            interval: document.getElementById("interval").value
+          };
+
+          try {
+            const response = await fetch("/api/billing/signup", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(body)
+            });
+            const payload = await response.json().catch(function () { return {}; });
+            if (!response.ok) {
+              throw new Error(payload.error || ("Signup failed (" + response.status + ")"));
+            }
+
+            const accessCode = payload.accessCode || "";
+            const checkoutUrl = payload.checkout && payload.checkout.checkoutUrl;
+            showStatus(
+              "Workspace " + (payload.orgId || "") + " created.\n\nAccess code (save now):\n" + accessCode +
+              (checkoutUrl ? "\n\nOpening Stripe Checkout…" : ""),
+              "info"
+            );
+
+            if (checkoutUrl) {
+              window.setTimeout(function () {
+                window.location.assign(checkoutUrl);
+              }, 1200);
+            }
+          } catch (error) {
+            showStatus(error.message || "Signup failed", "error");
+            submitBtn.disabled = false;
+          }
+        });
+      })();
+    </script>
+  </body>
+</html>

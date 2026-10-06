@@ -852,6 +852,20 @@ export default function App() {
     }
   }, []);
 
+  const handleFetchBilling = useCallback(async () => {
+    if (!client) {
+      throw new Error("Connect the app before loading plan status.");
+    }
+    return client.getBilling();
+  }, [client]);
+
+  const handleOpenBillingPortal = useCallback(async () => {
+    if (!client) {
+      throw new Error("Connect the app before opening billing.");
+    }
+    return client.createBillingPortalSession();
+  }, [client]);
+
   const handleSessionSignIn = useCallback(async (value) => {
     try {
       const probeClient = createTradeflowClient({
@@ -1085,6 +1099,8 @@ export default function App() {
         onSignOut={handleSessionSignOut}
         onClearWorkspace={handleClearWorkspaceData}
         onValidateConnection={handleValidateConnection}
+        onFetchBilling={handleFetchBilling}
+        onOpenBillingPortal={handleOpenBillingPortal}
         onSave={handleSaveConfig}
         saving={savingConfig || clearingWorkspace}
         clearingWorkspace={clearingWorkspace}

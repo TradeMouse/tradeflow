@@ -5,7 +5,8 @@ export function createAuthSessionRouteSupport({
   writeJson,
   sanitizeString,
   sessionStore,
-  tokenMap
+  tokenMap,
+  resolveDynamicAccessCode = null
 } = {}) {
   function parseAuthSessionRoute(pathname) {
     if (pathname === "/api/auth/sign-in" || pathname === "/api/auth/session/sign-in") {
@@ -50,7 +51,10 @@ export function createAuthSessionRouteSupport({
       return;
     }
 
-    const principal = tokenMap.get(accessCode);
+    let principal = tokenMap.get(accessCode) || null;
+    if (!principal && typeof resolveDynamicAccessCode === "function") {
+      principal = await resolveDynamicAccessCode(accessCode);
+    }
     if (!principal) {
       writeJson(response, 401, { error: "Invalid access code" });
       return;
