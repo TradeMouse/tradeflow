@@ -1,6 +1,8 @@
 /**
  * Tradeflow public design tokens — Blueprint Forge (light-only v1).
- * Mirrored in apps/mobile/src/ui/theme.js. Consumed by consent + sign-off.
+ * Mirrored in apps/mobile/src/ui/theme.js.
+ * Consumed by consent, sign-off, and token-aligned legal pages via
+ * public-letter.css / public-legal.css.
  * Demo workspace (index.html / styles.css) is out of GUI polish scope.
  */
 

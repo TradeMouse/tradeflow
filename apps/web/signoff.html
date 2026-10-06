@@ -24,8 +24,8 @@
             <img
               class="brand-lockup__mark"
               src="assets/brand/tradeflow-mark.svg"
-              width="44"
-              height="44"
+              width="48"
+              height="48"
               alt=""
             >
             <span class="brand-lockup__name">tradeflow</span>
@@ -40,9 +40,9 @@
         <div id="statusBanner" class="banner hidden" role="status" aria-live="polite"></div>
         <div id="errorBanner" class="banner error hidden" role="alert"></div>
 
-        <div id="loadingState" class="state">
+        <div id="loadingState" class="state state--loading" aria-busy="true">
           <div class="spinner" aria-hidden="true"></div>
-          <p>Loading estimate...</p>
+          <p>Loading your estimate…</p>
         </div>
 
         <form id="approvalForm" class="form hidden" novalidate>
@@ -91,6 +91,7 @@
           </div>
           <p class="section-label">Approved</p>
           <p id="successText"></p>
+          <p class="lede" id="successNextStep">You can close this page. Your contractor has been notified.</p>
         </section>
       </article>
     </main>
