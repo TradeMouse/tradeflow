@@ -1,8 +1,10 @@
 import React from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { describeJobSchedule } from "../jobs/scheduling.js";
+import { Banner } from "../ui/banner.js";
 import { BrandMark } from "../ui/brand-mark.js";
-import { COLORS } from "../ui/theme.js";
+import { EmptyState } from "../ui/empty-state.js";
+import { COLORS, RADIUS, SPACING, TYPE } from "../ui/theme.js";
 
 export const JOB_LIST_COLORS = COLORS;
 
@@ -10,9 +12,11 @@ export function JobListFrame({ children }) {
   return <View style={styles.screen}>{children}</View>;
 }
 
+/**
+ * Field-first hero: brand + Create Job dominant; schedule as one quiet line.
+ * Metrics stay out of the first composition (not an ops dashboard).
+ */
 export function JobListHero({
-  jobCount,
-  readyCount,
   dispatchOverview,
   loading,
   creatingJob,
@@ -20,59 +24,48 @@ export function JobListHero({
   onOpenConfig
 }) {
   const scheduleOverview = describeDispatchOverview(dispatchOverview);
+  const scheduleLine = [
+    `Today ${scheduleOverview.scheduledTodayCount}`,
+    `Upcoming ${scheduleOverview.upcomingCount}`,
+    `Unassigned ${scheduleOverview.needsAssignmentCount}`
+  ].join(" · ");
 
   return (
     <View style={styles.heroCard}>
       <View style={styles.brandRow}>
-        <BrandMark size={40} />
-        <View>
+        <BrandMark size={44} />
+        <View style={styles.brandCopyWrap}>
           <Text style={styles.brandTitle}>tradeflow</Text>
           <Text style={styles.brandCopy}>Voice-first closeout</Text>
         </View>
       </View>
 
-      <View style={styles.metricRow}>
-        <View style={styles.metricCard}>
-          <Text style={styles.metricValue}>{jobCount}</Text>
-          <Text style={styles.metricLabel}>jobs today</Text>
-        </View>
-        <View style={styles.metricCard}>
-          <Text style={styles.metricValue}>{readyCount}</Text>
-          <Text style={styles.metricLabel}>ready to send</Text>
-        </View>
-      </View>
+      <Text style={styles.dispatchSummary}>{scheduleLine}</Text>
 
-      <Text style={styles.dispatchSummary}>
-        Scheduled {scheduleOverview.scheduledTodayCount} | Upcoming {scheduleOverview.upcomingCount} | Unassigned {scheduleOverview.needsAssignmentCount}
-      </Text>
-
-      <View style={styles.headingRow}>
-        <View style={styles.headingCopy}>
-          <Text style={styles.eyebrow}>Daily Queue</Text>
-          <Text style={styles.title}>Current Jobs</Text>
-          <Text style={styles.subtitle}>Open a job or start a new one.</Text>
-        </View>
-        <View style={styles.headerActions}>
-          <Pressable
-            disabled={loading || creatingJob}
-            onPress={onCreateJob}
-            style={({ pressed }) => [
-              styles.primaryButton,
-              (loading || creatingJob) && styles.buttonDisabled,
-              pressed && styles.buttonPressed
-            ]}
-          >
-            <Text style={styles.primaryButtonText}>
-              {creatingJob ? "Creating..." : "Create Job"}
-            </Text>
-          </Pressable>
-          <Pressable
-            onPress={onOpenConfig}
-            style={({ pressed }) => [styles.secondaryButton, pressed && styles.buttonPressed]}
-          >
-            <Text style={styles.secondaryButtonText}>Settings</Text>
-          </Pressable>
-        </View>
+      <View style={styles.headerActions}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={creatingJob ? "Creating job" : "Create job"}
+          disabled={loading || creatingJob}
+          onPress={onCreateJob}
+          style={({ pressed }) => [
+            styles.primaryButton,
+            (loading || creatingJob) && styles.buttonDisabled,
+            pressed && styles.buttonPressed
+          ]}
+        >
+          <Text style={styles.primaryButtonText}>
+            {creatingJob ? "Creating..." : "Create Job"}
+          </Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Open settings"
+          onPress={onOpenConfig}
+          style={({ pressed }) => [styles.secondaryButton, pressed && styles.buttonPressed]}
+        >
+          <Text style={styles.secondaryButtonText}>Settings</Text>
+        </Pressable>
       </View>
     </View>
   );
@@ -84,9 +77,9 @@ export function ErrorBanner({ errorText }) {
   }
 
   return (
-    <View style={styles.errorBanner}>
-      <Text style={styles.errorText}>{errorText}</Text>
-    </View>
+    <Banner tone="warning" title="Could not refresh jobs">
+      {errorText}
+    </Banner>
   );
 }
 
@@ -101,9 +94,9 @@ export function QueueStatusBanner({
   return (
     <View style={styles.queueBanner}>
       <View style={styles.queueBannerContent}>
-        <Text style={styles.queueBannerTitle}>Offline queue active</Text>
+        <Text style={styles.queueBannerTitle}>Offline queue</Text>
         <Text style={styles.queueBannerText}>
-          Pending {pendingQueueCount} | Conflict {conflictQueueCount}
+          Pending {pendingQueueCount} · Conflict {conflictQueueCount}
         </Text>
       </View>
       <View style={styles.queueBannerActions}>
@@ -158,15 +151,11 @@ export function JobCard({ job, conflictDetail, onPress }) {
       <Text style={styles.cardMeta}>{job.tradeType || "General service"}</Text>
       <Text style={styles.cardScheduleMeta}>{schedule.label}</Text>
       {hasConflictDetail ? (
-        <View style={styles.cardConflictBanner}>
-          <Text style={styles.cardConflictTitle}>
-            Sync conflict on this job ({conflictDetail.conflictCount})
-          </Text>
-          {conflictDetail.lastError ? (
-            <Text style={styles.cardConflictText}>Last error: {conflictDetail.lastError}</Text>
-          ) : null}
-          <Text style={styles.cardConflictHint}>Open this job, refresh, then tap Retry Queue.</Text>
-        </View>
+        <Banner tone="warning" title={`Sync conflict (${conflictDetail.conflictCount})`} style={styles.cardConflictBanner}>
+          {conflictDetail.lastError
+            ? `Last error: ${conflictDetail.lastError}`
+            : "Open this job, refresh, then tap Retry Queue."}
+        </Banner>
       ) : null}
     </Pressable>
   );
@@ -177,23 +166,21 @@ export function DispatchSectionHeader({ title, count }) {
     <View style={styles.sectionHeader}>
       <View style={styles.sectionHeaderText}>
         <Text style={styles.sectionHeaderTitle}>{title}</Text>
-        <Text style={styles.sectionHeaderSubtitle}>Grouped by schedule date</Text>
       </View>
-      <View style={styles.sectionHeaderBadge}>
-        <Text style={styles.sectionHeaderBadgeText}>{count}</Text>
-      </View>
+      <Text style={styles.sectionHeaderCount}>{count}</Text>
     </View>
   );
 }
 
-export function EmptyJobsState() {
+export function EmptyJobsState({ creatingJob, onCreateJob }) {
   return (
-    <View style={styles.emptyState}>
-      <Text style={styles.emptyTitle}>No jobs yet</Text>
-      <Text style={styles.emptyCopy}>
-        Use Create Job to start the first work order for today.
-      </Text>
-    </View>
+    <EmptyState
+      title="No jobs yet"
+      body="Create a job to start the voice → estimate → send loop."
+      actionLabel={creatingJob ? "Creating..." : "Create Job"}
+      actionDisabled={Boolean(creatingJob)}
+      onAction={onCreateJob}
+    />
   );
 }
 
@@ -239,136 +226,80 @@ const styles = StyleSheet.create({
   screen: {
     flex: 1,
     backgroundColor: COLORS.wash,
-    paddingHorizontal: 16,
-    paddingTop: 20
+    paddingHorizontal: SPACING.md,
+    paddingTop: SPACING.lg
   },
   heroCard: {
     backgroundColor: COLORS.sidebar,
-    borderRadius: 8,
-    padding: 14,
-    marginBottom: 10
+    borderRadius: RADIUS.default,
+    padding: SPACING.md,
+    marginBottom: SPACING.sm
   },
   brandRow: {
     flexDirection: "row",
     alignItems: "center",
-    marginBottom: 10
+    marginBottom: SPACING.sm
+  },
+  brandCopyWrap: {
+    flex: 1,
+    minWidth: 0
   },
   brandTitle: {
     color: COLORS.sidebarText,
-    fontSize: 18,
+    fontSize: TYPE.heading,
     fontWeight: "700"
   },
   brandCopy: {
     color: COLORS.brandCopyOnDark,
-    marginTop: 1
-  },
-  metricRow: {
-    flexDirection: "row",
-    marginBottom: 10
-  },
-  metricCard: {
-    flex: 1,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.16)",
-    backgroundColor: "rgba(255, 255, 255, 0.06)",
-    paddingVertical: 8,
-    paddingHorizontal: 10,
-    marginRight: 8
-  },
-  metricValue: {
-    color: COLORS.sidebarText,
-    fontSize: 21,
-    fontWeight: "700"
-  },
-  metricLabel: {
-    color: "#b8c5bf",
-    marginTop: 1
+    marginTop: 2,
+    fontSize: TYPE.caption
   },
   dispatchSummary: {
-    color: "#dbece8",
-    fontSize: 12,
+    color: COLORS.brandCopyOnDark,
+    fontSize: TYPE.caption,
     lineHeight: 18,
-    marginBottom: 12
-  },
-  headingRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "flex-start"
-  },
-  headingCopy: {
-    flex: 1,
-    minWidth: 0,
-    paddingRight: 8
-  },
-  eyebrow: {
-    color: "#8ad8d2",
-    fontSize: 12,
-    fontWeight: "800",
-    textTransform: "uppercase",
-    marginBottom: 2
-  },
-  title: {
-    color: COLORS.sidebarText,
-    fontSize: 22,
-    fontWeight: "700",
-    lineHeight: 26
-  },
-  subtitle: {
-    color: "#b8c5bf",
-    marginTop: 1
+    marginBottom: SPACING.md
   },
   headerActions: {
     flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "flex-end",
     alignItems: "center"
   },
   primaryButton: {
+    flex: 1,
     backgroundColor: COLORS.accent,
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    minHeight: 38,
+    borderRadius: RADIUS.default,
+    paddingHorizontal: SPACING.md,
+    minHeight: 44,
     justifyContent: "center",
-    marginRight: 8,
-    marginBottom: 6
+    alignItems: "center",
+    marginRight: SPACING.xs
   },
   primaryButtonText: {
-    color: "#ffffff",
-    fontWeight: "700"
+    color: COLORS.sidebarText,
+    fontWeight: "700",
+    fontSize: TYPE.body
   },
   secondaryButton: {
-    backgroundColor: COLORS.accentWash,
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    minHeight: 38,
+    backgroundColor: "rgba(255, 255, 255, 0.12)",
+    borderRadius: RADIUS.default,
+    paddingHorizontal: SPACING.md,
+    minHeight: 44,
     justifyContent: "center",
-    marginBottom: 6
+    alignItems: "center"
   },
   secondaryButtonText: {
-    color: COLORS.accentDark,
-    fontWeight: "700"
-  },
-  errorBanner: {
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: "#d59b5f",
-    backgroundColor: COLORS.warningBg,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    marginBottom: 10
-  },
-  errorText: {
-    color: COLORS.warningText
+    color: COLORS.sidebarText,
+    fontWeight: "700",
+    fontSize: TYPE.body
   },
   queueBanner: {
-    borderRadius: 8,
+    borderRadius: RADIUS.default,
     borderWidth: 1,
-    borderColor: "#8bb8b1",
-    backgroundColor: "rgba(31, 92, 139, 0.11)",
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    marginBottom: 10,
+    borderColor: COLORS.line,
+    backgroundColor: COLORS.accentWash,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: SPACING.xs,
+    marginBottom: SPACING.sm,
     flexDirection: "column"
   },
   queueBannerContent: {
@@ -377,7 +308,7 @@ const styles = StyleSheet.create({
   queueBannerActions: {
     minWidth: 120,
     alignItems: "flex-start",
-    marginTop: 8
+    marginTop: SPACING.xs
   },
   queueBannerTitle: {
     color: COLORS.accentDark,
@@ -385,20 +316,21 @@ const styles = StyleSheet.create({
   },
   queueBannerText: {
     color: COLORS.accentDark,
-    marginTop: 2
+    marginTop: 2,
+    fontSize: TYPE.caption
   },
   queueRetryButton: {
-    borderRadius: 8,
-    backgroundColor: COLORS.accentWash,
-    paddingHorizontal: 10,
-    paddingVertical: 8
+    borderRadius: RADIUS.default,
+    backgroundColor: COLORS.panel,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: SPACING.xs
   },
   queueClearButton: {
-    borderRadius: 8,
-    backgroundColor: "rgba(200, 117, 42, 0.2)",
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    marginBottom: 8
+    borderRadius: RADIUS.default,
+    backgroundColor: COLORS.warningBg,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: SPACING.xs,
+    marginBottom: SPACING.xs
   },
   queueRetryText: {
     color: COLORS.accentDark,
@@ -409,16 +341,16 @@ const styles = StyleSheet.create({
     fontWeight: "700"
   },
   listContent: {
-    paddingBottom: 24
+    paddingBottom: SPACING.lg
   },
   card: {
     backgroundColor: COLORS.panel,
     borderColor: COLORS.line,
-    borderWidth: 1,
-    borderRadius: 8,
-    marginBottom: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: RADIUS.default,
+    marginBottom: SPACING.xs,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: SPACING.sm
   },
   cardPressed: {
     opacity: 0.86
@@ -427,114 +359,64 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "flex-start",
-    marginBottom: 6
+    marginBottom: 4
   },
   cardTitle: {
     color: COLORS.ink,
-    fontSize: 14,
+    fontSize: TYPE.body,
     fontWeight: "700",
     flex: 1,
-    marginRight: 8
+    marginRight: SPACING.xs
   },
   cardMeta: {
-    color: COLORS.muted
+    color: COLORS.muted,
+    fontSize: TYPE.caption
   },
   cardScheduleMeta: {
     color: COLORS.accentDark,
-    marginTop: 4,
-    fontWeight: "600"
+    marginTop: 2,
+    fontWeight: "600",
+    fontSize: TYPE.caption
   },
   sectionHeader: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginTop: 2,
-    marginBottom: 6,
-    paddingHorizontal: 4
+    marginTop: SPACING.xs,
+    marginBottom: SPACING.xs,
+    paddingHorizontal: SPACING.xxs
   },
   sectionHeaderText: {
     flex: 1,
-    paddingRight: 8
+    paddingRight: SPACING.xs
   },
   sectionHeaderTitle: {
     color: COLORS.ink,
-    fontSize: 16,
+    fontSize: TYPE.body,
     fontWeight: "700"
   },
-  sectionHeaderSubtitle: {
+  sectionHeaderCount: {
     color: COLORS.muted,
-    marginTop: 1,
-    fontSize: 12
-  },
-  sectionHeaderBadge: {
-    borderRadius: 999,
-    backgroundColor: COLORS.accentWash,
-    minWidth: 32,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    alignItems: "center"
-  },
-  sectionHeaderBadgeText: {
-    color: COLORS.accentDark,
-    fontWeight: "800"
+    fontSize: TYPE.caption,
+    fontWeight: "600"
   },
   cardConflictBanner: {
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: "#d59b5f",
-    backgroundColor: COLORS.warningBg,
-    marginTop: 8,
-    paddingHorizontal: 8,
-    paddingVertical: 7
-  },
-  cardConflictTitle: {
-    color: COLORS.warningText,
-    fontWeight: "700"
-  },
-  cardConflictText: {
-    color: COLORS.warningText,
-    marginTop: 2
-  },
-  cardConflictHint: {
-    color: COLORS.warningText,
-    marginTop: 4,
-    fontSize: 12
+    marginTop: SPACING.xs,
+    marginBottom: 0
   },
   stagePill: {
-    borderRadius: 999,
-    backgroundColor: COLORS.accentDark,
-    paddingHorizontal: 10,
-    paddingVertical: 4
+    borderRadius: RADIUS.tight,
+    backgroundColor: COLORS.accentWash,
+    paddingHorizontal: SPACING.xs,
+    paddingVertical: 3
   },
   stagePillText: {
-    color: "#ffffff",
-    fontSize: 12,
+    color: COLORS.accentDark,
+    fontSize: TYPE.label,
     fontWeight: "700"
   },
   emptyContent: {
     flexGrow: 1
-  },
-  emptyState: {
-    flex: 1,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderStyle: "dashed",
-    borderColor: COLORS.line,
-    backgroundColor: "#fbfdfc",
-    justifyContent: "center",
-    alignItems: "center",
-    paddingHorizontal: 24,
-    marginBottom: 24
-  },
-  emptyTitle: {
-    color: COLORS.ink,
-    fontSize: 18,
-    fontWeight: "700"
-  },
-  emptyCopy: {
-    color: COLORS.muted,
-    marginTop: 8,
-    textAlign: "center"
   },
   buttonDisabled: {
     opacity: 0.5

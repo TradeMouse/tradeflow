@@ -10,7 +10,9 @@ import {
 } from "react-native";
 import { sanitizeString } from "../utils/sanitize.js";
 
-import { COLORS } from "../ui/theme.js";
+import { Banner } from "../ui/banner.js";
+import { RecordPulse } from "../ui/record-pulse.js";
+import { COLORS, RADIUS, SPACING, TYPE } from "../ui/theme.js";
 
 export function JobDetailHeroPanel({
   customerTitle,
@@ -25,11 +27,11 @@ export function JobDetailHeroPanel({
   return (
     <View style={styles.heroPanel}>
       <View style={styles.heroTopRow}>
-        <View>
-          <Text style={styles.eyebrow}>Work Order</Text>
+        <View style={styles.heroCopy}>
           <Text style={styles.title}>{customerTitle}</Text>
-          <Text style={styles.heroMeta}>{tradeTypeLabel}</Text>
-          <Text style={styles.heroScheduleMeta}>{scheduleLabel}</Text>
+          <Text style={styles.heroMeta}>
+            {[tradeTypeLabel, scheduleLabel].filter(Boolean).join(" · ")}
+          </Text>
         </View>
         <View style={styles.stagePill}>
           <Text style={styles.stagePillText}>{statusLabel}</Text>
@@ -48,7 +50,7 @@ export function JobDetailHeroPanel({
         </Pressable>
       </View>
 
-      <Text style={styles.rateMeta}>{laborRateLabel}</Text>
+      {laborRateLabel ? <Text style={styles.rateMeta}>{laborRateLabel}</Text> : null}
     </View>
   );
 }
@@ -117,15 +119,11 @@ export function JobDetailStatusStack({
       ) : null}
 
       {showError ? (
-        <View style={styles.warningBanner}>
-          <Text style={styles.warningText}>{errorText}</Text>
-        </View>
+        <Banner tone="warning">{errorText}</Banner>
       ) : null}
 
       {showCaptureError ? (
-        <View style={styles.warningBanner}>
-          <Text style={styles.warningText}>{captureErrorText}</Text>
-        </View>
+        <Banner tone="warning">{captureErrorText}</Banner>
       ) : null}
 
       {showCaptureStatus ? (
@@ -136,9 +134,7 @@ export function JobDetailStatusStack({
       ) : null}
 
       {showCaptureResult ? (
-        <View style={styles.successBanner}>
-          <Text style={styles.successText}>{captureResultText}</Text>
-        </View>
+        <Banner tone="success">{captureResultText}</Banner>
       ) : null}
 
       {showReview ? (
@@ -384,24 +380,33 @@ export function JobDetailCaptureSection({
         : "Start Voice Recording";
 
   return (
-    <DetailSection title="Voice & Photo Capture">
+    <DetailSection title="Record">
       <Text style={styles.captureIntroText}>
-        Record a voice note and attach a photo before sending the estimate.
+        Record the job update. Photos are optional — add them below when helpful.
       </Text>
 
-      <Pressable
-        disabled={captureDisabled}
-        onPress={onToggleRecording}
-        style={({ pressed }) => [
-          styles.captureButton,
-          isRecording ? styles.captureStopButton : styles.captureStartButton,
-          captureDisabled && styles.buttonDisabled,
-          pressed && styles.buttonPressed
-        ]}
-      >
-        <Text style={styles.captureButtonText}>{captureButtonLabel}</Text>
-      </Pressable>
+      <RecordPulse active={Boolean(isRecording) && !captureDisabled}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={captureButtonLabel}
+          accessibilityState={{ busy: Boolean(recordingBusy || processingCapture), selected: Boolean(isRecording) }}
+          disabled={captureDisabled}
+          onPress={onToggleRecording}
+          style={({ pressed }) => [
+            styles.captureButton,
+            isRecording ? styles.captureStopButton : styles.captureStartButton,
+            captureDisabled && styles.buttonDisabled,
+            pressed && styles.buttonPressed
+          ]}
+        >
+          <Text style={styles.captureButtonText}>{captureButtonLabel}</Text>
+          {isRecording ? (
+            <Text style={styles.captureRecordingHint}>Recording — tap to stop</Text>
+          ) : null}
+        </Pressable>
+      </RecordPulse>
 
+      <Text style={styles.photoSectionLabel}>Photos</Text>
       <View style={styles.photoRow}>
         <Pressable
           disabled={captureDisabled}
@@ -665,80 +670,76 @@ const styles = StyleSheet.create({
   },
   heroPanel: {
     backgroundColor: COLORS.sidebar,
-    borderRadius: 14,
-    padding: 14
+    borderRadius: RADIUS.default,
+    padding: SPACING.md
   },
   heroTopRow: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "flex-start"
   },
-  eyebrow: {
-    color: "#8ad8d2",
-    fontSize: 12,
-    fontWeight: "800",
-    textTransform: "uppercase",
-    marginBottom: 2
+  heroCopy: {
+    flex: 1,
+    minWidth: 0,
+    paddingRight: SPACING.xs
   },
   title: {
     color: COLORS.sidebarText,
-    fontSize: 22,
+    fontSize: TYPE.title,
     fontWeight: "700",
     lineHeight: 26
   },
   heroMeta: {
-    color: "#b8c5bf",
-    marginTop: 2
-  },
-  heroScheduleMeta: {
-    color: "#dbece8",
+    color: COLORS.brandCopyOnDark,
     marginTop: 4,
-    fontWeight: "600"
+    fontSize: TYPE.caption,
+    lineHeight: 18
   },
   stagePill: {
-    borderRadius: 8,
-    backgroundColor: COLORS.accentDark,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    marginLeft: 12
+    borderRadius: RADIUS.tight,
+    backgroundColor: "rgba(255, 255, 255, 0.12)",
+    paddingHorizontal: SPACING.xs,
+    paddingVertical: 4,
+    marginLeft: SPACING.xs
   },
   stagePillText: {
-    color: "#ffffff",
+    color: COLORS.sidebarText,
     fontWeight: "700",
-    fontSize: 12
+    fontSize: TYPE.label
   },
   actionRow: {
     flexDirection: "row",
     flexWrap: "wrap",
-    marginTop: 10
+    marginTop: SPACING.sm
   },
   heroActionButton: {
-    backgroundColor: COLORS.accentWash,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    marginRight: 8,
-    marginBottom: 8
+    backgroundColor: "rgba(255, 255, 255, 0.12)",
+    borderRadius: RADIUS.default,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: SPACING.xs,
+    marginRight: SPACING.xs,
+    marginBottom: SPACING.xs
   },
   heroActionText: {
-    color: COLORS.accentDark,
+    color: COLORS.sidebarText,
     fontWeight: "700",
-    fontSize: 12
+    fontSize: TYPE.caption
   },
   rateMeta: {
-    color: "#b8c5bf",
-    marginTop: 10
+    color: COLORS.brandCopyOnDark,
+    marginTop: SPACING.xs,
+    fontSize: TYPE.label
   },
   workflowBanner: {
-    marginTop: 10,
+    marginTop: SPACING.sm,
     flexDirection: "row",
     alignItems: "flex-start",
-    borderRadius: 10,
+    borderRadius: RADIUS.default,
     borderWidth: 1,
-    borderColor: "#8bb8b1",
-    backgroundColor: "rgba(31, 92, 139, 0.08)",
-    paddingHorizontal: 12,
-    paddingVertical: 12
+    borderColor: COLORS.line,
+    backgroundColor: COLORS.accentWash,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: SPACING.sm
   },
   workflowBannerContent: {
     flex: 1,
@@ -953,10 +954,46 @@ const styles = StyleSheet.create({
     marginBottom: 12
   },
   captureIntroText: {
-    color: COLORS.ink,
+    color: COLORS.muted,
     lineHeight: 20,
-    marginBottom: 10,
+    marginBottom: SPACING.sm,
+    fontSize: TYPE.body
+  },
+  captureButton: {
+    borderRadius: RADIUS.default,
+    marginTop: SPACING.xs,
+    minHeight: 64,
+    paddingVertical: SPACING.md,
+    alignSelf: "stretch",
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  captureStartButton: {
+    backgroundColor: COLORS.accent
+  },
+  captureStopButton: {
+    backgroundColor: COLORS.danger
+  },
+  captureButtonText: {
+    color: COLORS.sidebarText,
+    fontWeight: "700",
+    fontSize: TYPE.heading,
+    letterSpacing: 0.2
+  },
+  captureRecordingHint: {
+    color: "rgba(255, 255, 255, 0.85)",
+    marginTop: 4,
+    fontSize: TYPE.caption,
     fontWeight: "600"
+  },
+  photoSectionLabel: {
+    color: COLORS.muted,
+    fontSize: TYPE.caption,
+    fontWeight: "700",
+    marginTop: SPACING.md,
+    marginBottom: SPACING.xxs,
+    textTransform: "uppercase",
+    letterSpacing: 0.4
   },
   deliveryEmptyCard: {
     marginTop: 10,
@@ -1066,10 +1103,10 @@ const styles = StyleSheet.create({
   },
   consentFlowCard: {
     marginTop: 10,
-    borderRadius: 8,
+    borderRadius: RADIUS.default,
     borderWidth: 1,
-    borderColor: "#d6e4de",
-    backgroundColor: "#f8fbf9",
+    borderColor: COLORS.line,
+    backgroundColor: COLORS.wash,
     padding: 12
   },
   consentFlowTitle: {
@@ -1081,26 +1118,6 @@ const styles = StyleSheet.create({
     color: COLORS.muted,
     lineHeight: 18,
     marginTop: 4
-  },
-  captureButton: {
-    borderRadius: 8,
-    marginTop: 14,
-    minHeight: 52,
-    paddingVertical: 12,
-    alignSelf: "stretch",
-    alignItems: "center"
-  },
-  captureStartButton: {
-    backgroundColor: COLORS.accent
-  },
-  captureStopButton: {
-    backgroundColor: "#a9442b"
-  },
-  captureButtonText: {
-    color: "#ffffff",
-    fontWeight: "700",
-    fontSize: 15,
-    letterSpacing: 0.2
   },
   deliveryTargetList: {
     marginTop: 8,
@@ -1114,14 +1131,14 @@ const styles = StyleSheet.create({
   },
   photoRow: {
     flexDirection: "row",
-    marginTop: 10
+    marginTop: SPACING.xs
   },
   photoButton: {
     flex: 1,
-    marginRight: 8,
+    marginRight: SPACING.xs,
     backgroundColor: COLORS.accentWash,
-    borderRadius: 8,
-    paddingVertical: 9,
+    borderRadius: RADIUS.default,
+    paddingVertical: SPACING.sm,
     alignItems: "center"
   },
   photoButtonText: {
@@ -1129,29 +1146,29 @@ const styles = StyleSheet.create({
     fontWeight: "700"
   },
   photoPreviewWrap: {
-    marginTop: 12,
+    marginTop: SPACING.sm,
     alignItems: "flex-start"
   },
   photoPreview: {
     width: 140,
     height: 140,
-    borderRadius: 8,
+    borderRadius: RADIUS.default,
     borderWidth: 1,
     borderColor: COLORS.line,
-    backgroundColor: "#fbfdfc"
+    backgroundColor: COLORS.wash
   },
   primaryButton: {
     backgroundColor: COLORS.accent,
-    borderRadius: 10,
-    marginTop: 14,
-    paddingVertical: 12,
+    borderRadius: RADIUS.default,
+    marginTop: SPACING.md,
+    paddingVertical: SPACING.sm,
     alignItems: "center"
   },
   secondaryButton: {
     backgroundColor: COLORS.accentWash,
-    borderRadius: 10,
-    marginTop: 14,
-    paddingVertical: 11,
+    borderRadius: RADIUS.default,
+    marginTop: SPACING.md,
+    paddingVertical: SPACING.sm,
     alignItems: "center"
   },
   sendStatusChip: {

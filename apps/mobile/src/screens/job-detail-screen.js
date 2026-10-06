@@ -45,7 +45,7 @@ import {
 import { sanitizeString } from "../utils/sanitize.js";
 import { buildDeliveryMetadataView } from "../ui/delivery-metadata.js";
 
-import { COLORS } from "../ui/theme.js";
+import { COLORS, MOTION } from "../ui/theme.js";
 
 /** Guided field workflow: one step on screen, Next/Back instead of a 6-page swipe pager. */
 export const JOB_DETAIL_STEPS = Object.freeze([
@@ -217,7 +217,7 @@ export function JobDetailScreen({
   useEffect(() => {
     Animated.timing(stepProgressAnim, {
       toValue: getJobDetailStepProgress(activeStepIndex, stepCount),
-      duration: 220,
+      duration: MOTION.stepper.durationMs,
       useNativeDriver: false
     }).start();
   }, [activeStepIndex, stepCount, stepProgressAnim]);
@@ -764,7 +764,7 @@ export function JobDetailScreen({
           {activeStep?.key === "capture" ? (
             <>
               <Text style={styles.pageLead}>
-                Start here. Record the update, then continue to review what changed.
+                Record first. Continue when the draft looks right.
               </Text>
               <JobDetailCaptureSection
                 captureDisabled={captureDisabled}
@@ -784,23 +784,25 @@ export function JobDetailScreen({
           ) : null}
 
           {activeStep?.key === "details" ? (
-            <Section title="Customer & Job Details">
+            <Section title="Customer">
+              <Text style={styles.sectionGroupLabel}>Identity</Text>
               <Text style={styles.inputLabel}>Customer Name</Text>
               <TextInput
                 autoCapitalize="words"
                 onChangeText={(value) => updateFormField("customerName", value)}
                 placeholder="Customer name"
-                placeholderTextColor="#8a9892"
+                placeholderTextColor={COLORS.muted}
                 style={styles.input}
                 value={editForm.customerName}
               />
 
+              <Text style={styles.sectionGroupLabel}>Contact</Text>
               <Text style={styles.inputLabel}>Phone</Text>
               <TextInput
                 keyboardType="phone-pad"
                 onChangeText={(value) => updateFormField("customerPhone", value)}
                 placeholder="Phone number"
-                placeholderTextColor="#8a9892"
+                placeholderTextColor={COLORS.muted}
                 style={styles.input}
                 value={editForm.customerPhone}
               />
@@ -811,17 +813,18 @@ export function JobDetailScreen({
                 keyboardType="email-address"
                 onChangeText={(value) => updateFormField("customerEmail", value)}
                 placeholder="Email address"
-                placeholderTextColor="#8a9892"
+                placeholderTextColor={COLORS.muted}
                 style={styles.input}
                 value={editForm.customerEmail}
               />
 
+              <Text style={styles.sectionGroupLabel}>Address</Text>
               <Text style={styles.inputLabel}>Job Location</Text>
               <TextInput
                 multiline
                 onChangeText={(value) => updateFormField("customerAddress", value)}
                 placeholder="Street address or site location"
-                placeholderTextColor="#8a9892"
+                placeholderTextColor={COLORS.muted}
                 style={[styles.input, styles.compactTextArea]}
                 textAlignVertical="top"
                 value={editForm.customerAddress}
@@ -856,7 +859,7 @@ export function JobDetailScreen({
                 keyboardType="decimal-pad"
                 onChangeText={(value) => updateFormField("laborRate", value)}
                 placeholder="Hourly rate"
-                placeholderTextColor="#8a9892"
+                placeholderTextColor={COLORS.muted}
                 style={styles.input}
                 value={editForm.laborRate}
               />
@@ -864,9 +867,9 @@ export function JobDetailScreen({
           ) : null}
 
           {activeStep?.key === "schedule" ? (
-            <Section title="Schedule & History">
+            <Section title="Schedule">
               <Text style={styles.bodyTextMuted}>
-                Pick a service day and owner so the crew knows what to dispatch next.
+                Set the service day first, then assignment.
               </Text>
 
               <Text style={styles.inputLabel}>Scheduled Date</Text>
@@ -874,7 +877,7 @@ export function JobDetailScreen({
                 autoCapitalize="none"
                 onChangeText={(value) => updateFormField("scheduledFor", value)}
                 placeholder="YYYY-MM-DD"
-                placeholderTextColor="#8a9892"
+                placeholderTextColor={COLORS.muted}
                 style={styles.input}
                 value={editForm.scheduledFor}
               />
@@ -905,7 +908,7 @@ export function JobDetailScreen({
                 autoCapitalize="words"
                 onChangeText={(value) => updateFormField("assignedTo", value)}
                 placeholder="Dispatcher, tech, or crew"
-                placeholderTextColor="#8a9892"
+                placeholderTextColor={COLORS.muted}
                 style={styles.input}
                 value={editForm.assignedTo}
               />
@@ -914,7 +917,7 @@ export function JobDetailScreen({
                 <>
                   <Text style={styles.inputLabel}>Job Status</Text>
                   <Text style={styles.bodyTextMuted}>
-                    Move the job through dispatch once the estimate is ready or already in the field.
+                    Update dispatch status when the job is in the field.
                   </Text>
                   <View style={styles.choiceRow}>
                     {OPERATIONAL_STATUS_OPTIONS.map((option) => {
@@ -946,10 +949,7 @@ export function JobDetailScreen({
                 </>
               ) : null}
 
-              <Text style={styles.bodyTextMuted}>
-                Voice tip: say "schedule for 2026-06-30" or "assign to Mike" to update this section.
-              </Text>
-
+              <Text style={styles.sectionGroupLabel}>History</Text>
               <Text style={styles.inputLabel}>Recent Customer History</Text>
               {customerHistoryEntries.length > 0 ? (
                 <View style={styles.historyList}>
@@ -979,7 +979,7 @@ export function JobDetailScreen({
                 <View style={styles.historyEmptyCard}>
                   <Text style={styles.historyEmptyTitle}>No earlier jobs found</Text>
                   <Text style={styles.historyEmptyText}>
-                    Once this customer has more completed work, the recent jobs will appear here for quick reference.
+                    Once this customer has more completed work, recent jobs appear here.
                   </Text>
                 </View>
               )}
@@ -988,25 +988,12 @@ export function JobDetailScreen({
 
           {activeStep?.key === "estimate" ? (
             <Section title="Estimate">
-              <Text style={styles.bodyTextMuted}>
-                Keep the summary compact, keep the line items legible, and preserve the customer-facing message exactly as it will be sent.
-              </Text>
+              <View style={styles.estimateTotalHero} accessibilityRole="text">
+                <Text style={styles.estimateTotalLabel}>Estimated total</Text>
+                <Text style={styles.estimateTotalValue}>${total.toFixed(2)}</Text>
+              </View>
 
-              <Text style={styles.inputLabel}>Customer Message</Text>
-              <TextInput
-                multiline
-                onChangeText={(value) => updateFormField("customerMessage", value)}
-                placeholder="Message shown to the customer"
-                placeholderTextColor="#8a9892"
-                style={styles.textArea}
-                value={editForm.customerMessage}
-              />
-
-              <Text style={styles.bodyTextMuted}>
-                This note is shown to the customer when you send the estimate.
-              </Text>
-
-              <Text style={styles.inputLabel}>Estimate Items</Text>
+              <Text style={styles.inputLabel}>Line items</Text>
               {editForm.lineItems.length === 0 ? (
                 <Text style={styles.bodyText}>No estimate items yet.</Text>
               ) : (
@@ -1016,7 +1003,7 @@ export function JobDetailScreen({
                       <TextInput
                         onChangeText={(value) => updateLineItem(index, "description", value)}
                         placeholder="Description"
-                        placeholderTextColor="#8a9892"
+                        placeholderTextColor={COLORS.muted}
                         style={styles.input}
                         value={item.description}
                       />
@@ -1025,7 +1012,7 @@ export function JobDetailScreen({
                           keyboardType="decimal-pad"
                           onChangeText={(value) => updateLineItem(index, "quantity", value)}
                           placeholder="Qty"
-                          placeholderTextColor="#8a9892"
+                          placeholderTextColor={COLORS.muted}
                           style={[styles.input, styles.numberInput]}
                           value={item.quantity}
                         />
@@ -1033,7 +1020,7 @@ export function JobDetailScreen({
                           keyboardType="decimal-pad"
                           onChangeText={(value) => updateLineItem(index, "unitPrice", value)}
                           placeholder="Price"
-                          placeholderTextColor="#8a9892"
+                          placeholderTextColor={COLORS.muted}
                           style={[styles.input, styles.numberInput]}
                           value={item.unitPrice}
                         />
@@ -1051,21 +1038,27 @@ export function JobDetailScreen({
                         >
                           <Text style={styles.lookupButtonText}>Lookup supplier pricing</Text>
                         </Pressable>
-                        <Text style={styles.lookupHintText}>
-                          Opens a browser search for this item while keeping manual price entry available.
-                        </Text>
                       </View>
                     </View>
                   ))}
-                  <Text style={styles.totalText}>Estimated total ${total.toFixed(2)}</Text>
                 </View>
               )}
-              <Text style={styles.bodyTextMuted}>
-                Supplier lookup is optional. You can always type the price manually instead.
-              </Text>
               <Pressable onPress={addLineItem} style={({ pressed }) => [styles.addButton, pressed && styles.buttonPressed]}>
                 <Text style={styles.addButtonText}>Add Estimate Item</Text>
               </Pressable>
+
+              <Text style={styles.inputLabel}>Customer Message</Text>
+              <TextInput
+                multiline
+                onChangeText={(value) => updateFormField("customerMessage", value)}
+                placeholder="Message shown to the customer"
+                placeholderTextColor={COLORS.muted}
+                style={styles.textArea}
+                value={editForm.customerMessage}
+              />
+              <Text style={styles.bodyTextMuted}>
+                This note is shown when you send the estimate.
+              </Text>
             </Section>
           ) : null}
 
@@ -1902,6 +1895,38 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     marginBottom: 6,
     marginTop: 10
+  },
+  sectionGroupLabel: {
+    color: COLORS.muted,
+    fontSize: 12,
+    fontWeight: "700",
+    letterSpacing: 0.4,
+    textTransform: "uppercase",
+    marginTop: 14,
+    marginBottom: 2
+  },
+  estimateTotalHero: {
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: COLORS.line,
+    backgroundColor: COLORS.wash,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    marginBottom: 8
+  },
+  estimateTotalLabel: {
+    color: COLORS.muted,
+    fontSize: 12,
+    fontWeight: "700",
+    textTransform: "uppercase",
+    letterSpacing: 0.4
+  },
+  estimateTotalValue: {
+    color: COLORS.ink,
+    fontSize: 28,
+    fontWeight: "700",
+    marginTop: 4,
+    letterSpacing: -0.5
   },
   input: {
     minHeight: 42,
