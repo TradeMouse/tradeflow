@@ -31,6 +31,7 @@ import { sanitizeString } from "../utils/sanitize.js";
 import { normalizeSessionAuth, resolveSessionToken } from "../utils/session-auth.js";
 
 import { COLORS } from "../ui/theme.js";
+import { Banner } from "../ui/banner.js";
 
 const EXPO_MANAGED_BASE_URL = sanitizeString(process.env.EXPO_PUBLIC_TRADEFLOW_MANAGED_BASE_URL, "");
 const DEFAULT_RUNTIME_MANAGED_BASE_URL = EXPO_MANAGED_BASE_URL || (
@@ -542,9 +543,7 @@ export function BackendConfigScreen({
         />
 
         {validationError ? (
-          <View style={styles.warningBanner}>
-            <Text style={styles.warningText}>{validationError}</Text>
-          </View>
+          <Banner tone="warning">{validationError}</Banner>
         ) : null}
 
         {saveHint ? <Text style={styles.note}>{saveHint}</Text> : null}

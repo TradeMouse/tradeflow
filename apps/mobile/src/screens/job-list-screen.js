@@ -11,7 +11,7 @@ import {
   JOB_LIST_CONTENT_STYLES,
   QueueStatusBanner
 } from "./job-list-components";
-import { buildDispatchOverview, buildDispatchSections, formatScheduleDateKey } from "../jobs/scheduling.js";
+import { buildDispatchOverview, buildDispatchSections } from "../jobs/scheduling.js";
 import { sanitizeString } from "../utils/sanitize.js";
 
 export function JobListScreen({
@@ -29,14 +29,6 @@ export function JobListScreen({
   onCreateJob
 }) {
   const [clearingAllConflicts, setClearingAllConflicts] = useState(false);
-  const readyCount = useMemo(
-    () => jobs.filter((item) => item?.status === "ready_for_review").length,
-    [jobs]
-  );
-  const jobsTodayCount = useMemo(() => {
-    const todayKey = formatScheduleDateKey(new Date());
-    return jobs.filter((item) => formatScheduleDateKey(item?.createdAt) === todayKey).length;
-  }, [jobs]);
   const dispatchOverview = useMemo(() => buildDispatchOverview(jobs), [jobs]);
   const dispatchSections = useMemo(() => buildDispatchSections(jobs), [jobs]);
   const pendingQueueCount = Math.max(0, Number(queueStatus?.pendingCount || 0));
@@ -87,8 +79,6 @@ export function JobListScreen({
         ListHeaderComponent={
           <>
             <JobListHero
-              jobCount={jobsTodayCount}
-              readyCount={readyCount}
               dispatchOverview={dispatchOverview}
               loading={loading}
               creatingJob={creatingJob}
@@ -109,7 +99,13 @@ export function JobListScreen({
             ) : null}
           </>
         }
-        ListEmptyComponent={<EmptyJobsState />}
+        ListEmptyComponent={
+          <EmptyJobsState
+            creatingJob={creatingJob}
+            loading={loading}
+            onCreateJob={onCreateJob}
+          />
+        }
         stickySectionHeadersEnabled={false}
       />
     </JobListFrame>

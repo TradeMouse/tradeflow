@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Alert, BackHandler, Linking, Platform, SafeAreaView, StyleSheet, Text, View } from "react-native";
+import { Alert, BackHandler, Linking, Platform, SafeAreaView, StyleSheet, View } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { createTradeflowClient } from "./src/api/tradeflow-client";
 import { buildQuickDraftJob } from "./src/jobs/create-job-draft";
@@ -15,6 +15,7 @@ import { loadBackendConfig, resolveAuthToken, saveBackendConfig } from "./src/st
 import { completeProductOnboarding, loadProductOnboardingState } from "./src/storage/product-onboarding-store";
 import { clearBackendCredentials, shouldResetLocalJobState } from "./src/storage/local-device-state.js";
 import { ScreenErrorBoundary } from "./src/ui/screen-error-boundary";
+import { LoadingState } from "./src/ui/loading-state.js";
 import { classifyOfflineSyncError, createOfflineOperationQueue } from "./src/sync/offline-operation-queue";
 import { initializeCrashReporting } from "./src/telemetry/crash-reporting";
 import { COLORS } from "./src/ui/theme.js";
@@ -1137,8 +1138,7 @@ export default function App() {
       <View style={styles.screen}>
         {detailLoading ? (
           <View style={styles.inlineLoader}>
-            <ActivityIndicator color={COLORS.accent} size="small" />
-            <Text style={styles.inlineLoaderText}>Updating job details...</Text>
+            <LoadingState compact title="Updating job details..." />
           </View>
         ) : null}
         <JobListScreen
@@ -1437,11 +1437,7 @@ function resolveScreenErrorTitle(screen) {
 function LoadingStateScreen({ title, body }) {
   return (
     <SafeAreaView style={styles.loadingScreen}>
-      <View style={styles.loadingCard}>
-        <ActivityIndicator color={COLORS.accent} size="large" />
-        <Text style={styles.loadingText}>{title}</Text>
-        <Text style={styles.loadingBody}>{body}</Text>
-      </View>
+      <LoadingState title={title} body={body} />
     </SafeAreaView>
   );
 }
@@ -1449,55 +1445,19 @@ function LoadingStateScreen({ title, body }) {
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: "#eef3ef"
+    backgroundColor: COLORS.wash
   },
   loadingScreen: {
     flex: 1,
-    backgroundColor: "#eef3ef",
+    backgroundColor: COLORS.wash,
     justifyContent: "center",
     alignItems: "center",
     paddingHorizontal: 24
-  },
-  loadingCard: {
-    width: "100%",
-    maxWidth: 360,
-    alignItems: "center",
-    backgroundColor: "#ffffff",
-    borderColor: "#dce4df",
-    borderWidth: 1,
-    borderRadius: 18,
-    paddingHorizontal: 22,
-    paddingVertical: 24
-  },
-  loadingText: {
-    color: "#16211d",
-    marginTop: 12,
-    fontSize: 18,
-    fontWeight: "700",
-    textAlign: "center"
-  },
-  loadingBody: {
-    color: "#4c5a54",
-    lineHeight: 20,
-    marginTop: 8,
-    textAlign: "center"
   },
   inlineLoader: {
     position: "absolute",
     top: 12,
     right: 12,
-    zIndex: 20,
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "#ffffff",
-    borderColor: "#dce4df",
-    borderWidth: 1,
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 6
-  },
-  inlineLoaderText: {
-    color: "#16211d",
-    marginLeft: 8
+    zIndex: 20
   }
 });

@@ -12,7 +12,8 @@ import {
 } from "../storage/backend-config-policy.js";
 
 import { BrandMark } from "../ui/brand-mark.js";
-import { COLORS } from "../ui/theme.js";
+import { Banner } from "../ui/banner.js";
+import { COLORS, RADIUS, SPACING } from "../ui/theme.js";
 
 export function BackendConfigHeroCard() {
   return (
@@ -94,15 +95,11 @@ export function BackendConfigSessionSection({
       </Pressable>
 
       {signInStatus.state === "success" ? (
-        <View style={styles.successBanner}>
-          <Text style={styles.successText}>{signInStatus.message}</Text>
-        </View>
+        <Banner tone="success">{signInStatus.message}</Banner>
       ) : null}
 
       {signInStatus.state === "error" ? (
-        <View style={styles.warningBanner}>
-          <Text style={styles.warningText}>{signInStatus.message}</Text>
-        </View>
+        <Banner tone="warning">{signInStatus.message}</Banner>
       ) : null}
     </>
   );
@@ -270,11 +267,9 @@ export function BackendConfigDeploymentSection({
       ) : (
         <View>
           {!adminMode ? (
-            <View style={styles.warningBanner}>
-              <Text style={styles.warningText}>
-                Admin mode is required to edit enterprise custom endpoints.
-              </Text>
-            </View>
+            <Banner tone="warning">
+              Admin mode is required to edit enterprise custom endpoints.
+            </Banner>
           ) : null}
 
           <Text style={styles.label}>Custom Server Address</Text>
@@ -349,9 +344,7 @@ export function BackendConfigDeploymentSection({
       )}
 
       {validationError ? (
-        <View style={styles.warningBanner}>
-          <Text style={styles.warningText}>{validationError}</Text>
-        </View>
+        <Banner tone="warning">{validationError}</Banner>
       ) : null}
 
       <Pressable
@@ -369,13 +362,11 @@ export function BackendConfigDeploymentSection({
       </Pressable>
 
       {connectionStatus.state === "success" ? (
-        <View style={styles.successBanner}>
-          <Text style={styles.successText}>{connectionStatus.message}</Text>
-        </View>
+        <Banner tone="success">{connectionStatus.message}</Banner>
       ) : null}
 
       {connectionStatus.state === "error" ? (
-        <View style={styles.warningBanner}>
+        <Banner tone="warning">
           <Text style={styles.warningText}>{connectionStatus.message}</Text>
           <Text style={styles.fixStep}>Quick fixes:</Text>
           <View style={styles.fixActionRow}>
@@ -397,7 +388,7 @@ export function BackendConfigDeploymentSection({
           >
             <Text style={styles.retryButtonText}>Retry Connection Check</Text>
           </Pressable>
-        </View>
+        </Banner>
       ) : null}
 
       {hasSession ? (

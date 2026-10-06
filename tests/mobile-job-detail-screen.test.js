@@ -60,6 +60,34 @@ const reactNativeStub = Object.freeze({
           if (typeof callback === "function") {
             callback({ finished: true });
           }
+        },
+        stop() {}
+      };
+    },
+    sequence(animations) {
+      return {
+        start(callback) {
+          for (const animation of animations || []) {
+            animation?.start?.();
+          }
+          if (typeof callback === "function") {
+            callback({ finished: true });
+          }
+        },
+        stop() {
+          for (const animation of animations || []) {
+            animation?.stop?.();
+          }
+        }
+      };
+    },
+    loop(animation) {
+      return {
+        start(callback) {
+          animation?.start?.(callback);
+        },
+        stop() {
+          animation?.stop?.();
         }
       };
     }
@@ -356,11 +384,11 @@ test("job detail screen renders safely when the selected job is missing", async 
 
     findTextNode(renderer.root, "Job workflow");
     findTextNode(renderer.root, "Capture · 1 of 5");
-    findTextNode(renderer.root, "Voice & Photo Capture");
+    findTextNode(renderer.root, "Record");
     findTextNode(renderer.root, "Next");
 
     await goToJobDetailStep(renderer.root, "details");
-    findTextNode(renderer.root, "Customer & Job Details");
+    findTextNode(renderer.root, "Customer");
 
     await goToJobDetailStep(renderer.root, "review", "details");
     findTextNode(renderer.root, "No delivery record yet");
@@ -809,7 +837,7 @@ test("job detail guided flow advances with Next and blocks skipping ahead", asyn
 
     await pressNextStep(renderer.root, 1);
     findTextNode(renderer.root, "Customer · 2 of 5");
-    findTextNode(renderer.root, "Customer & Job Details");
+    findTextNode(renderer.root, "Customer");
     assert.ok(
       scrollToCalls.some((call) => call?.y === 0),
       "Expected step change to scroll the screen back to the top"
@@ -825,7 +853,7 @@ test("job detail guided flow advances with Next and blocks skipping ahead", asyn
       ).props.onPress();
     });
     findTextNode(renderer.root, "Capture · 1 of 5");
-    findTextNode(renderer.root, "Voice & Photo Capture");
+    findTextNode(renderer.root, "Record");
 
     await act(async () => {
       findPressableByAccessibilityLabel(
@@ -1213,7 +1241,8 @@ test("job detail subcomponents render the major delivery, consent, and action st
     exercisePressableStyles(captureRenderer.root);
     exercisePressableStyles(actionRenderer.root);
 
-    findTextNode(heroRenderer.root, "Work Order");
+    findTextNode(heroRenderer.root, "Jordan Lee");
+    findTextNode(heroRenderer.root, "plumbing · Scheduled Today - Assigned to Taylor");
     findTextNode(heroRenderer.root, "Consent Requested");
     findTextNode(workflowRenderer.root, "Applying your recorded changes");
     findTextNode(workflowRenderer.root, "Sync failed");
@@ -1598,7 +1627,7 @@ test("job detail screen supports editing, dispatch, capture, and send actions", 
       findPressableForText(renderer.root, "Today").props.onPress();
     });
 
-    findTextNode(renderer.root, "Scheduled Today - Assigned to Taylor");
+    findTextNode(renderer.root, "plumbing · Scheduled Today - Assigned to Taylor");
 
     await act(async () => {
       findPressableByAccessibilityLabel(
