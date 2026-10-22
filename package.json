@@ -21,6 +21,6 @@
     "reliability:metrics-trend": "node apps/backend/scripts/reliability-metrics-trend.mjs"
   },
   "devDependencies": {
-    "react-test-renderer": "^19.2.3"
+    "react-test-renderer": "^19.3.1"
   }
 }
