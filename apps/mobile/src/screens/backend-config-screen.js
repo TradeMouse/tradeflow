@@ -3,6 +3,7 @@ import {
   BackHandler,
   Keyboard,
   KeyboardAvoidingView,
+  Linking,
   Pressable,
   Platform,
   ScrollView,
@@ -13,6 +14,7 @@ import {
 import { DEFAULT_BACKEND_CONFIG } from "../storage/backend-config-store";
 import { clearBackendCredentials } from "../storage/local-device-state";
 import {
+  BackendConfigBillingSection,
   BackendConfigDeploymentSection,
   BackendConfigHeroCard,
   BackendConfigPricingSection,
@@ -87,7 +89,9 @@ export function BackendConfigScreen({
   onValidateConnection,
   onSignIn,
   onSignOut,
-  onClearWorkspace
+  onClearWorkspace,
+  onFetchBilling = null,
+  onOpenBillingPortal = null
 }) {
   const [deploymentProfile, setDeploymentProfile] = useState(
     normalizeDeploymentProfile(initialConfig?.deploymentProfile)
@@ -113,6 +117,10 @@ export function BackendConfigScreen({
   const [signingIn, setSigningIn] = useState(false);
   const [signInStatus, setSignInStatus] = useState(() => createConnectionStatus());
   const [connectionStatus, setConnectionStatus] = useState(() => createConnectionStatus());
+  const [billing, setBilling] = useState(null);
+  const [billingLoading, setBillingLoading] = useState(false);
+  const [billingError, setBillingError] = useState("");
+  const [portalLoading, setPortalLoading] = useState(false);
   const isAdvancedMode = settingsMode === "advanced";
 
   const activeBaseUrl = deploymentProfile === DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM
@@ -221,6 +229,51 @@ export function BackendConfigScreen({
     requiresSessionForStandardFlow
   });
   const defaultLaborRateAmount = normalizeOptionalMoney(defaultLaborRate);
+
+  const refreshBilling = useCallback(async () => {
+    if (typeof onFetchBilling !== "function") {
+      setBillingError("Sign in to load plan status.");
+      return;
+    }
+    setBillingLoading(true);
+    setBillingError("");
+    try {
+      const payload = await onFetchBilling();
+      setBilling(payload?.billing || payload || null);
+    } catch (error) {
+      setBilling(null);
+      setBillingError(sanitizeString(error?.message, "Couldn't load billing.") || "Couldn't load billing.");
+    } finally {
+      setBillingLoading(false);
+    }
+  }, [onFetchBilling]);
+
+  useEffect(() => {
+    if (typeof onFetchBilling === "function" && (hasSession || authToken)) {
+      void refreshBilling();
+    }
+  }, [authToken, hasSession, onFetchBilling, refreshBilling]);
+
+  async function handleManageBilling() {
+    if (typeof onOpenBillingPortal !== "function") {
+      setBillingError("Billing portal is unavailable until the app is connected.");
+      return;
+    }
+    setPortalLoading(true);
+    setBillingError("");
+    try {
+      const payload = await onOpenBillingPortal();
+      const portalUrl = sanitizeString(payload?.portal?.portalUrl || payload?.portalUrl, "");
+      if (!portalUrl) {
+        throw new Error("Billing portal did not return a URL.");
+      }
+      await Linking.openURL(portalUrl);
+    } catch (error) {
+      setBillingError(sanitizeString(error?.message, "Couldn't open billing portal.") || "Couldn't open billing portal.");
+    } finally {
+      setPortalLoading(false);
+    }
+  }
 
   function resetConnectionStatus() {
     setConnectionStatus(createConnectionStatus());
@@ -533,6 +586,16 @@ export function BackendConfigScreen({
           onAuthTokenChange={handleAuthTokenChange}
           onSignInPress={handleSignIn}
           onSignOutPress={handleSignOut}
+        />
+
+        <BackendConfigBillingSection
+          billing={billing}
+          billingLoading={billingLoading}
+          billingError={billingError}
+          portalLoading={portalLoading}
+          canManageBilling={typeof onOpenBillingPortal === "function" && (hasSession || Boolean(authToken))}
+          onRefreshBilling={refreshBilling}
+          onManageBillingPress={handleManageBilling}
         />
 
         <BackendConfigPricingSection

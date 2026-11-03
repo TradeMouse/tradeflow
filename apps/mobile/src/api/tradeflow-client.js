@@ -358,6 +358,25 @@ export function createTradeflowClient(config) {
         body
       });
     },
+    getBilling: async () => request("/api/billing"),
+    createBillingCheckout: async ({ planId = "starter", interval = "month", email } = {}) => {
+      const body = {
+        planId: sanitizeString(planId, "starter") || "starter",
+        interval: sanitizeString(interval, "month") || "month"
+      };
+      const billingEmail = sanitizeString(email, "");
+      if (billingEmail) {
+        body.email = billingEmail;
+      }
+      return request("/api/billing/checkout", {
+        method: "POST",
+        body
+      });
+    },
+    createBillingPortalSession: async () => request("/api/billing/portal", {
+      method: "POST",
+      body: {}
+    }),
     processCapturedJob: async (job, { transcript, audioBase64, mimeType, photos } = {}) => {
       if (!job || typeof job !== "object" || !sanitizeString(job.id, "")) {
         throw new ApiError("A valid job is required for capture processing.", 422);

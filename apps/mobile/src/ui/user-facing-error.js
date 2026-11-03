@@ -19,6 +19,18 @@ export function toUserFacingErrorMessage(error, { context = "default" } = {}) {
   const rawMessage = normalize(error?.message).toLowerCase();
   const defaultMessage = CONTEXT_DEFAULT_MESSAGES[context] || CONTEXT_DEFAULT_MESSAGES.default;
 
+  if (status === 402 || isBillingEntitlementError(error, rawMessage)) {
+    const billingCopy = resolveBillingGateCopy(error);
+    if (billingCopy) {
+      return context === "approve_send" && error?.approvedJob
+        ? `Job was approved, but ${billingCopy.charAt(0).toLowerCase()}${billingCopy.slice(1)}`
+        : billingCopy;
+    }
+    return context === "approve_send" && error?.approvedJob
+      ? "Job was approved, but sending needs an active Tradeflow plan. Open Settings → Plan & billing."
+      : "This action needs an active Tradeflow plan. Open Settings → Plan & billing to update payment.";
+  }
+
   if (context === "approve_send" && error?.approvedJob) {
     if (status === 422) {
       return "Job was approved, but we couldn't send it because customer contact details are missing.";
@@ -109,6 +121,27 @@ function isNetworkLikeError(error, messageLower) {
   }
 
   return false;
+}
+
+function isBillingEntitlementError(error, messageLower) {
+  const code = normalize(error?.responsePayload?.code).toLowerCase();
+  if (code === "billing_entitlement_denied") {
+    return true;
+  }
+  return messageLower.includes("past due")
+    || messageLower.includes("active tradeflow plan")
+    || messageLower.includes("plan & billing");
+}
+
+function resolveBillingGateCopy(error) {
+  const apiMessage = normalize(error?.responsePayload?.error || error?.message);
+  if (!apiMessage) {
+    return "";
+  }
+  if (apiMessage.length > 220) {
+    return `${apiMessage.slice(0, 217)}...`;
+  }
+  return apiMessage;
 }
 
 function normalize(value) {

@@ -105,6 +105,91 @@ export function BackendConfigSessionSection({
   );
 }
 
+export function BackendConfigBillingSection({
+  billing,
+  billingLoading,
+  billingError,
+  portalLoading,
+  canManageBilling,
+  onRefreshBilling,
+  onManageBillingPress
+}) {
+  const statusLabel = billing?.billingStatus
+    ? String(billing.billingStatus).replace(/_/g, " ")
+    : "unknown";
+  const planLabel = billing?.planDisplayName || billing?.planId || "Pilot";
+  const entitled = billing?.entitled !== false;
+  const smsLine = billing
+    ? `${Number(billing.smsUsedPeriod) || 0} / ${Number(billing.smsIncludedMonthly) || 0} SMS this period`
+    : "";
+
+  return (
+    <View style={styles.sectionCard}>
+      <View style={styles.sectionHeaderRow}>
+        <View style={styles.sectionHeaderCopy}>
+          <Text style={styles.sectionKicker}>Workspace</Text>
+          <Text style={styles.sectionTitle}>Plan & billing</Text>
+        </View>
+      </View>
+      <Text style={styles.sectionCopy}>
+        Tradeflow subscription for this organization. Customer deposit checkouts are separate.
+      </Text>
+
+      {billingLoading && !billing ? (
+        <Text style={styles.note}>Loading plan…</Text>
+      ) : null}
+
+      {billing ? (
+        <>
+          <Text style={styles.label}>Current plan</Text>
+          <Text style={styles.sessionText}>
+            {planLabel} · {statusLabel}
+            {billing.graceActive ? " (payment grace)" : ""}
+          </Text>
+          <Text style={styles.note}>
+            {entitled
+              ? "Send, voice, and deposits are available on this plan."
+              : "Send, voice, and deposits are paused until billing is updated."}
+          </Text>
+          {smsLine ? <Text style={styles.note}>{smsLine}</Text> : null}
+        </>
+      ) : null}
+
+      {billingError ? <Banner tone="warning">{billingError}</Banner> : null}
+
+      <View style={styles.sessionRow}>
+        <Pressable
+          disabled={billingLoading}
+          onPress={onRefreshBilling}
+          style={({ pressed }) => [
+            styles.sessionAction,
+            billingLoading && styles.buttonDisabled,
+            pressed && styles.buttonPressed
+          ]}
+        >
+          <Text style={styles.sessionActionText}>{billingLoading ? "Refreshing…" : "Refresh"}</Text>
+        </Pressable>
+        <Pressable
+          disabled={!canManageBilling || portalLoading}
+          onPress={onManageBillingPress}
+          style={({ pressed }) => [
+            styles.tertiaryButton,
+            (!canManageBilling || portalLoading) && styles.buttonDisabled,
+            pressed && styles.buttonPressed
+          ]}
+        >
+          <Text style={styles.tertiaryButtonText}>
+            {portalLoading ? "Opening…" : "Manage billing"}
+          </Text>
+        </Pressable>
+      </View>
+      <Text style={styles.note}>
+        Manage billing opens the Stripe Customer Portal in your browser.
+      </Text>
+    </View>
+  );
+}
+
 export function BackendConfigPricingSection({
   defaultLaborRate,
   defaultLaborRateAmount,

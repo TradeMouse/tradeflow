@@ -1,0 +1,1271 @@
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import {
+  billingGateDeniedPayload,
+  evaluateEntitlement
+} from "../billing/entitlements.js";
+import {
+  PLAN_IDS,
+  publicPricingPayload,
+  resolvePlanCatalogEntry,
+  resolveSmsMeteredPriceId,
+  resolveStripePriceId,
+  SMS_OVERAGE_UNIT_AMOUNT_CENTS
+} from "../billing/plans.js";
+import { sanitizeString } from "../sanitize-string.js";
+
+const SAAS_PURPOSE = "saas_subscription";
+
+export function createBillingRouteSupport({
+  authenticate,
+  resolveRequestOrg,
+  readJsonBody,
+  readRawBody,
+  writeJson,
+  billingStore,
+  resolveRequestOrigin,
+  sanitizeString: sanitize = sanitizeString,
+  now = () => new Date(),
+  tokenMap,
+  sessionStore,
+  stripeSecretKey = process.env.TRADEFLOW_STRIPE_SECRET_KEY || "",
+  stripeWebhookSecret = process.env.TRADEFLOW_STRIPE_WEBHOOK_SECRET || "",
+  stripeApiBaseUrl = process.env.TRADEFLOW_STRIPE_API_BASE_URL || "https://api.stripe.com/v1",
+  billingSuccessUrl = process.env.TRADEFLOW_BILLING_SUCCESS_URL || "",
+  billingCancelUrl = process.env.TRADEFLOW_BILLING_CANCEL_URL || "",
+  fetchImpl = globalThis.fetch,
+  createCheckoutSession = createSaasCheckoutSession,
+  createPortalSession = createBillingPortalSession,
+  reportSmsOverage = reportSmsOverageUsage,
+  env = process.env
+} = {}) {
+  function parseBillingRoute(pathname) {
+    if (pathname === "/api/billing") {
+      return { action: "summary" };
+    }
+    if (pathname === "/api/billing/checkout") {
+      return { action: "checkout" };
+    }
+    if (pathname === "/api/billing/portal") {
+      return { action: "portal" };
+    }
+    if (pathname === "/api/billing/signup") {
+      return { action: "signup" };
+    }
+    if (pathname === "/api/billing/pricing") {
+      return { action: "pricing" };
+    }
+    if (pathname === "/api/billing/webhook") {
+      return { action: "webhook" };
+    }
+    return null;
+  }
+
+  async function handleBillingRequest(request, response, { action, requestContext } = {}) {
+    switch (action) {
+      case "summary":
+        await handleBillingSummary(request, response);
+        return;
+      case "checkout":
+        await handleBillingCheckout(request, response, { requestContext });
+        return;
+      case "portal":
+        await handleBillingPortal(request, response, { requestContext });
+        return;
+      case "signup":
+        await handleBillingSignup(request, response, { requestContext });
+        return;
+      case "pricing":
+        handlePublicPricing(request, response);
+        return;
+      case "webhook":
+        await handleBillingWebhook(request, response);
+        return;
+      default:
+        writeJson(response, 404, { error: "Not found" });
+    }
+  }
+
+  async function assertOrgEntitled(request, { feature } = {}) {
+    const auth = authenticate(request, tokenMap, sessionStore);
+    if (!auth.ok) {
+      return { ok: false, status: auth.status, body: { error: auth.error } };
+    }
+
+    const orgResolution = resolveRequestOrg(request, auth.principal.orgId);
+    if (!orgResolution.ok) {
+      return { ok: false, status: 403, body: { error: orgResolution.error } };
+    }
+
+    const ensured = await billingStore.getOrCreate(orgResolution.orgId);
+    if (!ensured.ok) {
+      return {
+        ok: false,
+        status: ensured.status || 503,
+        body: { error: ensured.error || "Billing store unavailable" }
+      };
+    }
+
+    const entitlement = evaluateEntitlement(ensured.billing, { now });
+    if (!entitlement.entitled) {
+      return {
+        ok: false,
+        status: 402,
+        body: billingGateDeniedPayload(entitlement, feature)
+      };
+    }
+
+    return {
+      ok: true,
+      orgId: orgResolution.orgId,
+      principal: auth.principal,
+      billing: ensured.billing,
+      entitlement
+    };
+  }
+
+  async function handleBillingSummary(request, response) {
+    if (request.method !== "GET") {
+      writeJson(response, 405, { error: "Method not allowed" });
+      return;
+    }
+
+    const auth = authenticate(request, tokenMap, sessionStore);
+    if (!auth.ok) {
+      writeJson(response, auth.status, { error: auth.error });
+      return;
+    }
+
+    const orgResolution = resolveRequestOrg(request, auth.principal.orgId);
+    if (!orgResolution.ok) {
+      writeJson(response, 403, { error: orgResolution.error });
+      return;
+    }
+
+    const ensured = await billingStore.getOrCreate(orgResolution.orgId);
+    if (!ensured.ok) {
+      writeJson(response, ensured.status || 503, {
+        error: ensured.error || "Billing store unavailable"
+      });
+      return;
+    }
+
+    const entitlement = evaluateEntitlement(ensured.billing, { now });
+    writeJson(response, 200, {
+      billing: toPublicBillingSummary(ensured.billing, entitlement),
+      persistence: ensured.persistence
+    });
+  }
+
+  async function handleBillingCheckout(request, response, { requestContext } = {}) {
+    if (request.method !== "POST") {
+      writeJson(response, 405, { error: "Method not allowed" });
+      return;
+    }
+
+    const auth = authenticate(request, tokenMap, sessionStore);
+    if (!auth.ok) {
+      writeJson(response, auth.status, { error: auth.error });
+      return;
+    }
+
+    const orgResolution = resolveRequestOrg(request, auth.principal.orgId);
+    if (!orgResolution.ok) {
+      writeJson(response, 403, { error: orgResolution.error });
+      return;
+    }
+
+    let payload;
+    try {
+      payload = await readJsonBody(request);
+    } catch (error) {
+      writeJson(response, 400, { error: error.message });
+      return;
+    }
+
+    const planId = sanitize(payload?.planId, 32)?.toLowerCase() || "starter";
+    const interval = sanitize(payload?.interval, 16)?.toLowerCase() || "month";
+    if (planId !== "starter" && planId !== "pro") {
+      writeJson(response, 422, { error: "Checkout requires planId starter or pro" });
+      return;
+    }
+
+    const priceId = resolveStripePriceId(planId, interval, env);
+    if (!String(stripeSecretKey || "").trim()) {
+      // Simulated path for local/dev without Stripe keys
+      const ensured = await billingStore.getOrCreate(orgResolution.orgId);
+      const origin = typeof resolveRequestOrigin === "function"
+        ? resolveRequestOrigin(request)
+        : "http://localhost";
+      const simulated = await createCheckoutSession({
+        orgId: orgResolution.orgId,
+        planId,
+        interval,
+        priceId: priceId || `price_sim_${planId}_${interval}`,
+        customerId: ensured.billing?.stripeCustomerId || "",
+        billingEmail: sanitize(payload?.email, 320) || ensured.billing?.billingEmail || "",
+        origin,
+        stripeSecretKey: "",
+        successUrl: billingSuccessUrl,
+        cancelUrl: billingCancelUrl,
+        fetchImpl,
+        now
+      });
+
+      await billingStore.upsert(orgResolution.orgId, {
+        planId,
+        billingStatus: ensured.billing?.billingStatus === "active" ? "active" : "incomplete",
+        billingEmail: sanitize(payload?.email, 320) || ensured.billing?.billingEmail || "",
+        seatLimit: resolvePlanCatalogEntry(planId).seatLimit,
+        smsIncludedMonthly: resolvePlanCatalogEntry(planId).smsIncludedMonthly
+      });
+
+      writeJson(response, 200, {
+        checkout: simulated,
+        billing: toPublicBillingSummary(
+          (await billingStore.getByOrgId(orgResolution.orgId)).billing,
+          evaluateEntitlement((await billingStore.getByOrgId(orgResolution.orgId)).billing, { now })
+        )
+      });
+      return;
+    }
+
+    if (!priceId) {
+      writeJson(response, 503, {
+        error: `Stripe price id is not configured for ${planId}/${interval}`
+      });
+      return;
+    }
+
+    const ensured = await billingStore.getOrCreate(orgResolution.orgId);
+    if (!ensured.ok) {
+      writeJson(response, ensured.status || 503, {
+        error: ensured.error || "Billing store unavailable"
+      });
+      return;
+    }
+
+    const origin = typeof resolveRequestOrigin === "function"
+      ? resolveRequestOrigin(request)
+      : "http://localhost";
+    const billingEmail = sanitize(payload?.email, 320) || ensured.billing.billingEmail || "";
+
+    let customerId = ensured.billing.stripeCustomerId || "";
+    try {
+      if (!customerId) {
+        customerId = await createStripeCustomer({
+          orgId: orgResolution.orgId,
+          email: billingEmail,
+          name: ensured.billing.orgDisplayName || orgResolution.orgId,
+          stripeSecretKey,
+          stripeApiBaseUrl,
+          fetchImpl
+        });
+        await billingStore.upsert(orgResolution.orgId, {
+          stripeCustomerId: customerId,
+          billingEmail
+        });
+      }
+
+      const checkout = await createCheckoutSession({
+        orgId: orgResolution.orgId,
+        planId,
+        interval,
+        priceId,
+        customerId,
+        billingEmail,
+        origin,
+        stripeSecretKey,
+        stripeApiBaseUrl,
+        successUrl: billingSuccessUrl,
+        cancelUrl: billingCancelUrl,
+        smsMeteredPriceId: resolveSmsMeteredPriceId(env),
+        fetchImpl,
+        now,
+        requestContext
+      });
+
+      await billingStore.upsert(orgResolution.orgId, {
+        planId,
+        billingStatus: "incomplete",
+        billingEmail,
+        stripeCustomerId: customerId,
+        seatLimit: resolvePlanCatalogEntry(planId).seatLimit,
+        smsIncludedMonthly: resolvePlanCatalogEntry(planId).smsIncludedMonthly
+      });
+
+      const latest = await billingStore.getByOrgId(orgResolution.orgId);
+      writeJson(response, 200, {
+        checkout,
+        billing: toPublicBillingSummary(
+          latest.billing,
+          evaluateEntitlement(latest.billing, { now })
+        )
+      });
+    } catch (error) {
+      writeJson(response, 502, {
+        error: sanitize(error?.message, 512) || "Billing checkout provider failed"
+      });
+    }
+  }
+
+  async function handleBillingPortal(request, response) {
+    if (request.method !== "POST") {
+      writeJson(response, 405, { error: "Method not allowed" });
+      return;
+    }
+
+    const auth = authenticate(request, tokenMap, sessionStore);
+    if (!auth.ok) {
+      writeJson(response, auth.status, { error: auth.error });
+      return;
+    }
+
+    const orgResolution = resolveRequestOrg(request, auth.principal.orgId);
+    if (!orgResolution.ok) {
+      writeJson(response, 403, { error: orgResolution.error });
+      return;
+    }
+
+    const ensured = await billingStore.getOrCreate(orgResolution.orgId);
+    if (!ensured.ok) {
+      writeJson(response, ensured.status || 503, {
+        error: ensured.error || "Billing store unavailable"
+      });
+      return;
+    }
+
+    const origin = typeof resolveRequestOrigin === "function"
+      ? resolveRequestOrigin(request)
+      : "http://localhost";
+
+    try {
+      const portal = await createPortalSession({
+        orgId: orgResolution.orgId,
+        customerId: ensured.billing.stripeCustomerId,
+        origin,
+        stripeSecretKey,
+        stripeApiBaseUrl,
+        returnUrl: billingSuccessUrl || `${String(origin).replace(/\/$/, "")}/billing/manage`,
+        fetchImpl,
+        now
+      });
+
+      writeJson(response, 200, { portal });
+    } catch (error) {
+      writeJson(response, 502, {
+        error: sanitize(error?.message, 512) || "Billing portal provider failed"
+      });
+    }
+  }
+
+  async function handleBillingSignup(request, response) {
+    if (request.method !== "POST") {
+      writeJson(response, 405, { error: "Method not allowed" });
+      return;
+    }
+
+    let payload;
+    try {
+      payload = await readJsonBody(request);
+    } catch (error) {
+      writeJson(response, 400, { error: error.message });
+      return;
+    }
+
+    const orgDisplayName = sanitize(payload?.orgName || payload?.orgDisplayName, 256) || "";
+    const billingEmail = sanitize(payload?.email, 320) || "";
+    const planId = sanitize(payload?.planId, 32)?.toLowerCase() || "starter";
+    const interval = sanitize(payload?.interval, 16)?.toLowerCase() || "month";
+
+    if (!orgDisplayName || !billingEmail) {
+      writeJson(response, 422, { error: "Signup requires orgName and email" });
+      return;
+    }
+    if (planId !== "starter" && planId !== "pro") {
+      writeJson(response, 422, { error: "Signup requires planId starter or pro" });
+      return;
+    }
+
+    const orgId = buildSignupOrgId(orgDisplayName);
+    const plan = resolvePlanCatalogEntry(planId);
+    const created = await billingStore.upsert(orgId, {
+      billingStatus: "incomplete",
+      planId,
+      orgDisplayName,
+      billingEmail,
+      seatLimit: plan.seatLimit,
+      smsIncludedMonthly: plan.smsIncludedMonthly
+    });
+    if (!created.ok) {
+      writeJson(response, created.status || 503, {
+        error: created.error || "Unable to create billing record"
+      });
+      return;
+    }
+
+    const access = await billingStore.issueSignupAccessCode(orgId);
+    if (!access.ok) {
+      writeJson(response, access.status || 503, {
+        error: access.error || "Unable to issue access code"
+      });
+      return;
+    }
+
+    const origin = typeof resolveRequestOrigin === "function"
+      ? resolveRequestOrigin(request)
+      : "http://localhost";
+    const priceId = resolveStripePriceId(planId, interval, env);
+
+    try {
+      let customerId = "";
+      if (String(stripeSecretKey || "").trim()) {
+        customerId = await createStripeCustomer({
+          orgId,
+          email: billingEmail,
+          name: orgDisplayName,
+          stripeSecretKey,
+          stripeApiBaseUrl,
+          fetchImpl
+        });
+        await billingStore.upsert(orgId, { stripeCustomerId: customerId });
+      }
+
+      const checkout = await createCheckoutSession({
+        orgId,
+        planId,
+        interval,
+        priceId: priceId || `price_sim_${planId}_${interval}`,
+        customerId,
+        billingEmail,
+        origin,
+        stripeSecretKey,
+        stripeApiBaseUrl,
+        successUrl: billingSuccessUrl,
+        cancelUrl: billingCancelUrl,
+        smsMeteredPriceId: resolveSmsMeteredPriceId(env),
+        fetchImpl,
+        now
+      });
+
+      writeJson(response, 200, {
+        orgId,
+        accessCode: access.accessCode,
+        checkout,
+        pricing: publicPricingPayload(),
+        note: "Save your access code — it is shown once. Complete Stripe Checkout to activate the plan."
+      });
+    } catch (error) {
+      writeJson(response, 502, {
+        error: sanitize(error?.message, 512) || "Signup checkout failed",
+        orgId,
+        accessCode: access.accessCode
+      });
+    }
+  }
+
+  function handlePublicPricing(request, response) {
+    if (request.method !== "GET") {
+      writeJson(response, 405, { error: "Method not allowed" });
+      return;
+    }
+    writeJson(response, 200, publicPricingPayload());
+  }
+
+  async function handleBillingWebhook(request, response) {
+    if (request.method !== "POST") {
+      writeJson(response, 405, { error: "Method not allowed" });
+      return;
+    }
+
+    let rawBody;
+    try {
+      rawBody = typeof readRawBody === "function"
+        ? await readRawBody(request)
+        : Buffer.from("");
+    } catch (error) {
+      writeJson(response, 400, { error: error.message || "Invalid webhook body" });
+      return;
+    }
+
+    const signatureHeader = sanitize(
+      request.headers?.["stripe-signature"] || request.headers?.["Stripe-Signature"],
+      1024
+    );
+
+    const secret = String(stripeWebhookSecret || "").trim();
+    if (secret) {
+      const verified = verifyStripeWebhookSignature({
+        rawBody,
+        signatureHeader,
+        secret,
+        now
+      });
+      if (!verified.ok) {
+        writeJson(response, 400, { error: verified.error || "Invalid Stripe signature" });
+        return;
+      }
+    } else if (String(process.env.NODE_ENV || "").toLowerCase() === "production") {
+      writeJson(response, 503, { error: "Stripe webhook secret is not configured" });
+      return;
+    }
+
+    let event;
+    try {
+      event = JSON.parse(Buffer.isBuffer(rawBody) ? rawBody.toString("utf8") : String(rawBody || ""));
+    } catch {
+      writeJson(response, 400, { error: "Webhook body must be valid JSON" });
+      return;
+    }
+
+    const eventId = sanitize(event?.id, 256) || "";
+    const eventType = sanitize(event?.type, 128) || "";
+    if (!eventId || !eventType) {
+      writeJson(response, 422, { error: "Webhook event id and type are required" });
+      return;
+    }
+
+    if (await billingStore.hasProcessedWebhookEvent(eventId)) {
+      writeJson(response, 200, { received: true, duplicate: true });
+      return;
+    }
+
+    try {
+      const result = await applyStripeBillingEvent(event, {
+        billingStore,
+        now,
+        env
+      });
+
+      if (result.orgId) {
+        await billingStore.markWebhookEventProcessed(result.orgId, eventId);
+      }
+
+      writeJson(response, 200, {
+        received: true,
+        handled: Boolean(result.handled),
+        orgId: result.orgId || ""
+      });
+    } catch (error) {
+      writeJson(response, 500, {
+        error: sanitize(error?.message, 512) || "Webhook handler failed"
+      });
+    }
+  }
+
+  /**
+   * Called after a successful SMS delivery. Increments usage and reports
+   * Stripe metered overage units when usage exceeds the included allotment.
+   */
+  async function recordSuccessfulSmsSend(orgId, { provider = "", quantity = 1 } = {}) {
+    const key = sanitize(orgId, 128) || "";
+    if (!key) {
+      return { ok: false, skipped: true, reason: "missing_org" };
+    }
+
+    // Count real Twilio and simulated (local) sends so allotment math works in tests.
+    if (provider && provider !== "twilio" && provider !== "simulated") {
+      return { ok: true, skipped: true, reason: "non_sms_provider" };
+    }
+
+    const incremented = await billingStore.incrementSmsUsage(key, { count: quantity });
+    if (!incremented.ok) {
+      return incremented;
+    }
+
+    const entitlement = evaluateEntitlement(incremented.billing, { now });
+    if (entitlement.smsOverageUnits <= 0) {
+      return {
+        ok: true,
+        billing: incremented.billing,
+        overageReported: false,
+        smsUsedPeriod: entitlement.smsUsedPeriod
+      };
+    }
+
+    // Report only the units that crossed the allotment on this increment.
+    const previousUsed = entitlement.smsUsedPeriod - Math.max(1, quantity);
+    const previousOverage = Math.max(0, previousUsed - entitlement.smsIncludedMonthly);
+    const newlyOverage = entitlement.smsOverageUnits - previousOverage;
+    if (newlyOverage <= 0) {
+      return {
+        ok: true,
+        billing: incremented.billing,
+        overageReported: false,
+        smsUsedPeriod: entitlement.smsUsedPeriod
+      };
+    }
+
+    try {
+      const report = await reportSmsOverage({
+        billing: incremented.billing,
+        quantity: newlyOverage,
+        stripeSecretKey,
+        stripeApiBaseUrl,
+        smsMeteredPriceId: resolveSmsMeteredPriceId(env),
+        fetchImpl,
+        now
+      });
+      return {
+        ok: true,
+        billing: incremented.billing,
+        overageReported: Boolean(report?.reported),
+        report,
+        smsUsedPeriod: entitlement.smsUsedPeriod
+      };
+    } catch (error) {
+      return {
+        ok: true,
+        billing: incremented.billing,
+        overageReported: false,
+        error: sanitize(error?.message, 512) || "overage_report_failed",
+        smsUsedPeriod: entitlement.smsUsedPeriod
+      };
+    }
+  }
+
+  return {
+    parseBillingRoute,
+    handleBillingRequest,
+    assertOrgEntitled,
+    recordSuccessfulSmsSend,
+    evaluateEntitlementForOrg: async (orgId) => {
+      const ensured = await billingStore.getOrCreate(orgId);
+      if (!ensured.ok) {
+        return { ok: false, ...ensured };
+      }
+      return {
+        ok: true,
+        billing: ensured.billing,
+        entitlement: evaluateEntitlement(ensured.billing, { now })
+      };
+    }
+  };
+}
+
+export function toPublicBillingSummary(billing, entitlement) {
+  const record = billing || {};
+  const gate = entitlement || evaluateEntitlement(record);
+  const plan = resolvePlanCatalogEntry(record.planId);
+  return {
+    orgId: record.orgId || "",
+    billingStatus: gate.billingStatus,
+    planId: plan.planId,
+    planDisplayName: plan.displayName,
+    seatLimit: gate.seatLimit,
+    smsIncludedMonthly: gate.smsIncludedMonthly,
+    smsUsedPeriod: gate.smsUsedPeriod,
+    smsOverageUnits: gate.smsOverageUnits,
+    overagePerSmsCents: SMS_OVERAGE_UNIT_AMOUNT_CENTS,
+    periodStart: record.periodStart || "",
+    periodEnd: record.periodEnd || "",
+    entitled: gate.entitled,
+    graceActive: gate.graceActive,
+    graceEndsAt: gate.graceEndsAt || "",
+    hasStripeCustomer: Boolean(record.stripeCustomerId),
+    hasSubscription: Boolean(record.stripeSubscriptionId),
+    orgDisplayName: record.orgDisplayName || "",
+    billingEmail: record.billingEmail || "",
+    updatedAt: record.updatedAt || ""
+  };
+}
+
+export async function createSaasCheckoutSession({
+  orgId,
+  planId,
+  interval = "month",
+  priceId,
+  customerId = "",
+  billingEmail = "",
+  origin,
+  stripeSecretKey = "",
+  stripeApiBaseUrl = "https://api.stripe.com/v1",
+  successUrl = "",
+  cancelUrl = "",
+  smsMeteredPriceId = "",
+  fetchImpl = globalThis.fetch,
+  now = () => new Date(),
+  automaticTax = true
+} = {}) {
+  const key = String(stripeSecretKey || "").trim();
+  if (!key) {
+    return createSimulatedSaasCheckoutSession({
+      orgId,
+      planId,
+      interval,
+      origin,
+      now
+    });
+  }
+
+  if (typeof fetchImpl !== "function") {
+    throw new Error("Fetch is unavailable for Stripe billing checkout");
+  }
+
+  const resolvedSuccessUrl = String(successUrl || "").trim()
+    || `${String(origin || "http://localhost").replace(/\/$/, "")}/billing/success?orgId=${encodeURIComponent(orgId)}`;
+  const resolvedCancelUrl = String(cancelUrl || "").trim()
+    || `${String(origin || "http://localhost").replace(/\/$/, "")}/billing/cancel?orgId=${encodeURIComponent(orgId)}`;
+
+  const body = new URLSearchParams();
+  body.set("mode", "subscription");
+  body.set("success_url", resolvedSuccessUrl);
+  body.set("cancel_url", resolvedCancelUrl);
+  body.set("client_reference_id", String(orgId || ""));
+  body.set("metadata[orgId]", String(orgId || ""));
+  body.set("metadata[purpose]", SAAS_PURPOSE);
+  body.set("metadata[planId]", String(planId || ""));
+  body.set("metadata[interval]", String(interval || "month"));
+  body.set("subscription_data[metadata][orgId]", String(orgId || ""));
+  body.set("subscription_data[metadata][purpose]", SAAS_PURPOSE);
+  body.set("subscription_data[metadata][planId]", String(planId || ""));
+  body.set("line_items[0][price]", String(priceId || ""));
+  body.set("line_items[0][quantity]", "1");
+
+  if (smsMeteredPriceId) {
+    body.set("line_items[1][price]", String(smsMeteredPriceId));
+  }
+
+  if (automaticTax) {
+    body.set("automatic_tax[enabled]", "true");
+  }
+
+  if (customerId) {
+    body.set("customer", String(customerId));
+  } else if (billingEmail) {
+    body.set("customer_email", String(billingEmail));
+  }
+
+  const response = await fetchImpl(`${String(stripeApiBaseUrl).replace(/\/$/, "")}/checkout/sessions`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${key}`,
+      "Content-Type": "application/x-www-form-urlencoded",
+      "Idempotency-Key": `saas_${orgId}_${planId}_${interval}`.slice(0, 64)
+    },
+    body
+  });
+
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(
+      sanitizeString(payload?.error?.message, 512) || `Stripe SaaS checkout failed (${response.status})`
+    );
+  }
+
+  const checkoutUrl = sanitizeString(payload?.url, 2_000);
+  const sessionId = sanitizeString(payload?.id, 256);
+  if (!checkoutUrl || !sessionId) {
+    throw new Error("Stripe SaaS checkout response missing session url");
+  }
+
+  return {
+    provider: "stripe",
+    mode: "subscription",
+    purpose: SAAS_PURPOSE,
+    sessionId,
+    checkoutUrl
+  };
+}
+
+export async function createBillingPortalSession({
+  orgId,
+  customerId,
+  origin,
+  stripeSecretKey = "",
+  stripeApiBaseUrl = "https://api.stripe.com/v1",
+  returnUrl = "",
+  fetchImpl = globalThis.fetch,
+  now = () => new Date()
+} = {}) {
+  const key = String(stripeSecretKey || "").trim();
+  if (!key) {
+    const base = String(origin || "http://localhost").replace(/\/$/, "");
+    return {
+      provider: "simulated",
+      portalUrl: `${base}/simulated-billing-portal?orgId=${encodeURIComponent(orgId || "")}&t=${now().getTime()}`
+    };
+  }
+
+  if (!customerId) {
+    throw new Error("A Stripe customer is required before opening the billing portal");
+  }
+
+  if (typeof fetchImpl !== "function") {
+    throw new Error("Fetch is unavailable for Stripe billing portal");
+  }
+
+  const resolvedReturnUrl = String(returnUrl || "").trim()
+    || `${String(origin || "http://localhost").replace(/\/$/, "")}/billing/manage`;
+
+  const body = new URLSearchParams();
+  body.set("customer", String(customerId));
+  body.set("return_url", resolvedReturnUrl);
+
+  const response = await fetchImpl(
+    `${String(stripeApiBaseUrl).replace(/\/$/, "")}/billing_portal/sessions`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${key}`,
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      body
+    }
+  );
+
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(
+      sanitizeString(payload?.error?.message, 512) || `Stripe portal failed (${response.status})`
+    );
+  }
+
+  const portalUrl = sanitizeString(payload?.url, 2_000);
+  if (!portalUrl) {
+    throw new Error("Stripe portal response missing url");
+  }
+
+  return {
+    provider: "stripe",
+    portalUrl
+  };
+}
+
+export async function reportSmsOverageUsage({
+  billing,
+  quantity = 1,
+  stripeSecretKey = "",
+  stripeApiBaseUrl = "https://api.stripe.com/v1",
+  smsMeteredPriceId = "",
+  fetchImpl = globalThis.fetch,
+  now = () => new Date()
+} = {}) {
+  const key = String(stripeSecretKey || "").trim();
+  const units = Math.max(0, Number(quantity) || 0);
+  if (!units) {
+    return { reported: false, reason: "no_units" };
+  }
+
+  if (!key) {
+    return {
+      reported: true,
+      provider: "simulated",
+      quantity: units,
+      unitAmountCents: SMS_OVERAGE_UNIT_AMOUNT_CENTS
+    };
+  }
+
+  if (typeof fetchImpl !== "function") {
+    throw new Error("Fetch is unavailable for SMS overage reporting");
+  }
+
+  const subscriptionItemId = sanitizeString(billing?.stripeSmsSubscriptionItemId, 256);
+  if (subscriptionItemId) {
+    const body = new URLSearchParams();
+    body.set("quantity", String(units));
+    body.set("timestamp", String(Math.floor(now().getTime() / 1000)));
+    body.set("action", "increment");
+
+    const response = await fetchImpl(
+      `${String(stripeApiBaseUrl).replace(/\/$/, "")}/subscription_items/${encodeURIComponent(subscriptionItemId)}/usage_records`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${key}`,
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        body
+      }
+    );
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(
+        sanitizeString(payload?.error?.message, 512) || `Stripe usage record failed (${response.status})`
+      );
+    }
+    return {
+      reported: true,
+      provider: "stripe",
+      mode: "metered_usage_record",
+      quantity: units,
+      usageRecordId: sanitizeString(payload?.id, 256)
+    };
+  }
+
+  const customerId = sanitizeString(billing?.stripeCustomerId, 256);
+  if (!customerId) {
+    return { reported: false, reason: "missing_customer" };
+  }
+
+  // Fallback: invoice item at $0.02 when metered subscription item is not attached yet.
+  const body = new URLSearchParams();
+  body.set("customer", customerId);
+  body.set("amount", String(units * SMS_OVERAGE_UNIT_AMOUNT_CENTS));
+  body.set("currency", "usd");
+  body.set("description", `Tradeflow SMS overage (${units} messages @ $0.02)`);
+  body.set("metadata[purpose]", "saas_sms_overage");
+  body.set("metadata[orgId]", sanitizeString(billing?.orgId, 128) || "");
+  if (smsMeteredPriceId) {
+    body.set("metadata[priceId]", smsMeteredPriceId);
+  }
+
+  const response = await fetchImpl(
+    `${String(stripeApiBaseUrl).replace(/\/$/, "")}/invoiceitems`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${key}`,
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      body
+    }
+  );
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(
+      sanitizeString(payload?.error?.message, 512) || `Stripe invoice item failed (${response.status})`
+    );
+  }
+
+  return {
+    reported: true,
+    provider: "stripe",
+    mode: "invoice_item",
+    quantity: units,
+    invoiceItemId: sanitizeString(payload?.id, 256)
+  };
+}
+
+export function verifyStripeWebhookSignature({
+  rawBody,
+  signatureHeader,
+  secret,
+  now = () => new Date(),
+  toleranceSeconds = 300
+} = {}) {
+  const header = String(signatureHeader || "");
+  const parts = Object.fromEntries(
+    header.split(",").map((piece) => {
+      const [k, ...rest] = piece.trim().split("=");
+      return [k, rest.join("=")];
+    }).filter(([k, v]) => k && v)
+  );
+
+  const timestamp = Number(parts.t);
+  const signatures = [parts.v1, parts.v0].filter(Boolean);
+  if (!Number.isFinite(timestamp) || signatures.length === 0) {
+    return { ok: false, error: "Malformed Stripe-Signature header" };
+  }
+
+  const ageSeconds = Math.abs(Math.floor(now().getTime() / 1000) - timestamp);
+  if (ageSeconds > toleranceSeconds) {
+    return { ok: false, error: "Stripe webhook timestamp outside tolerance" };
+  }
+
+  const payload = `${timestamp}.${Buffer.isBuffer(rawBody) ? rawBody.toString("utf8") : String(rawBody || "")}`;
+  const expected = createHmac("sha256", secret).update(payload, "utf8").digest("hex");
+
+  for (const candidate of signatures) {
+    const left = Buffer.from(expected, "utf8");
+    const right = Buffer.from(String(candidate), "utf8");
+    if (left.length === right.length && timingSafeEqual(left, right)) {
+      return { ok: true };
+    }
+  }
+
+  return { ok: false, error: "Stripe webhook signature mismatch" };
+}
+
+export async function applyStripeBillingEvent(event, { billingStore, now = () => new Date(), env = process.env } = {}) {
+  const type = sanitizeString(event?.type, 128) || "";
+  const object = event?.data?.object && typeof event.data.object === "object"
+    ? event.data.object
+    : {};
+
+  if (type.startsWith("customer.subscription.")) {
+    return applySubscriptionEvent(type, object, { billingStore, now, env });
+  }
+
+  if (type === "invoice.paid" || type === "invoice.payment_failed") {
+    return applyInvoiceEvent(type, object, { billingStore, now });
+  }
+
+  if (type === "checkout.session.completed") {
+    return applyCheckoutCompletedEvent(object, { billingStore, now, env });
+  }
+
+  return { handled: false, orgId: "" };
+}
+
+async function applySubscriptionEvent(type, subscription, { billingStore, now, env }) {
+  const orgId = await resolveOrgIdFromStripeObject(subscription, billingStore);
+  if (!orgId) {
+    return { handled: false, orgId: "" };
+  }
+
+  const status = mapStripeSubscriptionStatus(subscription.status);
+  const planId = resolvePlanIdFromSubscription(subscription, env);
+  const plan = resolvePlanCatalogEntry(planId);
+  const periodStart = unixToIso(subscription.current_period_start);
+  const periodEnd = unixToIso(subscription.current_period_end);
+  const smsItemId = findSmsSubscriptionItemId(subscription, env);
+
+  const patch = {
+    billingStatus: status,
+    planId: plan.planId,
+    stripeSubscriptionId: sanitizeString(subscription.id, 256) || "",
+    stripeCustomerId: sanitizeString(subscription.customer, 256) || "",
+    seatLimit: plan.seatLimit,
+    smsIncludedMonthly: plan.smsIncludedMonthly,
+    periodStart,
+    periodEnd,
+    ...(smsItemId ? { stripeSmsSubscriptionItemId: smsItemId } : {}),
+    ...(status === "past_due"
+      ? { pastDueSince: toIso(now()) }
+      : status === "active" || status === "trialing"
+        ? { pastDueSince: "" }
+        : {})
+  };
+
+  if (type === "customer.subscription.deleted") {
+    patch.billingStatus = "canceled";
+    patch.stripeSubscriptionId = sanitizeString(subscription.id, 256) || "";
+  }
+
+  // Reset SMS counters when a new billing period starts
+  const existing = await billingStore.getByOrgId(orgId);
+  if (existing.billing && periodStart && existing.billing.periodStart !== periodStart) {
+    patch.smsUsedPeriod = 0;
+  }
+
+  await billingStore.upsert(orgId, patch);
+  return { handled: true, orgId };
+}
+
+async function applyInvoiceEvent(type, invoice, { billingStore, now }) {
+  const orgId = await resolveOrgIdFromStripeObject(invoice, billingStore);
+  if (!orgId) {
+    return { handled: false, orgId: "" };
+  }
+
+  if (type === "invoice.paid") {
+    await billingStore.upsert(orgId, {
+      billingStatus: "active",
+      pastDueSince: "",
+      stripeCustomerId: sanitizeString(invoice.customer, 256) || undefined,
+      stripeSubscriptionId: sanitizeString(invoice.subscription, 256) || undefined
+    });
+    return { handled: true, orgId };
+  }
+
+  await billingStore.upsert(orgId, {
+    billingStatus: "past_due",
+    pastDueSince: toIso(now()),
+    stripeCustomerId: sanitizeString(invoice.customer, 256) || undefined,
+    stripeSubscriptionId: sanitizeString(invoice.subscription, 256) || undefined
+  });
+  return { handled: true, orgId };
+}
+
+async function applyCheckoutCompletedEvent(session, { billingStore, now, env }) {
+  const purpose = sanitizeString(session?.metadata?.purpose, 64);
+  if (purpose && purpose !== SAAS_PURPOSE) {
+    // Deposit (or other) Checkout — ignore for SaaS billing.
+    return { handled: false, orgId: "" };
+  }
+
+  const orgId = sanitizeString(session?.metadata?.orgId || session?.client_reference_id, 128) || "";
+  if (!orgId) {
+    return { handled: false, orgId: "" };
+  }
+
+  const planId = sanitizeString(session?.metadata?.planId, 32)?.toLowerCase() || "starter";
+  const plan = resolvePlanCatalogEntry(planId);
+
+  await billingStore.upsert(orgId, {
+    billingStatus: session?.mode === "subscription" ? "active" : "incomplete",
+    planId: plan.planId,
+    seatLimit: plan.seatLimit,
+    smsIncludedMonthly: plan.smsIncludedMonthly,
+    stripeCustomerId: sanitizeString(session.customer, 256) || "",
+    stripeSubscriptionId: sanitizeString(session.subscription, 256) || "",
+    pastDueSince: "",
+    billingEmail: sanitizeString(session.customer_details?.email || session.customer_email, 320) || ""
+  });
+
+  return { handled: true, orgId };
+}
+
+async function resolveOrgIdFromStripeObject(object, billingStore) {
+  const fromMeta = sanitizeString(object?.metadata?.orgId, 128);
+  if (fromMeta) {
+    return fromMeta;
+  }
+
+  const subscriptionId = sanitizeString(object?.subscription || object?.id, 256);
+  if (subscriptionId && String(object?.object || "") === "subscription") {
+    const bySub = await billingStore.findByStripeSubscriptionId(subscriptionId);
+    if (bySub.billing) {
+      return bySub.billing.orgId;
+    }
+  }
+
+  if (object?.subscription) {
+    const bySub = await billingStore.findByStripeSubscriptionId(object.subscription);
+    if (bySub.billing) {
+      return bySub.billing.orgId;
+    }
+  }
+
+  const customerId = sanitizeString(object?.customer, 256);
+  if (customerId) {
+    const byCustomer = await billingStore.findByStripeCustomerId(customerId);
+    if (byCustomer.billing) {
+      return byCustomer.billing.orgId;
+    }
+  }
+
+  return "";
+}
+
+function mapStripeSubscriptionStatus(status) {
+  switch (String(status || "").toLowerCase()) {
+    case "active":
+      return "active";
+    case "trialing":
+      return "trialing";
+    case "past_due":
+      return "past_due";
+    case "unpaid":
+      return "unpaid";
+    case "canceled":
+    case "cancelled":
+      return "canceled";
+    case "incomplete":
+    case "incomplete_expired":
+      return "incomplete";
+    default:
+      return "incomplete";
+  }
+}
+
+function resolvePlanIdFromSubscription(subscription, env) {
+  const fromMeta = sanitizeString(subscription?.metadata?.planId, 32)?.toLowerCase();
+  if (fromMeta && PLAN_IDS.includes(fromMeta)) {
+    return fromMeta;
+  }
+
+  const priceIds = [];
+  const items = Array.isArray(subscription?.items?.data) ? subscription.items.data : [];
+  for (const item of items) {
+    const priceId = sanitizeString(item?.price?.id || item?.plan?.id, 256);
+    if (priceId) {
+      priceIds.push(priceId);
+    }
+  }
+
+  const starterMonthly = resolveStripePriceId("starter", "month", env);
+  const starterAnnual = resolveStripePriceId("starter", "year", env);
+  const proMonthly = resolveStripePriceId("pro", "month", env);
+  const proAnnual = resolveStripePriceId("pro", "year", env);
+
+  if (priceIds.some((id) => id === proMonthly || id === proAnnual)) {
+    return "pro";
+  }
+  if (priceIds.some((id) => id === starterMonthly || id === starterAnnual)) {
+    return "starter";
+  }
+
+  return "starter";
+}
+
+function findSmsSubscriptionItemId(subscription, env) {
+  const meteredPriceId = resolveSmsMeteredPriceId(env);
+  if (!meteredPriceId) {
+    return "";
+  }
+  const items = Array.isArray(subscription?.items?.data) ? subscription.items.data : [];
+  for (const item of items) {
+    const priceId = sanitizeString(item?.price?.id, 256);
+    if (priceId === meteredPriceId) {
+      return sanitizeString(item?.id, 256) || "";
+    }
+  }
+  return "";
+}
+
+async function createStripeCustomer({
+  orgId,
+  email,
+  name,
+  stripeSecretKey,
+  stripeApiBaseUrl,
+  fetchImpl
+}) {
+  const body = new URLSearchParams();
+  if (email) {
+    body.set("email", email);
+  }
+  if (name) {
+    body.set("name", name);
+  }
+  body.set("metadata[orgId]", String(orgId || ""));
+  body.set("metadata[purpose]", SAAS_PURPOSE);
+
+  const response = await fetchImpl(`${String(stripeApiBaseUrl).replace(/\/$/, "")}/customers`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${stripeSecretKey}`,
+      "Content-Type": "application/x-www-form-urlencoded"
+    },
+    body
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(
+      sanitizeString(payload?.error?.message, 512) || `Stripe customer create failed (${response.status})`
+    );
+  }
+  const customerId = sanitizeString(payload?.id, 256);
+  if (!customerId) {
+    throw new Error("Stripe customer response missing id");
+  }
+  return customerId;
+}
+
+function createSimulatedSaasCheckoutSession({ orgId, planId, interval, origin, now }) {
+  const sessionId = `sim_saas_${sanitizeString(orgId, 64) || "org"}_${now().getTime()}`;
+  const base = String(origin || "http://localhost").replace(/\/$/, "");
+  return {
+    provider: "simulated",
+    mode: "subscription",
+    purpose: SAAS_PURPOSE,
+    sessionId,
+    checkoutUrl: `${base}/simulated-billing-checkout?session=${encodeURIComponent(sessionId)}&plan=${encodeURIComponent(planId || "")}&interval=${encodeURIComponent(interval || "month")}`
+  };
+}
+
+function buildSignupOrgId(orgDisplayName) {
+  const slug = String(orgDisplayName || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 24) || "shop";
+  return `org_${slug}_${randomBytes(4).toString("hex")}`;
+}
+
+function unixToIso(value) {
+  const seconds = Number(value);
+  if (!Number.isFinite(seconds) || seconds <= 0) {
+    return "";
+  }
+  return new Date(seconds * 1000).toISOString();
+}
+
+function toIso(value) {
+  const date = value instanceof Date ? value : new Date(value);
+  if (!Number.isFinite(date.getTime())) {
+    return new Date().toISOString();
+  }
+  return date.toISOString();
+}

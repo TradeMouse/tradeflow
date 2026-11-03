@@ -54,7 +54,9 @@ export function createJobSendRouteSupport({
   smsConsentPageBaseUrl,
   persistenceStrictMode = false,
   tokenMap,
-  sessionStore
+  sessionStore,
+  assertOrgEntitled = null,
+  recordSuccessfulSmsSend = null
 } = {}) {
   function parseJobSendRoute(pathname) {
     const match = /^\/api\/jobs\/([^/]+)\/send$/.exec(pathname);
@@ -83,6 +85,14 @@ export function createJobSendRouteSupport({
     if (request.method !== "POST") {
       writeJson(response, 405, { error: "Method not allowed" });
       return;
+    }
+
+    if (typeof assertOrgEntitled === "function") {
+      const entitlement = await assertOrgEntitled(request, { feature: "send" });
+      if (!entitlement.ok) {
+        writeJson(response, entitlement.status || 402, entitlement.body || { error: "Billing entitlement denied" });
+        return;
+      }
     }
 
     let payload;
@@ -277,6 +287,21 @@ export function createJobSendRouteSupport({
         attemptedAt: now,
         statusOverride: plan.requiresSmsConsent ? "pending_consent" : ""
       }));
+
+      if (
+        typeof recordSuccessfulSmsSend === "function"
+        && providerResult?.ok
+        && String(plan.channel || "").toLowerCase() === "sms"
+      ) {
+        try {
+          await recordSuccessfulSmsSend(orgResolution.orgId, {
+            provider: providerResult?.provider || "",
+            quantity: 1
+          });
+        } catch {
+          // Metering must not fail the customer-facing send.
+        }
+      }
     }
     const attemptStatus = summarizeDeliveryRequestStatus(targetResults);
     const providerStatusCode = summarizeDeliveryResponseStatusCode(targetResults, attemptStatus);
