@@ -105,14 +105,29 @@ export function BackendConfigSessionSection({
   );
 }
 
+/** True when org is not on an active/trialing Starter or Pro subscription. */
+export function shouldOfferUpgradeCheckout(billing) {
+  if (!billing || typeof billing !== "object") {
+    return false;
+  }
+  const planId = String(billing.planId || "").trim().toLowerCase();
+  const status = String(billing.billingStatus || "").trim().toLowerCase();
+  const paidPlan = planId === "starter" || planId === "pro";
+  return !(paidPlan && (status === "active" || status === "trialing"));
+}
+
 export function BackendConfigBillingSection({
   billing,
   billingLoading,
   billingError,
   portalLoading,
+  checkoutLoading = false,
+  checkoutPlanId = "",
   canManageBilling,
+  canStartCheckout = false,
   onRefreshBilling,
-  onManageBillingPress
+  onManageBillingPress,
+  onUpgradePress = null
 }) {
   const statusLabel = billing?.billingStatus
     ? String(billing.billingStatus).replace(/_/g, " ")
@@ -122,6 +137,13 @@ export function BackendConfigBillingSection({
   const smsLine = billing
     ? `${Number(billing.smsUsedPeriod) || 0} / ${Number(billing.smsIncludedMonthly) || 0} SMS this period`
     : "";
+  const showUpgrade = shouldOfferUpgradeCheckout(billing);
+  const hasStripeCustomer = Boolean(billing?.hasStripeCustomer || billing?.stripeCustomerId);
+  const showManageBilling = Boolean(
+    canManageBilling && (!showUpgrade || hasStripeCustomer)
+  );
+  const upgradeBusy = Boolean(checkoutLoading);
+  const activeCheckoutPlan = String(checkoutPlanId || "").trim().toLowerCase();
 
   return (
     <View style={styles.sectionCard}>
@@ -157,6 +179,52 @@ export function BackendConfigBillingSection({
 
       {billingError ? <Banner tone="warning">{billingError}</Banner> : null}
 
+      {showUpgrade ? (
+        <>
+          <Pressable
+            disabled={!canStartCheckout || upgradeBusy}
+            onPress={() => {
+              if (typeof onUpgradePress === "function") {
+                onUpgradePress("starter");
+              }
+            }}
+            style={({ pressed }) => [
+              styles.primaryButton,
+              (!canStartCheckout || upgradeBusy) && styles.buttonDisabled,
+              pressed && styles.buttonPressed
+            ]}
+          >
+            <Text style={styles.primaryButtonText}>
+              {upgradeBusy && activeCheckoutPlan === "starter"
+                ? "Opening checkout…"
+                : "Upgrade to Starter"}
+            </Text>
+          </Pressable>
+          <Pressable
+            disabled={!canStartCheckout || upgradeBusy}
+            onPress={() => {
+              if (typeof onUpgradePress === "function") {
+                onUpgradePress("pro");
+              }
+            }}
+            style={({ pressed }) => [
+              styles.secondaryButton,
+              (!canStartCheckout || upgradeBusy) && styles.buttonDisabled,
+              pressed && styles.buttonPressed
+            ]}
+          >
+            <Text style={styles.secondaryButtonText}>
+              {upgradeBusy && activeCheckoutPlan === "pro"
+                ? "Opening checkout…"
+                : "Upgrade to Pro"}
+            </Text>
+          </Pressable>
+          <Text style={styles.note}>
+            Upgrade opens Stripe Checkout in your browser for this organization.
+          </Text>
+        </>
+      ) : null}
+
       <View style={styles.sessionRow}>
         <Pressable
           disabled={billingLoading}
@@ -169,23 +237,27 @@ export function BackendConfigBillingSection({
         >
           <Text style={styles.sessionActionText}>{billingLoading ? "Refreshing…" : "Refresh"}</Text>
         </Pressable>
-        <Pressable
-          disabled={!canManageBilling || portalLoading}
-          onPress={onManageBillingPress}
-          style={({ pressed }) => [
-            styles.tertiaryButton,
-            (!canManageBilling || portalLoading) && styles.buttonDisabled,
-            pressed && styles.buttonPressed
-          ]}
-        >
-          <Text style={styles.tertiaryButtonText}>
-            {portalLoading ? "Opening…" : "Manage billing"}
-          </Text>
-        </Pressable>
+        {showManageBilling ? (
+          <Pressable
+            disabled={!canManageBilling || portalLoading || upgradeBusy}
+            onPress={onManageBillingPress}
+            style={({ pressed }) => [
+              styles.sessionAction,
+              (!canManageBilling || portalLoading || upgradeBusy) && styles.buttonDisabled,
+              pressed && styles.buttonPressed
+            ]}
+          >
+            <Text style={styles.sessionActionText}>
+              {portalLoading ? "Opening…" : "Manage billing"}
+            </Text>
+          </Pressable>
+        ) : null}
       </View>
-      <Text style={styles.note}>
-        Manage billing opens the Stripe Customer Portal in your browser.
-      </Text>
+      {showManageBilling ? (
+        <Text style={styles.note}>
+          Manage billing opens the Stripe Customer Portal in your browser.
+        </Text>
+      ) : null}
     </View>
   );
 }

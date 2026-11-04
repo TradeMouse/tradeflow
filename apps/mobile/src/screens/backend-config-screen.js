@@ -91,7 +91,8 @@ export function BackendConfigScreen({
   onSignOut,
   onClearWorkspace,
   onFetchBilling = null,
-  onOpenBillingPortal = null
+  onOpenBillingPortal = null,
+  onCreateBillingCheckout = null
 }) {
   const [deploymentProfile, setDeploymentProfile] = useState(
     normalizeDeploymentProfile(initialConfig?.deploymentProfile)
@@ -121,6 +122,8 @@ export function BackendConfigScreen({
   const [billingLoading, setBillingLoading] = useState(false);
   const [billingError, setBillingError] = useState("");
   const [portalLoading, setPortalLoading] = useState(false);
+  const [checkoutLoading, setCheckoutLoading] = useState(false);
+  const [checkoutPlanId, setCheckoutPlanId] = useState("");
   const isAdvancedMode = settingsMode === "advanced";
 
   const activeBaseUrl = deploymentProfile === DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM
@@ -272,6 +275,41 @@ export function BackendConfigScreen({
       setBillingError(sanitizeString(error?.message, "Couldn't open billing portal.") || "Couldn't open billing portal.");
     } finally {
       setPortalLoading(false);
+    }
+  }
+
+  async function handleUpgradePress(planId) {
+    if (typeof onCreateBillingCheckout !== "function") {
+      setBillingError("Checkout is unavailable until the app is connected.");
+      return;
+    }
+    const targetPlan = sanitizeString(planId, "starter")?.toLowerCase() || "starter";
+    setCheckoutLoading(true);
+    setCheckoutPlanId(targetPlan);
+    setBillingError("");
+    try {
+      const payload = await onCreateBillingCheckout({
+        planId: targetPlan,
+        interval: "month"
+      });
+      const checkoutUrl = sanitizeString(
+        payload?.checkout?.checkoutUrl || payload?.checkoutUrl,
+        ""
+      );
+      if (!checkoutUrl) {
+        throw new Error("Checkout did not return a URL.");
+      }
+      if (payload?.billing) {
+        setBilling(payload.billing);
+      }
+      await Linking.openURL(checkoutUrl);
+    } catch (error) {
+      setBillingError(
+        sanitizeString(error?.message, "Couldn't start checkout.") || "Couldn't start checkout."
+      );
+    } finally {
+      setCheckoutLoading(false);
+      setCheckoutPlanId("");
     }
   }
 
@@ -593,9 +631,13 @@ export function BackendConfigScreen({
           billingLoading={billingLoading}
           billingError={billingError}
           portalLoading={portalLoading}
+          checkoutLoading={checkoutLoading}
+          checkoutPlanId={checkoutPlanId}
           canManageBilling={typeof onOpenBillingPortal === "function" && (hasSession || Boolean(authToken))}
+          canStartCheckout={typeof onCreateBillingCheckout === "function" && (hasSession || Boolean(authToken))}
           onRefreshBilling={refreshBilling}
           onManageBillingPress={handleManageBilling}
+          onUpgradePress={handleUpgradePress}
         />
 
         <BackendConfigPricingSection

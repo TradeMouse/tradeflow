@@ -339,9 +339,24 @@ export function createBillingRouteSupport({
       : "http://localhost";
 
     try {
+      let customerId = ensured.billing.stripeCustomerId || "";
+      if (!customerId && String(stripeSecretKey || "").trim()) {
+        customerId = await createStripeCustomer({
+          orgId: orgResolution.orgId,
+          email: ensured.billing.billingEmail || "",
+          name: ensured.billing.orgDisplayName || orgResolution.orgId,
+          stripeSecretKey,
+          stripeApiBaseUrl,
+          fetchImpl
+        });
+        await billingStore.upsert(orgResolution.orgId, {
+          stripeCustomerId: customerId
+        });
+      }
+
       const portal = await createPortalSession({
         orgId: orgResolution.orgId,
-        customerId: ensured.billing.stripeCustomerId,
+        customerId,
         origin,
         stripeSecretKey,
         stripeApiBaseUrl,
