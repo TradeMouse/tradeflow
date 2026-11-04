@@ -784,12 +784,19 @@ export function toPublicBillingSummary(billing, entitlement) {
   const record = billing || {};
   const gate = entitlement || evaluateEntitlement(record);
   const plan = resolvePlanCatalogEntry(record.planId);
+  const occupiedSeats = Array.isArray(record.members)
+    ? record.members.filter((member) => {
+      const status = String(member?.status || "active").toLowerCase();
+      return status === "active" || status === "invited";
+    }).length
+    : (record.accessCodeHash || record.signupUserId ? 1 : 0);
   return {
     orgId: record.orgId || "",
     billingStatus: gate.billingStatus,
     planId: plan.planId,
     planDisplayName: plan.displayName,
     seatLimit: gate.seatLimit,
+    seatUsed: occupiedSeats,
     smsIncludedMonthly: gate.smsIncludedMonthly,
     smsUsedPeriod: gate.smsUsedPeriod,
     smsOverageUnits: gate.smsOverageUnits,

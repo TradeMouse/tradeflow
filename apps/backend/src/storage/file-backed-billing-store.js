@@ -208,10 +208,34 @@ export class FileBackedBillingStore {
       return { ok: false, status: 422, error: "Org id is required" };
     }
 
+    const ownerUserId = sanitizeString(userId, 128) || "user-owner";
     const accessCode = `tf_${randomBytes(18).toString("base64url")}`;
+    const accessCodeHash = hashAccessCode(accessCode);
+    const current = this.#records.get(key);
+    const members = ensureOwnerMemberList(current?.members, {
+      orgId: key,
+      signupUserId: ownerUserId,
+      accessCodeHash,
+      orgDisplayName: current?.orgDisplayName || "",
+      now: this.#now
+    }).map((member) => {
+      if (member.role === "owner" || member.userId === ownerUserId) {
+        return {
+          ...member,
+          userId: ownerUserId,
+          role: "owner",
+          status: member.status === "revoked" ? "active" : (member.status || "active"),
+          accessCodeHash,
+          revokedAt: ""
+        };
+      }
+      return member;
+    });
+
     const result = await this.upsert(key, {
-      accessCodeHash: hashAccessCode(accessCode),
-      signupUserId: sanitizeString(userId, 128) || "user-owner"
+      accessCodeHash,
+      signupUserId: ownerUserId,
+      members
     });
 
     if (!result.ok) {
@@ -225,6 +249,302 @@ export class FileBackedBillingStore {
       billing: result.billing,
       persistence: result.persistence
     };
+  }
+
+  async listMembers(orgId) {
+    await this.#ensureLoaded();
+    const key = sanitizeString(orgId, 128) || "";
+    if (!key) {
+      return { ok: false, status: 422, error: "Org id is required" };
+    }
+
+    const ensured = await this.getOrCreate(key);
+    if (!ensured.ok) {
+      return ensured;
+    }
+
+    const members = ensureOwnerMemberList(ensured.billing.members, {
+      orgId: key,
+      signupUserId: ensured.billing.signupUserId || "user-owner",
+      accessCodeHash: ensured.billing.accessCodeHash || "",
+      orgDisplayName: ensured.billing.orgDisplayName || "",
+      now: this.#now
+    });
+
+    if (!Array.isArray(ensured.billing.members) || ensured.billing.members.length === 0) {
+      const synced = await this.upsert(key, { members });
+      if (!synced.ok) {
+        return synced;
+      }
+      return {
+        ok: true,
+        status: 200,
+        members: members.map(toPublicMember),
+        seatLimit: Number(synced.billing.seatLimit) || 0,
+        seatUsed: countOccupiedSeats(members),
+        billing: synced.billing,
+        persistence: synced.persistence
+      };
+    }
+
+    return {
+      ok: true,
+      status: 200,
+      members: members.map(toPublicMember),
+      seatLimit: Number(ensured.billing.seatLimit) || 0,
+      seatUsed: countOccupiedSeats(members),
+      billing: ensured.billing,
+      persistence: ensured.persistence
+    };
+  }
+
+  async inviteMember(orgId, {
+    displayName = "",
+    createdByUserId = "",
+    role = "member"
+  } = {}) {
+    await this.#ensureLoaded();
+    const key = sanitizeString(orgId, 128) || "";
+    if (!key) {
+      return { ok: false, status: 422, error: "Org id is required" };
+    }
+
+    const ensured = await this.getOrCreate(key);
+    if (!ensured.ok) {
+      return ensured;
+    }
+
+    const members = ensureOwnerMemberList(ensured.billing.members, {
+      orgId: key,
+      signupUserId: ensured.billing.signupUserId || "user-owner",
+      accessCodeHash: ensured.billing.accessCodeHash || "",
+      orgDisplayName: ensured.billing.orgDisplayName || "",
+      now: this.#now
+    });
+
+    const seatLimit = Number(ensured.billing.seatLimit) || 0;
+    const seatUsed = countOccupiedSeats(members);
+    if (seatLimit > 0 && seatUsed >= seatLimit) {
+      return {
+        ok: false,
+        status: 402,
+        error: "Seat limit reached for this plan",
+        code: "seat_limit_reached",
+        seatLimit,
+        seatUsed
+      };
+    }
+
+    const inviteRole = sanitizeString(role, 32)?.toLowerCase() === "owner" ? "owner" : "member";
+    const memberId = `mem_${randomBytes(9).toString("hex")}`;
+    const userId = `user-${memberId}`;
+    const accessCode = `tf_${randomBytes(18).toString("base64url")}`;
+    const timestamp = toIso(this.#now());
+    const member = normalizeMemberRecord({
+      memberId,
+      userId,
+      displayName: sanitizeString(displayName, 128) || "Teammate",
+      role: inviteRole,
+      status: "invited",
+      accessCodeHash: hashAccessCode(accessCode),
+      invitedAt: timestamp,
+      joinedAt: "",
+      revokedAt: "",
+      createdByUserId: sanitizeString(createdByUserId, 128) || ""
+    }, { now: this.#now });
+
+    const nextMembers = [...members, member];
+    const result = await this.upsert(key, { members: nextMembers });
+    if (!result.ok) {
+      return result;
+    }
+
+    return {
+      ok: true,
+      status: 200,
+      accessCode,
+      member: toPublicMember(member),
+      members: nextMembers.map(toPublicMember),
+      seatLimit,
+      seatUsed: countOccupiedSeats(nextMembers),
+      billing: result.billing,
+      persistence: result.persistence
+    };
+  }
+
+  async revokeMember(orgId, memberId, { actorUserId = "" } = {}) {
+    await this.#ensureLoaded();
+    const key = sanitizeString(orgId, 128) || "";
+    const targetId = sanitizeString(memberId, 128) || "";
+    if (!key || !targetId) {
+      return { ok: false, status: 422, error: "Org id and member id are required" };
+    }
+
+    const ensured = await this.getOrCreate(key);
+    if (!ensured.ok) {
+      return ensured;
+    }
+
+    const members = ensureOwnerMemberList(ensured.billing.members, {
+      orgId: key,
+      signupUserId: ensured.billing.signupUserId || "user-owner",
+      accessCodeHash: ensured.billing.accessCodeHash || "",
+      orgDisplayName: ensured.billing.orgDisplayName || "",
+      now: this.#now
+    });
+
+    const index = members.findIndex((member) => member.memberId === targetId || member.userId === targetId);
+    if (index < 0) {
+      return { ok: false, status: 404, error: "Member not found" };
+    }
+
+    const target = members[index];
+    if (target.status === "revoked") {
+      return {
+        ok: true,
+        status: 200,
+        alreadyRevoked: true,
+        member: toPublicMember(target),
+        members: members.map(toPublicMember),
+        seatLimit: Number(ensured.billing.seatLimit) || 0,
+        seatUsed: countOccupiedSeats(members),
+        billing: ensured.billing,
+        persistence: ensured.persistence
+      };
+    }
+
+    const activeOwners = members.filter((member) => member.role === "owner" && member.status !== "revoked");
+    if (target.role === "owner" && activeOwners.length <= 1) {
+      return {
+        ok: false,
+        status: 422,
+        error: "Cannot remove the last owner from this workspace",
+        code: "last_owner"
+      };
+    }
+
+    const actor = sanitizeString(actorUserId, 128) || "";
+    if (actor && target.userId === actor && target.role === "owner" && activeOwners.length <= 1) {
+      return {
+        ok: false,
+        status: 422,
+        error: "Cannot remove the last owner from this workspace",
+        code: "last_owner"
+      };
+    }
+
+    const timestamp = toIso(this.#now());
+    const revoked = {
+      ...target,
+      status: "revoked",
+      accessCodeHash: "",
+      revokedAt: timestamp
+    };
+    const nextMembers = members.slice();
+    nextMembers[index] = revoked;
+
+    const patch = { members: nextMembers };
+    // Rotating the legacy owner bootstrap hash when the owner seat is revoked keeps
+    // the shared org access code from minting sessions for a removed principal.
+    if (target.userId === (ensured.billing.signupUserId || "user-owner") || target.role === "owner") {
+      if (ensured.billing.accessCodeHash && target.accessCodeHash === ensured.billing.accessCodeHash) {
+        patch.accessCodeHash = "";
+      }
+    }
+
+    const result = await this.upsert(key, patch);
+    if (!result.ok) {
+      return result;
+    }
+
+    return {
+      ok: true,
+      status: 200,
+      member: toPublicMember(revoked),
+      members: nextMembers.map(toPublicMember),
+      revokedPrincipal: {
+        orgId: key,
+        userId: target.userId
+      },
+      seatLimit: Number(result.billing.seatLimit) || 0,
+      seatUsed: countOccupiedSeats(nextMembers),
+      billing: result.billing,
+      persistence: result.persistence
+    };
+  }
+
+  async recordAccessCodeSignIn(accessCode) {
+    await this.#ensureLoaded();
+    const code = sanitizeString(accessCode, 256) || "";
+    if (!code) {
+      return { ok: false, status: 422, error: "Access code is required" };
+    }
+
+    const hash = hashAccessCode(code);
+    for (const [orgId, record] of this.#records.entries()) {
+      const members = ensureOwnerMemberList(record.members, {
+        orgId,
+        signupUserId: record.signupUserId || "user-owner",
+        accessCodeHash: record.accessCodeHash || "",
+        orgDisplayName: record.orgDisplayName || "",
+        now: this.#now
+      });
+      const index = members.findIndex((member) => member.accessCodeHash === hash && member.status !== "revoked");
+      if (index < 0) {
+        continue;
+      }
+
+      const member = members[index];
+      if (member.status === "active" && member.joinedAt) {
+        return {
+          ok: true,
+          status: 200,
+          alreadyJoined: true,
+          member: toPublicMember(member),
+          billing: clone(record)
+        };
+      }
+
+      const nextMembers = members.slice();
+      nextMembers[index] = {
+        ...member,
+        status: "active",
+        joinedAt: member.joinedAt || toIso(this.#now())
+      };
+      const result = await this.upsert(orgId, { members: nextMembers });
+      if (!result.ok) {
+        return result;
+      }
+      return {
+        ok: true,
+        status: 200,
+        member: toPublicMember(nextMembers[index]),
+        billing: result.billing,
+        persistence: result.persistence
+      };
+    }
+
+    return { ok: false, status: 404, error: "Access code not found" };
+  }
+
+  findMemberForPrincipal(orgId, userId) {
+    const key = sanitizeString(orgId, 128) || "";
+    const uid = sanitizeString(userId, 128) || "";
+    if (!key || !uid) {
+      return null;
+    }
+    const record = this.#records.get(key);
+    if (!record) {
+      return null;
+    }
+    const members = ensureOwnerMemberList(record.members, {
+      orgId: key,
+      signupUserId: record.signupUserId || "user-owner",
+      accessCodeHash: record.accessCodeHash || "",
+      orgDisplayName: record.orgDisplayName || "",
+      now: this.#now
+    });
+    return members.find((member) => member.userId === uid && member.status !== "revoked") || null;
   }
 
   async incrementSmsUsage(orgId, { count = 1 } = {}) {
@@ -380,7 +700,27 @@ export class FileBackedBillingStore {
     const index = new Map();
     const principals = new Map();
     for (const record of this.#records.values()) {
-      if (record.accessCodeHash) {
+      const members = ensureOwnerMemberList(record.members, {
+        orgId: record.orgId,
+        signupUserId: record.signupUserId || "user-owner",
+        accessCodeHash: record.accessCodeHash || "",
+        orgDisplayName: record.orgDisplayName || "",
+        now: this.#now
+      });
+
+      for (const member of members) {
+        if (!member.accessCodeHash || member.status === "revoked") {
+          continue;
+        }
+        index.set(member.accessCodeHash, record.orgId);
+        principals.set(member.accessCodeHash, {
+          orgId: record.orgId,
+          userId: member.userId
+        });
+      }
+
+      // Legacy single-hash field remains valid for owner bootstrap / PR #88 reissue.
+      if (record.accessCodeHash && !principals.has(record.accessCodeHash)) {
         index.set(record.accessCodeHash, record.orgId);
         principals.set(record.accessCodeHash, {
           orgId: record.orgId,
@@ -449,6 +789,9 @@ export function normalizeBillingRecord(orgId, raw = {}, { now = () => new Date()
     orgDisplayName: sanitizeString(raw?.orgDisplayName, 256) || "",
     accessCodeHash: sanitizeString(raw?.accessCodeHash, 128) || "",
     signupUserId: sanitizeString(raw?.signupUserId, 128) || "",
+    members: Array.isArray(raw?.members)
+      ? raw.members.map((entry) => normalizeMemberRecord(entry, { now })).filter(Boolean)
+      : [],
     processedWebhookEventIds: Array.isArray(raw?.processedWebhookEventIds)
       ? raw.processedWebhookEventIds.map((id) => sanitizeString(id, 256)).filter(Boolean).slice(-100)
       : [],
@@ -456,6 +799,95 @@ export function normalizeBillingRecord(orgId, raw = {}, { now = () => new Date()
     createdAt: sanitizeString(raw?.createdAt, 64) || timestamp,
     updatedAt: timestamp
   };
+}
+
+export function normalizeMemberRecord(raw = {}, { now = () => new Date() } = {}) {
+  const memberId = sanitizeString(raw?.memberId, 128) || "";
+  const userId = sanitizeString(raw?.userId, 128) || "";
+  if (!memberId || !userId) {
+    return null;
+  }
+
+  const role = sanitizeString(raw?.role, 32)?.toLowerCase() === "owner" ? "owner" : "member";
+  const statusRaw = sanitizeString(raw?.status, 32)?.toLowerCase() || "active";
+  const status = statusRaw === "invited" || statusRaw === "revoked" ? statusRaw : "active";
+  const timestamp = toIso(now());
+
+  return {
+    memberId,
+    userId,
+    displayName: sanitizeString(raw?.displayName, 128) || "",
+    role,
+    status,
+    accessCodeHash: sanitizeString(raw?.accessCodeHash, 128) || "",
+    invitedAt: sanitizeString(raw?.invitedAt, 64) || timestamp,
+    joinedAt: sanitizeString(raw?.joinedAt, 64) || "",
+    revokedAt: sanitizeString(raw?.revokedAt, 64) || "",
+    createdByUserId: sanitizeString(raw?.createdByUserId, 128) || ""
+  };
+}
+
+export function toPublicMember(member) {
+  if (!member) {
+    return null;
+  }
+  return {
+    memberId: member.memberId || "",
+    userId: member.userId || "",
+    displayName: member.displayName || "",
+    role: member.role || "member",
+    status: member.status || "active",
+    invitedAt: member.invitedAt || "",
+    joinedAt: member.joinedAt || "",
+    revokedAt: member.revokedAt || "",
+    createdByUserId: member.createdByUserId || "",
+    hasAccessCode: Boolean(member.accessCodeHash)
+  };
+}
+
+export function countOccupiedSeats(members = []) {
+  return (Array.isArray(members) ? members : []).filter((member) => {
+    const status = member?.status || "active";
+    return status === "active" || status === "invited";
+  }).length;
+}
+
+export function ensureOwnerMemberList(members, {
+  orgId,
+  signupUserId = "user-owner",
+  accessCodeHash = "",
+  orgDisplayName = "",
+  now = () => new Date()
+} = {}) {
+  const list = Array.isArray(members)
+    ? members.map((entry) => normalizeMemberRecord(entry, { now })).filter(Boolean)
+    : [];
+  const ownerUserId = sanitizeString(signupUserId, 128) || "user-owner";
+  const existingOwner = list.find((member) => member.role === "owner" || member.userId === ownerUserId);
+  if (existingOwner) {
+    if (accessCodeHash && !existingOwner.accessCodeHash && existingOwner.status !== "revoked") {
+      existingOwner.accessCodeHash = accessCodeHash;
+    }
+    return list;
+  }
+
+  const ownerMemberId = `mem_owner_${sanitizeString(orgId, 64) || "org"}`.slice(0, 128);
+  list.unshift(normalizeMemberRecord({
+    memberId: ownerMemberId,
+    userId: ownerUserId,
+    displayName: sanitizeString(orgDisplayName, 128) || "Owner",
+    role: "owner",
+    status: "active",
+    accessCodeHash: sanitizeString(accessCodeHash, 128) || "",
+    invitedAt: toIso(now()),
+    joinedAt: toIso(now()),
+    createdByUserId: "system"
+  }, { now }));
+  return list;
+}
+
+export function memberCanManageTeam(member) {
+  return Boolean(member && member.role === "owner" && member.status !== "revoked");
 }
 
 export function hashAccessCode(accessCode) {

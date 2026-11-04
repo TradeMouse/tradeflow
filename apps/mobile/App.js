@@ -859,6 +859,27 @@ export default function App() {
     return client.getBilling();
   }, [client]);
 
+  const handleFetchMembers = useCallback(async () => {
+    if (!client) {
+      throw new Error("Connect the app before loading teammates.");
+    }
+    return client.listMembers();
+  }, [client]);
+
+  const handleInviteMember = useCallback(async ({ displayName } = {}) => {
+    if (!client) {
+      throw new Error("Connect the app before inviting teammates.");
+    }
+    return client.inviteMember({ displayName });
+  }, [client]);
+
+  const handleRevokeMember = useCallback(async (memberId) => {
+    if (!client) {
+      throw new Error("Connect the app before removing teammates.");
+    }
+    return client.revokeMember(memberId);
+  }, [client]);
+
   const handleOpenBillingPortal = useCallback(async () => {
     if (!client) {
       throw new Error("Connect the app before opening billing.");
@@ -1109,6 +1130,9 @@ export default function App() {
         onFetchBilling={handleFetchBilling}
         onOpenBillingPortal={handleOpenBillingPortal}
         onCreateBillingCheckout={handleCreateBillingCheckout}
+        onFetchMembers={handleFetchMembers}
+        onInviteMember={handleInviteMember}
+        onRevokeMember={handleRevokeMember}
         onSave={handleSaveConfig}
         saving={savingConfig || clearingWorkspace}
         clearingWorkspace={clearingWorkspace}

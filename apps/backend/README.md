@@ -86,6 +86,13 @@ Operator client onboarding (comp / free pilots):
 - `GET /onboard` — small operator UI for the same flow (enter the admin token in the form).
 - `GET /join?accessCode=…` — shareable client page that shows the code and Join Workspace steps.
 - Mobile redeems via App Setup → paste code or invite link → **Join Workspace** (session sign-in; same path as self-serve signup codes).
+
+Self-serve team members (client-managed, no operator token):
+
+- `GET /api/members` — list active/invited members + seat usage for the authenticated org.
+- `POST /api/members` — owner invites a teammate; returns a one-time `tf_…` access code + `/join?accessCode=…` link (same redeem path as onboard/signup). Soft-gated by plan `seatLimit`.
+- `DELETE /api/members/:memberId` — owner revokes a member (invalidates their invite hash and live session). Cannot remove the last owner.
+- Mobile: App Setup → **Team** section after Join Workspace.
 - Paying self-serve remains `POST /api/billing/signup` + `/signup` (Stripe Checkout).
 
 Send endpoint notes:

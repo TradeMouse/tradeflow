@@ -16,6 +16,7 @@ import {
   normalizeDepositMetadata
 } from "./routes/job-deposit.js";
 import { createBillingRouteSupport } from "./routes/billing.js";
+import { createMembersRouteSupport } from "./routes/members.js";
 import { createAuthSessionRouteSupport } from "./routes/auth-session.js";
 import { createPublicCustomerSignOffSupport } from "./routes/public-customer-signoff.js";
 import { createPublicSmsConsentSupport } from "./routes/public-sms-consent.js";
@@ -453,7 +454,18 @@ const authSessionRoutes = createAuthSessionRouteSupport({
   sanitizeString,
   sessionStore,
   tokenMap,
-  resolveDynamicAccessCode: (accessCode) => billingStore.findPrincipalByAccessCode(accessCode)
+  resolveDynamicAccessCode: (accessCode) => billingStore.findPrincipalByAccessCode(accessCode),
+  onAccessCodeSignedIn: (accessCode) => billingStore.recordAccessCodeSignIn(accessCode)
+});
+const membersRoutes = createMembersRouteSupport({
+  authenticate: authenticateRequest,
+  resolveRequestOrg,
+  readJsonBody,
+  writeJson,
+  billingStore,
+  sessionStore,
+  tokenMap,
+  resolveRequestOrigin
 });
 let store = null;
 
@@ -610,6 +622,12 @@ const server = createServer(async (request, response) => {
       }
 
       await serveStaticFile(response, BILLING_PUBLIC_ASSET_ROUTES[url.pathname]);
+      return;
+    }
+
+    const membersRoute = membersRoutes.parseMembersRoute(url.pathname);
+    if (membersRoute) {
+      await membersRoutes.handleMembersRequest(request, response, membersRoute);
       return;
     }
 

@@ -264,6 +264,150 @@ export function BackendConfigBillingSection({
   );
 }
 
+export function BackendConfigTeamSection({
+  members = [],
+  seatLimit = 0,
+  seatUsed = 0,
+  canManage = false,
+  membersLoading = false,
+  membersError = "",
+  inviteName = "",
+  inviting = false,
+  lastInvite = null,
+  revokingMemberId = "",
+  onInviteNameChange,
+  onRefreshMembers,
+  onInvitePress,
+  onRevokePress
+}) {
+  const visibleMembers = Array.isArray(members)
+    ? members.filter((member) => String(member?.status || "") !== "revoked")
+    : [];
+  const seatsLabel = seatLimit > 0
+    ? `${Number(seatUsed) || visibleMembers.length} / ${seatLimit} seats`
+    : `${visibleMembers.length} member(s)`;
+
+  return (
+    <View style={styles.sectionCard}>
+      <View style={styles.sectionHeaderRow}>
+        <View style={styles.sectionHeaderCopy}>
+          <Text style={styles.sectionKicker}>Workspace</Text>
+          <Text style={styles.sectionTitle}>Team</Text>
+        </View>
+      </View>
+      <Text style={styles.sectionCopy}>
+        Invite teammates with a one-time access code. They join in the app the same way you did.
+      </Text>
+      <Text style={styles.note}>{seatsLabel}</Text>
+
+      {membersLoading && visibleMembers.length === 0 ? (
+        <Text style={styles.note}>Loading team…</Text>
+      ) : null}
+
+      {visibleMembers.map((member) => {
+        const memberId = String(member?.memberId || member?.userId || "");
+        const status = String(member?.status || "active");
+        const role = String(member?.role || "member");
+        const label = String(member?.displayName || member?.userId || "Member");
+        const busy = Boolean(revokingMemberId) && revokingMemberId === memberId;
+        return (
+          <View key={memberId || label} style={styles.memberRow}>
+            <View style={styles.memberCopy}>
+              <Text style={styles.sessionText}>{label}</Text>
+              <Text style={styles.note}>
+                {role}
+                {status === "invited" ? " · invite pending" : ""}
+                {status === "active" && member?.joinedAt ? " · joined" : ""}
+              </Text>
+            </View>
+            {canManage && role !== "owner" ? (
+              <Pressable
+                disabled={busy || membersLoading || inviting}
+                onPress={() => {
+                  if (typeof onRevokePress === "function") {
+                    onRevokePress(member);
+                  }
+                }}
+                style={({ pressed }) => [
+                  styles.memberRemoveAction,
+                  (busy || membersLoading || inviting) && styles.buttonDisabled,
+                  pressed && styles.buttonPressed
+                ]}
+              >
+                <Text style={styles.memberRemoveActionText}>{busy ? "Removing…" : "Remove"}</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        );
+      })}
+
+      {membersError ? <Banner tone="warning">{membersError}</Banner> : null}
+
+      {lastInvite?.accessCode ? (
+        <View style={styles.inviteResultPanel}>
+          <Text style={styles.label}>Share this invite</Text>
+          <Text style={styles.sessionText} selectable>
+            {lastInvite.accessCode}
+          </Text>
+          {lastInvite.inviteLink ? (
+            <Text style={styles.note} selectable>
+              {lastInvite.inviteLink}
+            </Text>
+          ) : null}
+          <Text style={styles.note}>Shown once here — copy it before leaving this screen.</Text>
+        </View>
+      ) : null}
+
+      {canManage ? (
+        <>
+          <Text style={styles.label}>Invite teammate</Text>
+          <TextInput
+            autoCapitalize="words"
+            autoCorrect={false}
+            editable={!inviting && !membersLoading}
+            onChangeText={onInviteNameChange}
+            placeholder="Name (optional)"
+            placeholderTextColor="#8a9892"
+            style={styles.input}
+            value={inviteName}
+          />
+          <Pressable
+            disabled={inviting || membersLoading}
+            onPress={onInvitePress}
+            style={({ pressed }) => [
+              styles.primaryButton,
+              (inviting || membersLoading) && styles.buttonDisabled,
+              pressed && styles.buttonPressed
+            ]}
+          >
+            <Text style={styles.primaryButtonText}>
+              {inviting ? "Creating invite…" : "Create invite"}
+            </Text>
+          </Pressable>
+        </>
+      ) : (
+        <Text style={styles.note}>Only workspace owners can add or remove teammates.</Text>
+      )}
+
+      <View style={styles.sessionRow}>
+        <Pressable
+          disabled={membersLoading || inviting}
+          onPress={onRefreshMembers}
+          style={({ pressed }) => [
+            styles.sessionAction,
+            (membersLoading || inviting) && styles.buttonDisabled,
+            pressed && styles.buttonPressed
+          ]}
+        >
+          <Text style={styles.sessionActionText}>
+            {membersLoading ? "Refreshing…" : "Refresh team"}
+          </Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
 export function BackendConfigPricingSection({
   defaultLaborRate,
   defaultLaborRateAmount,
@@ -764,6 +908,40 @@ const styles = StyleSheet.create({
     color: COLORS.muted,
     lineHeight: 18,
     marginTop: 8
+  },
+  memberRow: {
+    marginTop: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    borderTopWidth: 1,
+    borderTopColor: "#d6e4de",
+    paddingTop: 10
+  },
+  memberCopy: {
+    flex: 1,
+    paddingRight: 8
+  },
+  memberRemoveAction: {
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "#d59b5f",
+    backgroundColor: "rgba(200, 117, 42, 0.08)",
+    paddingHorizontal: 10,
+    paddingVertical: 8
+  },
+  memberRemoveActionText: {
+    color: COLORS.warnText,
+    fontSize: 12,
+    fontWeight: "700"
+  },
+  inviteResultPanel: {
+    marginTop: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "#b9d6cf",
+    backgroundColor: COLORS.accentWash,
+    padding: 10
   },
   rateBadge: {
     minWidth: 104,
