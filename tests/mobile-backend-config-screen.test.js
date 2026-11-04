@@ -643,8 +643,11 @@ test("backend config components render hero, session, pricing, and deployment st
       heroRenderer = TestRenderer.create(React.createElement(BackendConfigHeroCard));
     });
     findTextNode(heroRenderer.root, "tradeflow");
-    findTextNode(heroRenderer.root, "App Setup");
-    findTextNode(heroRenderer.root, "Enter your company access code to connect.");
+    findTextNode(heroRenderer.root, "Join workspace");
+    findTextNode(
+      heroRenderer.root,
+      "Paste your company access code or invite link, then tap Join Workspace."
+    );
 
     await act(async () => {
       sessionRenderer = TestRenderer.create(

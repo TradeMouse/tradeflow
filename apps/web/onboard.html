@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <meta name="robots" content="noindex,nofollow">
+    <meta name="description" content="Operator tool to create a Tradeflow pilot workspace and issue an access code.">
+    <title>Tradeflow Operator Onboard</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+      href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700&family=Source+Sans+3:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    >
+    <link rel="stylesheet" href="src/public-tokens.css">
+    <link rel="stylesheet" href="src/public-legal.css">
+    <style>
+      body {
+        margin: 0;
+        font-family: var(--font-body);
+        color: var(--ink);
+        background:
+          radial-gradient(100% 70% at 0% 0%, rgba(31, 92, 139, 0.12), transparent 50%),
+          radial-gradient(80% 60% at 100% 0%, rgba(197, 106, 39, 0.1), transparent 45%),
+          var(--wash);
+        min-height: 100vh;
+      }
+      .shell {
+        max-width: 540px;
+        margin: 0 auto;
+        padding: var(--space-xxl) var(--space-lg);
+      }
+      .brand-lockup {
+        display: flex;
+        align-items: center;
+        gap: var(--space-sm);
+        margin-bottom: var(--space-lg);
+      }
+      .brand-lockup__name {
+        font-family: var(--font-display);
+        font-size: 2rem;
+        letter-spacing: -0.03em;
+        font-weight: 700;
+      }
+      h1 {
+        font-family: var(--font-display);
+        font-size: 1.75rem;
+        margin: 0 0 var(--space-xs);
+      }
+      .lede {
+        color: var(--muted);
+        margin: 0 0 var(--space-lg);
+      }
+      form {
+        display: grid;
+        gap: var(--space-md);
+      }
+      label {
+        display: grid;
+        gap: 6px;
+        font-weight: 600;
+      }
+      input, select {
+        min-height: 48px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        padding: 0 var(--space-md);
+        font: inherit;
+        background: var(--panel);
+        color: var(--ink);
+      }
+      button {
+        min-height: 48px;
+        border: 0;
+        border-radius: var(--radius);
+        background: var(--accent);
+        color: #fff;
+        font-weight: 700;
+        font: inherit;
+        cursor: pointer;
+      }
+      button:disabled { opacity: 0.55; cursor: wait; }
+      .status {
+        margin-top: var(--space-md);
+        padding: var(--space-md);
+        border-radius: var(--radius);
+        background: var(--accent-wash);
+        color: var(--ink);
+        display: none;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+      .status[data-visible="true"] { display: block; }
+      .status[data-tone="error"] {
+        background: var(--danger-bg);
+        color: var(--danger);
+      }
+      .hint {
+        margin-top: var(--space-lg);
+        color: var(--muted);
+        font-size: 0.95rem;
+      }
+      .hint a { color: var(--accent-dark); }
+      .mode-row {
+        display: grid;
+        gap: 8px;
+      }
+      .mode-row fieldset {
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        padding: var(--space-md);
+        margin: 0;
+        background: var(--panel);
+      }
+      .mode-row legend {
+        padding: 0 6px;
+        font-weight: 700;
+      }
+      .mode-row label.inline {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-weight: 500;
+      }
+      #reissueFields[hidden], #createFields[hidden] { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <main class="shell">
+      <div class="brand-lockup" aria-label="Tradeflow">
+        <img src="assets/brand/tradeflow-mark.svg" width="48" height="48" alt="">
+        <span class="brand-lockup__name">tradeflow</span>
+      </div>
+      <h1>Onboard a client</h1>
+      <p class="lede">Create a free pilot workspace and issue a one-time access code the mobile app can redeem. Self-serve Stripe signup stays on <a href="/signup">/signup</a>.</p>
+
+      <form id="onboardForm" novalidate>
+        <label>
+          Operator admin token
+          <input id="adminToken" name="adminToken" type="password" autocomplete="current-password" required maxlength="256" placeholder="TRADEFLOW_ONBOARDING_ADMIN_TOKEN">
+        </label>
+
+        <div class="mode-row">
+          <fieldset>
+            <legend>Mode</legend>
+            <label class="inline">
+              <input type="radio" name="mode" value="create" checked>
+              Create new pilot client
+            </label>
+            <label class="inline">
+              <input type="radio" name="mode" value="reissue">
+              Reissue access code for existing org
+            </label>
+          </fieldset>
+        </div>
+
+        <div id="createFields">
+          <label>
+            Company / shop name
+            <input id="orgName" name="orgName" autocomplete="organization" maxlength="120" placeholder="Acme Plumbing">
+          </label>
+          <label>
+            Contact email (optional)
+            <input id="email" name="email" type="email" autocomplete="email" maxlength="200" placeholder="owner@shop.com">
+          </label>
+          <label>
+            Internal note (optional)
+            <input id="note" name="note" maxlength="200" placeholder="Pilot kickoff 2026-11">
+          </label>
+        </div>
+
+        <div id="reissueFields" hidden>
+          <label>
+            Existing org id
+            <input id="reissueForOrgId" name="reissueForOrgId" maxlength="128" placeholder="org_acme-plumbing_a1b2c3d4" autocomplete="off">
+          </label>
+        </div>
+
+        <button type="submit" id="submitBtn">Issue access code</button>
+      </form>
+
+      <div class="status" id="status" role="status"></div>
+      <p class="hint">Client opens Tradeflow → App Setup → pastes the code → <strong>Join Workspace</strong>. Or share the invite link from the result.</p>
+    </main>
+    <script>
+      (function () {
+        const form = document.getElementById("onboardForm");
+        const statusEl = document.getElementById("status");
+        const submitBtn = document.getElementById("submitBtn");
+        const createFields = document.getElementById("createFields");
+        const reissueFields = document.getElementById("reissueFields");
+
+        function currentMode() {
+          const selected = form.querySelector('input[name="mode"]:checked');
+          return selected ? selected.value : "create";
+        }
+
+        function syncMode() {
+          const mode = currentMode();
+          const isReissue = mode === "reissue";
+          createFields.hidden = isReissue;
+          reissueFields.hidden = !isReissue;
+        }
+
+        form.querySelectorAll('input[name="mode"]').forEach(function (input) {
+          input.addEventListener("change", syncMode);
+        });
+        syncMode();
+
+        function showStatus(message, tone) {
+          statusEl.textContent = message;
+          statusEl.dataset.visible = "true";
+          statusEl.dataset.tone = tone || "info";
+        }
+
+        form.addEventListener("submit", async function (event) {
+          event.preventDefault();
+          submitBtn.disabled = true;
+          showStatus("Issuing access code…", "info");
+
+          const adminToken = document.getElementById("adminToken").value.trim();
+          const mode = currentMode();
+          const body = mode === "reissue"
+            ? { reissueForOrgId: document.getElementById("reissueForOrgId").value.trim() }
+            : {
+                orgName: document.getElementById("orgName").value.trim(),
+                email: document.getElementById("email").value.trim(),
+                note: document.getElementById("note").value.trim()
+              };
+
+          try {
+            const response = await fetch("/api/billing/onboard", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "Authorization": "Bearer " + adminToken
+              },
+              body: JSON.stringify(body)
+            });
+            const payload = await response.json().catch(function () { return {}; });
+            if (!response.ok) {
+              throw new Error(payload.error || ("Onboard failed (" + response.status + ")"));
+            }
+
+            showStatus(
+              (payload.created ? "Pilot workspace created.\n" : "Access code reissued.\n") +
+              "Org: " + (payload.orgId || "") + "\n\n" +
+              "Access code (save / share once):\n" + (payload.accessCode || "") + "\n\n" +
+              "Invite link:\n" + (payload.inviteLink || "") + "\n\n" +
+              (payload.note || ""),
+              "info"
+            );
+          } catch (error) {
+            showStatus(error.message || "Onboard failed", "error");
+          } finally {
+            submitBtn.disabled = false;
+          }
+        });
+      })();
+    </script>
+  </body>
+</html>

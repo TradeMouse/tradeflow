@@ -103,11 +103,17 @@ const SMS_CONSENT_DOCUMENT_ROUTES = new Set([
 ]);
 const PRICING_PAGE_PATH = resolve(moduleDirectory, "../../web/pricing.html");
 const SIGNUP_PAGE_PATH = resolve(moduleDirectory, "../../web/signup.html");
+const ONBOARD_PAGE_PATH = resolve(moduleDirectory, "../../web/onboard.html");
+const JOIN_PAGE_PATH = resolve(moduleDirectory, "../../web/join.html");
 const BILLING_PUBLIC_DOCUMENT_ROUTES = Object.freeze({
   "/pricing": PRICING_PAGE_PATH,
   "/pricing.html": PRICING_PAGE_PATH,
   "/signup": SIGNUP_PAGE_PATH,
-  "/signup.html": SIGNUP_PAGE_PATH
+  "/signup.html": SIGNUP_PAGE_PATH,
+  "/onboard": ONBOARD_PAGE_PATH,
+  "/onboard.html": ONBOARD_PAGE_PATH,
+  "/join": JOIN_PAGE_PATH,
+  "/join.html": JOIN_PAGE_PATH
 });
 const BILLING_PUBLIC_ASSET_ROUTES = Object.freeze({
   ...PUBLIC_PAGE_SHARED_ASSET_ROUTES,
@@ -2534,7 +2540,7 @@ function readProviderRateLimit(value, fallback, { min, max } = {}) {
   return parsed;
 }
 
-const PUBLIC_UNAUTHENTICATED_ROUTE_PATTERN = /^\/api\/(customer-signoffs(\/approve)?|public\/customer-signoffs\/[^/]+(\/approve)?|sms-consents(\/public|\/approve)?|billing\/(pricing|signup|webhook))$/;
+const PUBLIC_UNAUTHENTICATED_ROUTE_PATTERN = /^\/api\/(customer-signoffs(\/approve)?|public\/customer-signoffs\/[^/]+(\/approve)?|sms-consents(\/public|\/approve)?|billing\/(pricing|signup|onboard|webhook))$/;
 
 function isPublicUnauthenticatedRoute(pathname) {
   return PUBLIC_UNAUTHENTICATED_ROUTE_PATTERN.test(sanitizeString(pathname, 2_000) || "");
