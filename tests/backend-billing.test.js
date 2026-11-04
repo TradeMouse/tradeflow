@@ -12,6 +12,7 @@ import {
   assertOnboardingAdmin,
   createBillingRouteSupport,
   createSaasCheckoutSession,
+  toPublicBillingSummary,
   verifyStripeWebhookSignature
 } from "../apps/backend/src/routes/billing.js";
 import { FileBackedBillingStore } from "../apps/backend/src/storage/file-backed-billing-store.js";
@@ -298,6 +299,42 @@ test("public pricing payload matches confirmed packaging", () => {
   assert.equal(pricing.plans[1].seatLimit, 5);
   assert.equal(pricing.plans[1].smsIncludedMonthly, 400);
   assert.equal(pricing.overagePerSmsCents, 2);
+});
+
+test("toPublicBillingSummary counts signup owner when members array is empty", () => {
+  const legacy = toPublicBillingSummary({
+    orgId: "org-legacy",
+    planId: "free",
+    billingStatus: "free",
+    members: [],
+    accessCodeHash: "abc123",
+    signupUserId: "user-owner",
+    seatLimit: 2
+  });
+  assert.equal(legacy.seatUsed, 1);
+
+  const hydrated = toPublicBillingSummary({
+    orgId: "org-crew",
+    planId: "starter",
+    billingStatus: "active",
+    seatLimit: 2,
+    members: [
+      { memberId: "mem_owner", userId: "user-owner", role: "owner", status: "active" },
+      { memberId: "mem_a", userId: "user-a", role: "member", status: "invited" },
+      { memberId: "mem_b", userId: "user-b", role: "member", status: "revoked" }
+    ]
+  });
+  assert.equal(hydrated.seatUsed, 2);
+
+  const blank = toPublicBillingSummary({
+    orgId: "org-blank",
+    planId: "free",
+    billingStatus: "free",
+    members: [],
+    accessCodeHash: "",
+    signupUserId: ""
+  });
+  assert.equal(blank.seatUsed, 0);
 });
 
 test("billing webhook route verifies signature when secret configured", async () => {
