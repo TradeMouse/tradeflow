@@ -866,6 +866,13 @@ export default function App() {
     return client.createBillingPortalSession();
   }, [client]);
 
+  const handleCreateBillingCheckout = useCallback(async ({ planId, interval } = {}) => {
+    if (!client) {
+      throw new Error("Connect the app before starting checkout.");
+    }
+    return client.createBillingCheckout({ planId, interval });
+  }, [client]);
+
   const handleSessionSignIn = useCallback(async (value) => {
     try {
       const probeClient = createTradeflowClient({
@@ -1101,6 +1108,7 @@ export default function App() {
         onValidateConnection={handleValidateConnection}
         onFetchBilling={handleFetchBilling}
         onOpenBillingPortal={handleOpenBillingPortal}
+        onCreateBillingCheckout={handleCreateBillingCheckout}
         onSave={handleSaveConfig}
         saving={savingConfig || clearingWorkspace}
         clearingWorkspace={clearingWorkspace}
