@@ -9,11 +9,41 @@ import { evaluateEntitlement, billingGateDeniedPayload } from "../apps/backend/s
 import { PAST_DUE_GRACE_MS, publicPricingPayload } from "../apps/backend/src/billing/plans.js";
 import {
   applyStripeBillingEvent,
+  assertOnboardingAdmin,
   createBillingRouteSupport,
   createSaasCheckoutSession,
   verifyStripeWebhookSignature
 } from "../apps/backend/src/routes/billing.js";
 import { FileBackedBillingStore } from "../apps/backend/src/storage/file-backed-billing-store.js";
+
+test("assertOnboardingAdmin fails closed without configured token", () => {
+  const missing = assertOnboardingAdmin(
+    { headers: { authorization: "Bearer anything" } },
+    ""
+  );
+  assert.equal(missing.ok, false);
+  assert.equal(missing.status, 503);
+
+  const unauthorized = assertOnboardingAdmin(
+    { headers: {} },
+    "operator-secret"
+  );
+  assert.equal(unauthorized.ok, false);
+  assert.equal(unauthorized.status, 401);
+
+  const bad = assertOnboardingAdmin(
+    { headers: { authorization: "Bearer wrong" } },
+    "operator-secret"
+  );
+  assert.equal(bad.ok, false);
+  assert.equal(bad.status, 401);
+
+  const ok = assertOnboardingAdmin(
+    { headers: { authorization: "Bearer operator-secret" } },
+    "operator-secret"
+  );
+  assert.equal(ok.ok, true);
+});
 
 test("evaluateEntitlement keeps free/active entitled and applies 7-day past_due grace", () => {
   const now = () => new Date("2026-10-06T12:00:00.000Z");

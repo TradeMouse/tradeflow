@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <meta name="description" content="Join your Tradeflow workspace with an access code.">
+    <title>Join Tradeflow</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+      href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700&family=Source+Sans+3:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    >
+    <link rel="stylesheet" href="src/public-tokens.css">
+    <link rel="stylesheet" href="src/public-legal.css">
+    <style>
+      body {
+        margin: 0;
+        font-family: var(--font-body);
+        color: var(--ink);
+        background:
+          radial-gradient(100% 70% at 0% 0%, rgba(31, 92, 139, 0.12), transparent 50%),
+          radial-gradient(80% 60% at 100% 0%, rgba(197, 106, 39, 0.1), transparent 45%),
+          var(--wash);
+        min-height: 100vh;
+      }
+      .shell {
+        max-width: 520px;
+        margin: 0 auto;
+        padding: var(--space-xxl) var(--space-lg);
+      }
+      .brand-lockup {
+        display: flex;
+        align-items: center;
+        gap: var(--space-sm);
+        margin-bottom: var(--space-lg);
+      }
+      .brand-lockup__name {
+        font-family: var(--font-display);
+        font-size: 2rem;
+        letter-spacing: -0.03em;
+        font-weight: 700;
+      }
+      h1 {
+        font-family: var(--font-display);
+        font-size: 1.75rem;
+        margin: 0 0 var(--space-xs);
+      }
+      .lede {
+        color: var(--muted);
+        margin: 0 0 var(--space-lg);
+      }
+      .code-box {
+        padding: var(--space-md);
+        border-radius: var(--radius);
+        background: var(--panel);
+        border: 1px solid var(--line);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        word-break: break-all;
+        margin-bottom: var(--space-md);
+      }
+      .steps {
+        margin: 0;
+        padding-left: 1.2rem;
+        color: var(--ink);
+        display: grid;
+        gap: 8px;
+      }
+      .empty {
+        color: var(--muted);
+      }
+      button {
+        min-height: 44px;
+        margin-top: var(--space-md);
+        border: 0;
+        border-radius: var(--radius);
+        background: var(--accent);
+        color: #fff;
+        font-weight: 700;
+        font: inherit;
+        cursor: pointer;
+        padding: 0 var(--space-md);
+      }
+      .hint {
+        margin-top: var(--space-lg);
+        color: var(--muted);
+        font-size: 0.95rem;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="shell">
+      <div class="brand-lockup" aria-label="Tradeflow">
+        <img src="assets/brand/tradeflow-mark.svg" width="48" height="48" alt="">
+        <span class="brand-lockup__name">tradeflow</span>
+      </div>
+      <h1>Join workspace</h1>
+      <p class="lede" id="lede">Open the Tradeflow mobile app and redeem your access code on App Setup.</p>
+
+      <div id="withCode" hidden>
+        <p>Your access code:</p>
+        <div class="code-box" id="codeBox"></div>
+        <button type="button" id="copyBtn">Copy access code</button>
+        <ol class="steps">
+          <li>Install and open Tradeflow on your phone.</li>
+          <li>On App Setup, paste this code (or the invite link).</li>
+          <li>Tap <strong>Join Workspace</strong>.</li>
+        </ol>
+      </div>
+
+      <div id="withoutCode">
+        <p class="empty">Ask your Tradeflow contact for an access code or invite link, then paste it in the app under App Setup → Join Workspace.</p>
+      </div>
+
+      <p class="hint">Paying plans can also start at <a href="/signup">self-serve signup</a>.</p>
+    </main>
+    <script>
+      (function () {
+        const params = new URLSearchParams(window.location.search);
+        const code = (
+          params.get("accessCode") ||
+          params.get("inviteCode") ||
+          params.get("joinCode") ||
+          params.get("code") ||
+          params.get("token") ||
+          ""
+        ).trim();
+
+        const withCode = document.getElementById("withCode");
+        const withoutCode = document.getElementById("withoutCode");
+        const codeBox = document.getElementById("codeBox");
+        const copyBtn = document.getElementById("copyBtn");
+        const lede = document.getElementById("lede");
+
+        if (code) {
+          withCode.hidden = false;
+          withoutCode.hidden = true;
+          codeBox.textContent = code;
+          lede.textContent = "Use this code in the Tradeflow mobile app to join your workspace.";
+          copyBtn.addEventListener("click", async function () {
+            try {
+              await navigator.clipboard.writeText(code);
+              copyBtn.textContent = "Copied";
+            } catch (_) {
+              copyBtn.textContent = "Select and copy above";
+            }
+          });
+        }
+      })();
+    </script>
+  </body>
+</html>

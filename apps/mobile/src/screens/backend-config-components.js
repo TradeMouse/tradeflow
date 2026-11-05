@@ -26,8 +26,10 @@ export function BackendConfigHeroCard() {
         </View>
       </View>
       <Text style={styles.eyebrow}>Get Started</Text>
-      <Text style={styles.title}>App Setup</Text>
-      <Text style={styles.subtitle}>Enter your company access code to connect.</Text>
+      <Text style={styles.title}>Join workspace</Text>
+      <Text style={styles.subtitle}>
+        Paste your company access code or invite link, then tap Join Workspace.
+      </Text>
     </View>
   );
 }

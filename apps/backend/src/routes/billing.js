@@ -32,6 +32,7 @@ export function createBillingRouteSupport({
   stripeApiBaseUrl = process.env.TRADEFLOW_STRIPE_API_BASE_URL || "https://api.stripe.com/v1",
   billingSuccessUrl = process.env.TRADEFLOW_BILLING_SUCCESS_URL || "",
   billingCancelUrl = process.env.TRADEFLOW_BILLING_CANCEL_URL || "",
+  onboardingAdminToken = process.env.TRADEFLOW_ONBOARDING_ADMIN_TOKEN || "",
   fetchImpl = globalThis.fetch,
   createCheckoutSession = createSaasCheckoutSession,
   createPortalSession = createBillingPortalSession,
@@ -50,6 +51,9 @@ export function createBillingRouteSupport({
     }
     if (pathname === "/api/billing/signup") {
       return { action: "signup" };
+    }
+    if (pathname === "/api/billing/onboard") {
+      return { action: "onboard" };
     }
     if (pathname === "/api/billing/pricing") {
       return { action: "pricing" };
@@ -73,6 +77,9 @@ export function createBillingRouteSupport({
         return;
       case "signup":
         await handleBillingSignup(request, response, { requestContext });
+        return;
+      case "onboard":
+        await handleOperatorOnboard(request, response);
         return;
       case "pricing":
         handlePublicPricing(request, response);
@@ -371,6 +378,122 @@ export function createBillingRouteSupport({
         error: sanitize(error?.message, 512) || "Billing portal provider failed"
       });
     }
+  }
+
+  async function handleOperatorOnboard(request, response) {
+    if (request.method !== "POST") {
+      writeJson(response, 405, { error: "Method not allowed" });
+      return;
+    }
+
+    const adminAuth = assertOnboardingAdmin(request, onboardingAdminToken);
+    if (!adminAuth.ok) {
+      writeJson(response, adminAuth.status, { error: adminAuth.error });
+      return;
+    }
+
+    let payload;
+    try {
+      payload = await readJsonBody(request);
+    } catch (error) {
+      writeJson(response, 400, { error: error.message });
+      return;
+    }
+
+    const reissueForOrgId = sanitize(payload?.reissueForOrgId, 128) || "";
+    const orgDisplayName = sanitize(payload?.orgName || payload?.orgDisplayName, 256) || "";
+    const billingEmail = sanitize(payload?.email || payload?.billingEmail, 320) || "";
+    const contactNote = sanitize(payload?.note || payload?.contactName, 256) || "";
+
+    let orgId = "";
+    let createdNew = false;
+
+    if (reissueForOrgId) {
+      const existing = await billingStore.getByOrgId(reissueForOrgId);
+      if (!existing.billing) {
+        writeJson(response, 404, { error: "Org not found for access-code reissue" });
+        return;
+      }
+      orgId = existing.billing.orgId;
+      const patch = {};
+      if (orgDisplayName) {
+        patch.orgDisplayName = orgDisplayName;
+      }
+      if (billingEmail) {
+        patch.billingEmail = billingEmail;
+      }
+      if (Object.keys(patch).length > 0) {
+        const updated = await billingStore.upsert(orgId, patch);
+        if (!updated.ok) {
+          writeJson(response, updated.status || 503, {
+            error: updated.error || "Unable to update pilot billing record"
+          });
+          return;
+        }
+      }
+    } else {
+      if (!orgDisplayName) {
+        writeJson(response, 422, {
+          error: "Onboard requires orgName, or reissueForOrgId to rotate an existing code"
+        });
+        return;
+      }
+
+      orgId = buildSignupOrgId(orgDisplayName);
+      const plan = resolvePlanCatalogEntry("free");
+      const created = await billingStore.upsert(orgId, {
+        billingStatus: "free",
+        planId: "free",
+        orgDisplayName,
+        billingEmail,
+        seatLimit: plan.seatLimit,
+        smsIncludedMonthly: plan.smsIncludedMonthly
+      });
+      if (!created.ok) {
+        writeJson(response, created.status || 503, {
+          error: created.error || "Unable to create pilot billing record"
+        });
+        return;
+      }
+      createdNew = true;
+    }
+
+    const access = await billingStore.issueSignupAccessCode(orgId);
+    if (!access.ok) {
+      writeJson(response, access.status || 503, {
+        error: access.error || "Unable to issue access code"
+      });
+      return;
+    }
+
+    const origin = typeof resolveRequestOrigin === "function"
+      ? resolveRequestOrigin(request)
+      : "http://localhost";
+    const base = String(origin || "http://localhost").replace(/\/$/, "");
+    const inviteLink = `${base}/join?accessCode=${encodeURIComponent(access.accessCode)}`;
+
+    writeJson(response, 200, {
+      orgId,
+      accessCode: access.accessCode,
+      inviteLink,
+      created: createdNew,
+      reissued: !createdNew,
+      planId: access.billing?.planId || "free",
+      billingStatus: access.billing?.billingStatus || "free",
+      orgDisplayName: access.billing?.orgDisplayName || orgDisplayName,
+      billingEmail: access.billing?.billingEmail || billingEmail,
+      note: createdNew
+        ? "Pilot workspace created. Share the access code once — the mobile app redeems it via Join Workspace."
+        : "Access code rotated. Previous codes for this org no longer work.",
+      operatorNote: contactNote || undefined,
+      billing: {
+        orgId: access.billing?.orgId || orgId,
+        planId: access.billing?.planId || "free",
+        billingStatus: access.billing?.billingStatus || "free",
+        orgDisplayName: access.billing?.orgDisplayName || orgDisplayName,
+        billingEmail: access.billing?.billingEmail || billingEmail
+      }
+    });
   }
 
   async function handleBillingSignup(request, response) {
@@ -1267,6 +1390,55 @@ function buildSignupOrgId(orgDisplayName) {
     .replace(/^-+|-+$/g, "")
     .slice(0, 24) || "shop";
   return `org_${slug}_${randomBytes(4).toString("hex")}`;
+}
+
+/**
+ * Operator/admin gate for pilot onboarding. Uses a dedicated env secret so
+ * Nicholas can mint free-pilot orgs without expanding TRADEFLOW_AUTH_TOKENS
+ * or going through Stripe signup.
+ */
+export function assertOnboardingAdmin(request, configuredToken) {
+  const expected = String(configuredToken || "").trim();
+  if (!expected) {
+    return {
+      ok: false,
+      status: 503,
+      error: "Operator onboarding is not configured (set TRADEFLOW_ONBOARDING_ADMIN_TOKEN)"
+    };
+  }
+
+  const authorization = request?.headers?.authorization;
+  if (typeof authorization !== "string" || !authorization.startsWith("Bearer ")) {
+    return {
+      ok: false,
+      status: 401,
+      error: "Missing operator bearer token"
+    };
+  }
+
+  const provided = authorization.slice("Bearer ".length).trim();
+  if (!provided || !timingSafeEqualStrings(provided, expected)) {
+    return {
+      ok: false,
+      status: 401,
+      error: "Invalid operator token"
+    };
+  }
+
+  return { ok: true };
+}
+
+function timingSafeEqualStrings(a, b) {
+  const left = Buffer.from(String(a || ""), "utf8");
+  const right = Buffer.from(String(b || ""), "utf8");
+  if (left.length !== right.length) {
+    return false;
+  }
+  try {
+    return timingSafeEqual(left, right);
+  } catch {
+    return false;
+  }
 }
 
 function unixToIso(value) {
