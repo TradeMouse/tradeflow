@@ -163,3 +163,104 @@ test("operator onboard creates free pilot and issues redeemable access code", as
     await backend.stop();
   }
 });
+
+test("self-serve free pilot requires email confirmation and blocks duplicate email", async () => {
+  const backend = await startBackend({
+    seedJobs: [],
+    envOverrides: {
+      TRADEFLOW_STRIPE_SECRET_KEY: "",
+      TRADEFLOW_EMAIL_RESEND_API_KEY: "",
+      TRADEFLOW_EMAIL_RESEND_FROM_ADDRESS: "",
+      NODE_ENV: "test"
+    }
+  });
+
+  try {
+    const startDenied = await fetch(`${backend.baseUrl}/api/billing/signup/start`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ orgName: "No Email Shop" })
+    });
+    assert.equal(startDenied.status, 422);
+
+    const disposable = await fetch(`${backend.baseUrl}/api/billing/signup/start`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        orgName: "Temp Shop",
+        email: "owner@mailinator.com"
+      })
+    });
+    assert.equal(disposable.status, 422);
+
+    const start = await fetch(`${backend.baseUrl}/api/billing/signup/start`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        orgName: "Self Serve Plumbing",
+        email: "owner@selfserve.shop"
+      })
+    });
+    assert.equal(start.status, 200);
+    const started = await start.json();
+    assert.match(started.pendingSignupId, /^psu_/);
+    assert.ok(started.devCode);
+    assert.equal(started.email.includes("@"), true);
+    assert.equal(Object.prototype.hasOwnProperty.call(started, "orgId"), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(started, "accessCode"), false);
+
+    const badConfirm = await fetch(`${backend.baseUrl}/api/billing/signup/confirm`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        pendingSignupId: started.pendingSignupId,
+        code: "000000"
+      })
+    });
+    assert.equal(badConfirm.status, 401);
+
+    const confirm = await fetch(`${backend.baseUrl}/api/billing/signup/confirm`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        pendingSignupId: started.pendingSignupId,
+        code: started.devCode
+      })
+    });
+    assert.equal(confirm.status, 200);
+    const created = await confirm.json();
+    assert.equal(created.planId, "free");
+    assert.equal(created.billingStatus, "free");
+    assert.match(created.orgId, /^org_/);
+    assert.match(created.accessCode, /^tf_/);
+
+    const signIn = await fetch(`${backend.baseUrl}/api/auth/session/sign-in`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ accessCode: created.accessCode })
+    });
+    assert.equal(signIn.status, 200);
+    const sessionBody = await signIn.json();
+    assert.equal(sessionBody.session?.orgId, created.orgId);
+
+    const duplicate = await fetch(`${backend.baseUrl}/api/billing/signup/start`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        orgName: "Another Shop",
+        email: "owner@selfserve.shop"
+      })
+    });
+    assert.equal(duplicate.status, 409);
+    const duplicateBody = await duplicate.json();
+    assert.equal(duplicateBody.code, "email_org_exists");
+
+    const signupPage = await fetch(`${backend.baseUrl}/signup`);
+    assert.equal(signupPage.status, 200);
+    const signupHtml = await signupPage.text();
+    assert.match(signupHtml, /Pilot — free|Email me a code/);
+    assert.match(signupHtml, /api\.tradeflow-llc\.com/);
+  } finally {
+    await backend.stop();
+  }
+});

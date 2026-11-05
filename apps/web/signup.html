@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light">
-    <meta name="description" content="Create a Tradeflow workspace and subscribe to Starter or Pro.">
+    <meta name="description" content="Create a Tradeflow workspace — free pilot with email confirmation, or Starter/Pro with Stripe Checkout.">
     <title>Tradeflow Signup</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -79,6 +79,11 @@
         font: inherit;
         cursor: pointer;
       }
+      button.secondary {
+        background: transparent;
+        color: var(--ink);
+        border: 1px solid var(--line);
+      }
       button:disabled { opacity: 0.55; cursor: wait; }
       .status {
         margin-top: var(--space-md);
@@ -88,6 +93,7 @@
         color: var(--ink);
         display: none;
         white-space: pre-wrap;
+        word-break: break-word;
       }
       .status[data-visible="true"] { display: block; }
       .status[data-tone="error"] {
@@ -100,6 +106,7 @@
         font-size: 0.95rem;
       }
       .hint a { color: var(--accent-dark); }
+      .paid-fields[hidden], .confirm-fields[hidden] { display: none; }
     </style>
   </head>
   <body>
@@ -109,7 +116,7 @@
         <span class="brand-lockup__name">tradeflow</span>
       </div>
       <h1>Create your workspace</h1>
-      <p class="lede">Self-serve signup opens Stripe Checkout for your organization plan. Save the access code — it is shown once.</p>
+      <p class="lede">Start a free pilot with work-email confirmation, or subscribe to Starter/Pro. One workspace per email.</p>
 
       <form id="signupForm" novalidate>
         <label>
@@ -117,40 +124,82 @@
           <input id="orgName" name="orgName" autocomplete="organization" required maxlength="120" placeholder="Acme Plumbing">
         </label>
         <label>
-          Billing email
+          Work email
           <input id="email" name="email" type="email" autocomplete="email" required maxlength="200" placeholder="you@shop.com">
         </label>
         <label>
           Plan
           <select id="planId" name="planId">
+            <option value="free" selected>Pilot — free</option>
             <option value="starter">Starter — $49/mo</option>
             <option value="pro">Pro — $99/mo</option>
           </select>
         </label>
-        <label>
-          Billing interval
-          <select id="interval" name="interval">
-            <option value="month">Monthly</option>
-            <option value="year">Annual (≈2 months free)</option>
-          </select>
-        </label>
-        <button type="submit" id="submitBtn">Continue to checkout</button>
+        <div class="paid-fields" id="paidFields" hidden>
+          <label>
+            Billing interval
+            <select id="interval" name="interval">
+              <option value="month">Monthly</option>
+              <option value="year">Annual (≈2 months free)</option>
+            </select>
+          </label>
+        </div>
+        <div class="confirm-fields" id="confirmFields" hidden>
+          <label>
+            Confirmation code
+            <input id="confirmCode" name="confirmCode" inputmode="numeric" autocomplete="one-time-code" maxlength="12" placeholder="6-digit code from email">
+          </label>
+        </div>
+        <button type="submit" id="submitBtn">Email me a code</button>
       </form>
 
       <div class="status" id="status" role="status"></div>
-      <p class="hint">Compare plans on the <a href="/pricing">pricing page</a>. Deposit checkouts for your customers are separate from this subscription.</p>
+      <p class="hint">Already invited? Open <a href="/join">Join workspace</a>. Compare plans on the <a href="/pricing">pricing page</a>.</p>
     </main>
     <script>
       (function () {
+        // GitHub Pages / marketing hosts have no /api — same pattern as sms-consent.js.
+        const PRODUCTION_API_ORIGIN = "https://api.tradeflow-llc.com";
+
+        function isApiCapableOrigin(origin) {
+          try {
+            const hostname = new URL(origin).hostname.toLowerCase();
+            return (
+              hostname === "api.tradeflow-llc.com"
+              || hostname === "localhost"
+              || hostname === "127.0.0.1"
+              || hostname === "::1"
+              || hostname.endsWith(".test")
+              || hostname.endsWith(".local")
+            );
+          } catch (error) {
+            return false;
+          }
+        }
+
+        function resolveApiBase() {
+          const origin = window.location.origin;
+          if (isApiCapableOrigin(origin)) {
+            return origin;
+          }
+          return PRODUCTION_API_ORIGIN;
+        }
+
+        const apiBase = resolveApiBase().replace(/\/$/, "");
         const params = new URLSearchParams(window.location.search);
         const planFromQuery = (params.get("plan") || "").toLowerCase();
-        if (planFromQuery === "pro" || planFromQuery === "starter") {
-          document.getElementById("planId").value = planFromQuery;
+        const planEl = document.getElementById("planId");
+        if (planFromQuery === "pro" || planFromQuery === "starter" || planFromQuery === "free") {
+          planEl.value = planFromQuery;
         }
 
         const form = document.getElementById("signupForm");
         const statusEl = document.getElementById("status");
         const submitBtn = document.getElementById("submitBtn");
+        const paidFields = document.getElementById("paidFields");
+        const confirmFields = document.getElementById("confirmFields");
+        let pendingSignupId = "";
+        let submitting = false;
 
         function showStatus(message, tone) {
           statusEl.textContent = message;
@@ -158,23 +207,91 @@
           statusEl.dataset.tone = tone || "info";
         }
 
+        function syncPlanUi() {
+          const planId = planEl.value;
+          const isFree = planId === "free";
+          paidFields.hidden = isFree;
+          confirmFields.hidden = isFree ? !pendingSignupId : true;
+          submitBtn.textContent = isFree
+            ? (pendingSignupId ? "Confirm and create" : "Email me a code")
+            : "Continue to checkout";
+        }
+
+        planEl.addEventListener("change", function () {
+          pendingSignupId = "";
+          document.getElementById("confirmCode").value = "";
+          syncPlanUi();
+        });
+        syncPlanUi();
+
         form.addEventListener("submit", async function (event) {
           event.preventDefault();
+          if (submitting) {
+            return;
+          }
+          submitting = true;
           submitBtn.disabled = true;
-          showStatus("Creating workspace…", "info");
 
-          const body = {
-            orgName: document.getElementById("orgName").value.trim(),
-            email: document.getElementById("email").value.trim(),
-            planId: document.getElementById("planId").value,
-            interval: document.getElementById("interval").value
-          };
+          const orgName = document.getElementById("orgName").value.trim();
+          const email = document.getElementById("email").value.trim();
+          const planId = planEl.value;
 
           try {
-            const response = await fetch("/api/billing/signup", {
+            if (planId === "free") {
+              if (!pendingSignupId) {
+                showStatus("Sending confirmation code…", "info");
+                const response = await fetch(apiBase + "/api/billing/signup/start", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ orgName: orgName, email: email })
+                });
+                const payload = await response.json().catch(function () { return {}; });
+                if (!response.ok) {
+                  throw new Error(payload.error || ("Signup failed (" + response.status + ")"));
+                }
+                pendingSignupId = payload.pendingSignupId || "";
+                syncPlanUi();
+                showStatus(
+                  (payload.note || "Check your email for a confirmation code.") +
+                  (payload.devCode ? ("\n\nDev code: " + payload.devCode) : ""),
+                  "info"
+                );
+                return;
+              }
+
+              showStatus("Confirming and creating workspace…", "info");
+              const confirmResponse = await fetch(apiBase + "/api/billing/signup/confirm", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  pendingSignupId: pendingSignupId,
+                  code: document.getElementById("confirmCode").value.trim()
+                })
+              });
+              const confirmed = await confirmResponse.json().catch(function () { return {}; });
+              if (!confirmResponse.ok) {
+                throw new Error(confirmed.error || ("Confirm failed (" + confirmResponse.status + ")"));
+              }
+              showStatus(
+                "Workspace " + (confirmed.orgId || "") + " created.\n\nAccess code (save now):\n" +
+                (confirmed.accessCode || "") +
+                (confirmed.inviteLink ? ("\n\nInvite link:\n" + confirmed.inviteLink) : "") +
+                "\n\nOpen the Tradeflow app → App Setup → Join Workspace.",
+                "info"
+              );
+              return;
+            }
+
+            showStatus("Creating workspace…", "info");
+            const response = await fetch(apiBase + "/api/billing/signup", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(body)
+              body: JSON.stringify({
+                orgName: orgName,
+                email: email,
+                planId: planId,
+                interval: document.getElementById("interval").value
+              })
             });
             const payload = await response.json().catch(function () { return {}; });
             if (!response.ok) {
@@ -196,7 +313,15 @@
             }
           } catch (error) {
             showStatus(error.message || "Signup failed", "error");
-            submitBtn.disabled = false;
+          } finally {
+            submitting = false;
+            // Keep disabled after successful paid redirect / free confirm success;
+            // re-enable when user can still act (start→code step or error).
+            if (planEl.value !== "free" || !pendingSignupId || statusEl.dataset.tone === "error") {
+              submitBtn.disabled = false;
+            } else if (planEl.value === "free" && pendingSignupId && !/Access code \(save now\)/.test(statusEl.textContent || "")) {
+              submitBtn.disabled = false;
+            }
           }
         });
       })();

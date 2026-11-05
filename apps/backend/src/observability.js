@@ -25,8 +25,11 @@ const KNOWN_ROUTE_PATTERNS = new Set([
   "/api/billing/checkout",
   "/api/billing/portal",
   "/api/billing/signup",
+  "/api/billing/signup/start",
+  "/api/billing/signup/confirm",
   "/api/billing/pricing",
   "/api/billing/webhook",
+  "/api/billing/onboard",
   "/api/auth",
   "/api/orgs/data",
   "/api/customer-signoffs",
@@ -365,6 +368,15 @@ export function inferRoutePattern(_method, pathname) {
   }
   if (normalizedPath === "/api/billing/signup") {
     return "/api/billing/signup";
+  }
+  if (normalizedPath === "/api/billing/signup/start") {
+    return "/api/billing/signup/start";
+  }
+  if (normalizedPath === "/api/billing/signup/confirm") {
+    return "/api/billing/signup/confirm";
+  }
+  if (normalizedPath === "/api/billing/onboard") {
+    return "/api/billing/onboard";
   }
   if (normalizedPath === "/api/billing/pricing") {
     return "/api/billing/pricing";

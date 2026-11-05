@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BackHandler,
   Keyboard,
@@ -15,6 +15,7 @@ import { DEFAULT_BACKEND_CONFIG } from "../storage/backend-config-store";
 import { clearBackendCredentials } from "../storage/local-device-state";
 import {
   BackendConfigBillingSection,
+  BackendConfigCreateOrgSection,
   BackendConfigDeploymentSection,
   BackendConfigHeroCard,
   BackendConfigPricingSection,
@@ -96,7 +97,9 @@ export function BackendConfigScreen({
   onCreateBillingCheckout = null,
   onFetchMembers = null,
   onInviteMember = null,
-  onRevokeMember = null
+  onRevokeMember = null,
+  onStartFreePilotSignup = null,
+  onConfirmFreePilotSignup = null
 }) {
   const [deploymentProfile, setDeploymentProfile] = useState(
     normalizeDeploymentProfile(initialConfig?.deploymentProfile)
@@ -138,6 +141,15 @@ export function BackendConfigScreen({
   const [invitingMember, setInvitingMember] = useState(false);
   const [lastInvite, setLastInvite] = useState(null);
   const [revokingMemberId, setRevokingMemberId] = useState("");
+  const [createOrgName, setCreateOrgName] = useState("");
+  const [createOrgEmail, setCreateOrgEmail] = useState("");
+  const [createOrgCode, setCreateOrgCode] = useState("");
+  const [pendingSignupId, setPendingSignupId] = useState("");
+  const [signupStarting, setSignupStarting] = useState(false);
+  const [signupConfirming, setSignupConfirming] = useState(false);
+  const [signupStatus, setSignupStatus] = useState(() => createConnectionStatus());
+  const signupStartInFlightRef = useRef(false);
+  const signupConfirmInFlightRef = useRef(false);
   const isAdvancedMode = settingsMode === "advanced";
 
   const activeBaseUrl = deploymentProfile === DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM
@@ -550,6 +562,10 @@ export function BackendConfigScreen({
       if (result?.ok && result?.sessionAuth) {
         const nextSessionAuth = normalizeSessionAuth(result.sessionAuth);
         setSessionAuth(nextSessionAuth);
+        const sessionOrgId = sanitizeString(result?.orgId || nextSessionAuth?.orgId, "");
+        if (sessionOrgId && deploymentProfile === DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM) {
+          setCustomOrgId(sessionOrgId);
+        }
         if (deploymentProfile === DEPLOYMENT_PROFILE_MANAGED) {
           setAuthToken("");
         }
@@ -561,7 +577,7 @@ export function BackendConfigScreen({
               deploymentProfile,
               baseUrl: activeBaseUrl,
               authToken: deploymentProfile === DEPLOYMENT_PROFILE_MANAGED ? "" : authToken,
-              orgId: activeOrgId,
+              orgId: sessionOrgId || activeOrgId,
               sessionAuth: nextSessionAuth,
               allowCustomLocalDev
             })
@@ -582,6 +598,91 @@ export function BackendConfigScreen({
       );
     } finally {
       setSigningIn(false);
+    }
+  }
+
+  async function handleStartFreePilotSignup() {
+    if (
+      typeof onStartFreePilotSignup !== "function"
+      || signupStarting
+      || signupConfirming
+      || signupStartInFlightRef.current
+      || signupConfirmInFlightRef.current
+    ) {
+      return;
+    }
+    signupStartInFlightRef.current = true;
+    setSignupStarting(true);
+    setSignupStatus(createConnectionStatus("checking", "Sending confirmation email…"));
+    try {
+      const payload = await onStartFreePilotSignup({
+        orgName: createOrgName,
+        email: createOrgEmail
+      });
+      const nextPendingId = sanitizeString(payload?.pendingSignupId, "");
+      if (!nextPendingId) {
+        throw new Error("Signup did not return a confirmation id.");
+      }
+      setPendingSignupId(nextPendingId);
+      setCreateOrgCode(sanitizeString(payload?.devCode, "") || "");
+      setSignupStatus(createConnectionStatus(
+        "success",
+        sanitizeString(payload?.note, "Check your email for a confirmation code.")
+          || "Check your email for a confirmation code."
+      ));
+    } catch (error) {
+      setSignupStatus(createConnectionStatus(
+        "error",
+        sanitizeString(error?.message, "Couldn't start signup.") || "Couldn't start signup."
+      ));
+    } finally {
+      signupStartInFlightRef.current = false;
+      setSignupStarting(false);
+    }
+  }
+
+  async function handleConfirmFreePilotSignup() {
+    if (
+      typeof onConfirmFreePilotSignup !== "function"
+      || signupStarting
+      || signupConfirming
+      || signupStartInFlightRef.current
+      || signupConfirmInFlightRef.current
+    ) {
+      return;
+    }
+    signupConfirmInFlightRef.current = true;
+    setSignupConfirming(true);
+    setSignupStatus(createConnectionStatus("checking", "Confirming and creating workspace…"));
+    try {
+      const payload = await onConfirmFreePilotSignup({
+        pendingSignupId,
+        code: createOrgCode
+      });
+      const nextSessionAuth = normalizeSessionAuth(payload?.sessionAuth);
+      if (!nextSessionAuth) {
+        throw new Error("Workspace created, but sign-in did not return a session.");
+      }
+      setSessionAuth(nextSessionAuth);
+      setAuthToken("");
+      setPendingSignupId("");
+      setCreateOrgCode("");
+      setSignupStatus(createConnectionStatus(
+        "success",
+        "Workspace created and signed in. Tap Save and Continue."
+      ));
+      setSignInStatus(createConnectionStatus(
+        "success",
+        "Session sign-in succeeded. You can continue."
+      ));
+    } catch (error) {
+      setSignupStatus(createConnectionStatus(
+        "error",
+        sanitizeString(error?.message, "Couldn't confirm signup.") || "Couldn't confirm signup."
+      ));
+    } finally {
+      signupConfirmInFlightRef.current = false;
+      setSignupConfirming(false);
     }
   }
 
@@ -701,7 +802,7 @@ export function BackendConfigScreen({
       style={styles.screen}
       behavior={Platform.select({ ios: "padding", android: undefined })}
     >
-      <BackendConfigHeroCard />
+      <BackendConfigHeroCard hasSession={hasSession} />
 
       <ScrollView
         style={styles.formPanel}
@@ -711,11 +812,11 @@ export function BackendConfigScreen({
       >
         <View style={styles.advancedEntrySection}>
           <Pressable
-            disabled={saving || signingIn || clearingWorkspace}
+            disabled={saving || signingIn || clearingWorkspace || signupStarting || signupConfirming}
             onPress={openAdvancedSettings}
             style={({ pressed }) => [
               styles.advancedDisclosureButton,
-              (saving || signingIn || clearingWorkspace) && styles.buttonDisabled,
+              (saving || signingIn || clearingWorkspace || signupStarting || signupConfirming) && styles.buttonDisabled,
               pressed && styles.buttonPressed
             ]}
           >
@@ -729,13 +830,29 @@ export function BackendConfigScreen({
           </Pressable>
         </View>
 
+        <BackendConfigCreateOrgSection
+          visible={!hasSession && typeof onStartFreePilotSignup === "function"}
+          orgName={createOrgName}
+          email={createOrgEmail}
+          verificationCode={createOrgCode}
+          pendingSignupId={pendingSignupId}
+          creating={signupStarting}
+          confirming={signupConfirming}
+          status={signupStatus}
+          onOrgNameChange={setCreateOrgName}
+          onEmailChange={setCreateOrgEmail}
+          onVerificationCodeChange={setCreateOrgCode}
+          onStartPress={handleStartFreePilotSignup}
+          onConfirmPress={handleConfirmFreePilotSignup}
+        />
+
         <BackendConfigSessionSection
           authToken={authToken}
-          saving={saving}
+          saving={saving || signupStarting || signupConfirming}
           hasSession={hasSession}
           signingIn={signingIn}
           signInStatus={signInStatus}
-          canRunSignIn={canRunSignIn}
+          canRunSignIn={canRunSignIn && !signupStarting && !signupConfirming}
           canRunSignOut={canRunSignOut}
           onAuthTokenChange={handleAuthTokenChange}
           onSignInPress={handleSignIn}

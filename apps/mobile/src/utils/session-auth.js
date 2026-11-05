@@ -6,7 +6,10 @@ export const SESSION_AUTH_FIELDS = Object.freeze([
   "expiresAt",
   "issuedAt",
   "subject",
-  "tokenType"
+  "tokenType",
+  "orgId",
+  "userId",
+  "refreshExpiresAt"
 ]);
 
 export function normalizeSessionAuth(value) {
@@ -30,7 +33,26 @@ export function normalizeSessionAuth(value) {
     }
   }
 
+  // Session payloads may nest workspace identity under session/sessionAuth aliases.
+  if (!normalized.orgId) {
+    const nestedOrgId = sanitizeString(value?.session?.orgId || value?.org?.id, "");
+    if (nestedOrgId) {
+      normalized.orgId = nestedOrgId;
+    }
+  }
+  if (!normalized.userId) {
+    const nestedUserId = sanitizeString(value?.session?.userId || value?.userId, "");
+    if (nestedUserId) {
+      normalized.userId = nestedUserId;
+    }
+  }
+
   return normalized;
+}
+
+/** Prefer the workspace bound to the live session over the managed default org id. */
+export function resolveSessionOrgId(sessionAuth, fallbackOrgId = "") {
+  return sanitizeString(sessionAuth?.orgId, "") || sanitizeString(fallbackOrgId, "");
 }
 
 export function resolveSessionToken(sessionAuth) {

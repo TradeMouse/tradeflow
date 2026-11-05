@@ -27,6 +27,11 @@ export class FileBackedBillingStore {
   #lastPersistence = createPersistenceStatus(DEFAULT_PERSISTENCE);
   #now;
 
+  /** @type {Map<string, object>} pendingId → pending free-pilot signup */
+  #pendingSignups = new Map();
+  /** @type {Set<string>} in-process single-flight locks for confirm */
+  #confirmLocks = new Set();
+
   constructor({ filePath, now = () => new Date() } = {}) {
     this.#filePath = filePath;
     this.#now = now;
@@ -617,7 +622,346 @@ export class FileBackedBillingStore {
     return this.upsert(key, { processedWebhookEventIds: nextIds });
   }
 
+  async findOrgByBillingEmail(email) {
+    await this.#ensureLoaded();
+    const normalized = normalizeBillingEmail(email);
+    if (!normalized) {
+      return { billing: null, persistence: clone(this.#lastPersistence) };
+    }
+
+    for (const record of this.#records.values()) {
+      if (normalizeBillingEmail(record.billingEmail) === normalized) {
+        return {
+          billing: clone(record),
+          persistence: clone(this.#lastPersistence)
+        };
+      }
+    }
+
+    return { billing: null, persistence: clone(this.#lastPersistence) };
+  }
+
+  async createPendingSignup({
+    orgDisplayName,
+    email,
+    clientKey = "",
+    codeTtlMs = 15 * 60 * 1000,
+    maxStartsPerEmailPerHour = 3,
+    maxStartsPerClientPerHour = 8
+  } = {}) {
+    await this.#ensureLoaded();
+    this.#purgeExpiredPendingSignups();
+
+    const orgName = sanitizeString(orgDisplayName, 256) || "";
+    const normalizedEmail = normalizeBillingEmail(email);
+    const emailValidation = validateSignupEmail(email);
+    if (!orgName) {
+      return { ok: false, status: 422, error: "Company name is required", code: "org_name_required" };
+    }
+    if (!emailValidation.ok) {
+      return { ok: false, status: 422, error: emailValidation.error, code: emailValidation.code };
+    }
+
+    const existing = await this.findOrgByBillingEmail(normalizedEmail);
+    if (existing.billing) {
+      return {
+        ok: false,
+        status: 409,
+        error: "This email already has a Tradeflow workspace. Join with your access code or contact support.",
+        code: "email_org_exists",
+        orgId: existing.billing.orgId,
+        planId: existing.billing.planId,
+        billingStatus: existing.billing.billingStatus
+      };
+    }
+
+    const nowMs = this.#now().getTime();
+    const hourAgo = nowMs - 60 * 60 * 1000;
+    const emailStarts = [...this.#pendingSignups.values()].filter((entry) => {
+      return entry.email === normalizedEmail && Date.parse(entry.createdAt) >= hourAgo;
+    }).length;
+    if (emailStarts >= maxStartsPerEmailPerHour) {
+      return {
+        ok: false,
+        status: 429,
+        error: "Too many signup attempts for this email. Try again later.",
+        code: "signup_rate_limited"
+      };
+    }
+
+    const normalizedClientKey = sanitizeString(clientKey, 128) || "";
+    if (normalizedClientKey) {
+      const clientStarts = [...this.#pendingSignups.values()].filter((entry) => {
+        return entry.clientKey === normalizedClientKey && Date.parse(entry.createdAt) >= hourAgo;
+      }).length;
+      if (clientStarts >= maxStartsPerClientPerHour) {
+        return {
+          ok: false,
+          status: 429,
+          error: "Too many signup attempts from this device. Try again later.",
+          code: "signup_rate_limited"
+        };
+      }
+    }
+
+    // Supersede prior open challenges for the same email (kept for rate accounting).
+    for (const [id, entry] of this.#pendingSignups.entries()) {
+      if (entry.email === normalizedEmail && entry.status === "pending") {
+        this.#pendingSignups.set(id, {
+          ...entry,
+          status: "superseded",
+          codeHash: ""
+        });
+      }
+    }
+
+    const pendingSignupId = `psu_${randomBytes(12).toString("hex")}`;
+    const code = String(randomBytes(3).readUIntBE(0, 3) % 1_000_000).padStart(6, "0");
+    const createdAt = toIso(this.#now());
+    const expiresAt = toIso(new Date(nowMs + Math.max(60_000, Number(codeTtlMs) || 900_000)));
+    const pending = {
+      pendingSignupId,
+      status: "pending",
+      orgDisplayName: orgName,
+      email: normalizedEmail,
+      codeHash: hashSignupVerificationCode(code),
+      attempts: 0,
+      clientKey: normalizedClientKey,
+      createdAt,
+      expiresAt,
+      lastSentAt: createdAt
+    };
+    this.#pendingSignups.set(pendingSignupId, pending);
+    const persistence = await this.#persist();
+    if (!persistence.persisted) {
+      this.#pendingSignups.delete(pendingSignupId);
+      return {
+        ok: false,
+        status: 503,
+        error: "Unable to persist signup challenge",
+        persistence
+      };
+    }
+
+    return {
+      ok: true,
+      status: 200,
+      pendingSignupId,
+      email: normalizedEmail,
+      emailMasked: maskEmail(normalizedEmail),
+      orgDisplayName: orgName,
+      expiresAt,
+      verificationCode: code,
+      persistence
+    };
+  }
+
+  async cancelPendingSignup(pendingSignupId) {
+    await this.#ensureLoaded();
+    const id = sanitizeString(pendingSignupId, 128) || "";
+    if (!id || !this.#pendingSignups.has(id)) {
+      return { ok: true, status: 200, cancelled: false };
+    }
+    this.#pendingSignups.delete(id);
+    const persistence = await this.#persist();
+    return { ok: true, status: 200, cancelled: true, persistence };
+  }
+
+  /**
+   * Verify the email confirmation code and mark the challenge as confirming.
+   * Does NOT delete the pending row — callers must finishPendingSignup after
+   * org + access-code creation succeeds, or abortPendingSignupConfirm on failure,
+   * so a crash mid-create remains recoverable.
+   */
+  async beginConfirmPendingSignup({ pendingSignupId, code, maxAttempts = 5 } = {}) {
+    await this.#ensureLoaded();
+    this.#purgeExpiredPendingSignups();
+
+    const id = sanitizeString(pendingSignupId, 128) || "";
+    const normalizedCode = sanitizeString(code, 32) || "";
+    if (!id || !normalizedCode) {
+      return {
+        ok: false,
+        status: 422,
+        error: "Confirmation requires pendingSignupId and code",
+        code: "confirm_required"
+      };
+    }
+
+    if (this.#confirmLocks.has(id)) {
+      return {
+        ok: false,
+        status: 409,
+        error: "Confirmation already in progress. Wait a moment and retry.",
+        code: "confirm_in_flight"
+      };
+    }
+    this.#confirmLocks.add(id);
+    let holdConfirmLock = false;
+
+    try {
+      const pending = this.#pendingSignups.get(id);
+      if (!pending || (pending.status !== "pending" && pending.status !== "confirming")) {
+        return {
+          ok: false,
+          status: 404,
+          error: "Signup confirmation expired or not found. Start again.",
+          code: "pending_not_found"
+        };
+      }
+
+      if (pending.status === "confirming") {
+        return {
+          ok: false,
+          status: 409,
+          error: "Confirmation already in progress. Wait a moment and retry.",
+          code: "confirm_in_flight"
+        };
+      }
+
+      const expiresMs = Date.parse(pending.expiresAt);
+      if (!Number.isFinite(expiresMs) || expiresMs <= this.#now().getTime()) {
+        this.#pendingSignups.delete(id);
+        await this.#persist();
+        return {
+          ok: false,
+          status: 410,
+          error: "Confirmation code expired. Start signup again.",
+          code: "pending_expired"
+        };
+      }
+
+      const existing = await this.findOrgByBillingEmail(pending.email);
+      // A prior confirm may have created the org then failed before finish —
+      // allow recovery by returning that orgId instead of hard-blocking.
+      const existingOrgId = existing.billing?.orgId || "";
+
+      const expectedHash = pending.codeHash;
+      const providedHash = hashSignupVerificationCode(normalizedCode);
+      if (!expectedHash || expectedHash !== providedHash) {
+        const attempts = Number(pending.attempts) + 1;
+        pending.attempts = attempts;
+        if (attempts >= maxAttempts) {
+          this.#pendingSignups.delete(id);
+          await this.#persist();
+          return {
+            ok: false,
+            status: 429,
+            error: "Too many invalid confirmation attempts. Start signup again.",
+            code: "confirm_locked"
+          };
+        }
+        this.#pendingSignups.set(id, pending);
+        await this.#persist();
+        return {
+          ok: false,
+          status: 401,
+          error: "Invalid confirmation code",
+          code: "invalid_code",
+          attemptsRemaining: Math.max(0, maxAttempts - attempts)
+        };
+      }
+
+      const next = {
+        ...pending,
+        status: "confirming"
+      };
+      this.#pendingSignups.set(id, next);
+      const persistence = await this.#persist();
+      holdConfirmLock = true;
+      return {
+        ok: true,
+        status: 200,
+        pendingSignupId: id,
+        orgDisplayName: pending.orgDisplayName,
+        email: pending.email,
+        existingOrgId,
+        persistence
+      };
+    } catch (error) {
+      throw error;
+    } finally {
+      if (!holdConfirmLock) {
+        this.#confirmLocks.delete(id);
+      }
+    }
+  }
+
+  async finishPendingSignup(pendingSignupId) {
+    await this.#ensureLoaded();
+    const id = sanitizeString(pendingSignupId, 128) || "";
+    try {
+      if (id && this.#pendingSignups.has(id)) {
+        this.#pendingSignups.delete(id);
+        const persistence = await this.#persist();
+        return { ok: true, status: 200, persistence };
+      }
+      return { ok: true, status: 200, alreadyGone: true };
+    } finally {
+      if (id) {
+        this.#confirmLocks.delete(id);
+      }
+    }
+  }
+
+  async abortPendingSignupConfirm(pendingSignupId) {
+    await this.#ensureLoaded();
+    const id = sanitizeString(pendingSignupId, 128) || "";
+    try {
+      const pending = id ? this.#pendingSignups.get(id) : null;
+      if (pending && pending.status === "confirming") {
+        this.#pendingSignups.set(id, {
+          ...pending,
+          status: "pending"
+        });
+        const persistence = await this.#persist();
+        return { ok: true, status: 200, restored: true, persistence };
+      }
+      return { ok: true, status: 200, restored: false };
+    } finally {
+      if (id) {
+        this.#confirmLocks.delete(id);
+      }
+    }
+  }
+
+  /** @deprecated Prefer beginConfirmPendingSignup + finish/abort for recoverable creates. */
+  async confirmPendingSignup(options = {}) {
+    const begun = await this.beginConfirmPendingSignup(options);
+    if (!begun.ok) {
+      return begun;
+    }
+    await this.finishPendingSignup(begun.pendingSignupId);
+    return {
+      ok: true,
+      status: 200,
+      orgDisplayName: begun.orgDisplayName,
+      email: begun.email,
+      persistence: begun.persistence
+    };
+  }
+
+  #purgeExpiredPendingSignups() {
+    const nowMs = this.#now().getTime();
+    const rateWindowMs = 60 * 60 * 1000;
+    let changed = false;
+    for (const [id, entry] of this.#pendingSignups.entries()) {
+      const createdMs = Date.parse(entry?.createdAt);
+      const expiresMs = Date.parse(entry?.expiresAt);
+      const outsideRateWindow = Number.isFinite(createdMs) && createdMs < (nowMs - rateWindowMs);
+      const expiredPending = entry?.status === "pending"
+        && (!Number.isFinite(expiresMs) || expiresMs <= nowMs);
+      const staleTerminal = entry?.status !== "pending" && outsideRateWindow;
+      if (expiredPending || staleTerminal || !Number.isFinite(createdMs)) {
+        this.#pendingSignups.delete(id);
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
   getPersistenceSnapshot() {
+
     return clone(this.#lastPersistence);
   }
 
@@ -645,6 +989,7 @@ export class FileBackedBillingStore {
         await quarantineCorruptStoreFile(this.#filePath);
         this.#records = new Map();
         this.#accessCodeIndex = new Map();
+        this.#pendingSignups = new Map();
         this.#lastPersistence = createPersistenceStatus({
           attempted: true,
           persisted: true,
@@ -665,6 +1010,7 @@ export class FileBackedBillingStore {
 
       this.#records = records;
       this.#reindexAccessCodes();
+      this.#pendingSignups = loadPendingSignups(parsed.pendingSignups, { now: this.#now });
       this.#lastPersistence = createPersistenceStatus({
         attempted: true,
         persisted: true,
@@ -674,6 +1020,7 @@ export class FileBackedBillingStore {
       if (error && typeof error === "object" && error.code === "ENOENT") {
         this.#records = new Map();
         this.#accessCodeIndex = new Map();
+        this.#pendingSignups = new Map();
         this.#lastPersistence = createPersistenceStatus({
           attempted: true,
           persisted: true,
@@ -684,6 +1031,7 @@ export class FileBackedBillingStore {
 
       this.#records = new Map();
       this.#accessCodeIndex = new Map();
+      this.#pendingSignups = new Map();
       this.#lastPersistence = createPersistenceStatus({
         attempted: true,
         persisted: false,
@@ -733,9 +1081,22 @@ export class FileBackedBillingStore {
   }
 
   async #persist() {
+    this.#purgeExpiredPendingSignups();
     const payload = {
       version: 1,
-      orgs: Array.from(this.#records.values())
+      orgs: Array.from(this.#records.values()),
+      pendingSignups: Array.from(this.#pendingSignups.values()).map((entry) => ({
+        pendingSignupId: entry.pendingSignupId,
+        status: entry.status,
+        orgDisplayName: entry.orgDisplayName,
+        email: entry.email,
+        codeHash: entry.codeHash,
+        attempts: entry.attempts,
+        clientKey: entry.clientKey,
+        createdAt: entry.createdAt,
+        expiresAt: entry.expiresAt,
+        lastSentAt: entry.lastSentAt
+      }))
     };
 
     this.#writeQueue = this.#writeQueue.then(async () => {
@@ -888,6 +1249,107 @@ export function ensureOwnerMemberList(members, {
 
 export function memberCanManageTeam(member) {
   return Boolean(member && member.role === "owner" && member.status !== "revoked");
+}
+
+
+export function normalizeBillingEmail(email) {
+  return sanitizeString(String(email || "").trim().toLowerCase(), 320) || "";
+}
+
+const DISPOSABLE_EMAIL_DOMAINS = new Set([
+  "mailinator.com",
+  "guerrillamail.com",
+  "sharklasers.com",
+  "tempmail.com",
+  "10minutemail.com",
+  "trashmail.com",
+  "yopmail.com",
+  "discard.email",
+  "getnada.com"
+]);
+
+export function validateSignupEmail(email) {
+  const normalized = normalizeBillingEmail(email);
+  if (!normalized) {
+    return { ok: false, error: "Work email is required", code: "email_required" };
+  }
+  // Practical mailbox check — not full RFC; blocks spaces and requires domain+TLD.
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized) || normalized.length > 320) {
+    return { ok: false, error: "Enter a valid work email address", code: "email_invalid" };
+  }
+  const domain = normalized.split("@").pop() || "";
+  if (DISPOSABLE_EMAIL_DOMAINS.has(domain)) {
+    return {
+      ok: false,
+      error: "Use a real company or work email — temporary addresses are not allowed",
+      code: "email_disposable"
+    };
+  }
+  return { ok: true, email: normalized };
+}
+
+export function maskEmail(email) {
+  const normalized = normalizeBillingEmail(email);
+  const at = normalized.indexOf("@");
+  if (at <= 0) {
+    return "";
+  }
+  const local = normalized.slice(0, at);
+  const domain = normalized.slice(at + 1);
+  if (local.length <= 2) {
+    return `${local[0] || "*"}***@${domain}`;
+  }
+  return `${local[0]}***${local.slice(-1)}@${domain}`;
+}
+
+export function hashSignupVerificationCode(code) {
+  return createHash("sha256")
+    .update(`tradeflow-signup-verify|${sanitizeString(code, 32) || ""}`, "utf8")
+    .digest("hex");
+}
+
+function loadPendingSignups(rawList, { now = () => new Date() } = {}) {
+  const map = new Map();
+  const nowMs = now().getTime();
+  const rateWindowMs = 60 * 60 * 1000;
+  if (!Array.isArray(rawList)) {
+    return map;
+  }
+  for (const raw of rawList) {
+    const pendingSignupId = sanitizeString(raw?.pendingSignupId, 128) || "";
+    const email = normalizeBillingEmail(raw?.email);
+    const codeHash = sanitizeString(raw?.codeHash, 128) || "";
+    // Crash mid-confirm leaves status=confirming with no in-memory lock — reopen as pending.
+    const rawStatus = sanitizeString(raw?.status, 32) || "pending";
+    const status = rawStatus === "confirming" ? "pending" : rawStatus;
+    const createdAt = sanitizeString(raw?.createdAt, 64) || toIso(now());
+    const createdMs = Date.parse(createdAt);
+    const expiresAt = sanitizeString(raw?.expiresAt, 64) || "";
+    const expiresMs = Date.parse(expiresAt);
+    if (!pendingSignupId || !email || !Number.isFinite(createdMs)) {
+      continue;
+    }
+    if (status === "pending") {
+      if (!codeHash || !Number.isFinite(expiresMs) || expiresMs <= nowMs) {
+        continue;
+      }
+    } else if (createdMs < (nowMs - rateWindowMs)) {
+      continue;
+    }
+    map.set(pendingSignupId, {
+      pendingSignupId,
+      status,
+      orgDisplayName: sanitizeString(raw?.orgDisplayName, 256) || "",
+      email,
+      codeHash,
+      attempts: Math.max(0, Number(raw?.attempts) || 0),
+      clientKey: sanitizeString(raw?.clientKey, 128) || "",
+      createdAt,
+      expiresAt: expiresAt || createdAt,
+      lastSentAt: sanitizeString(raw?.lastSentAt, 64) || createdAt
+    });
+  }
+  return map;
 }
 
 export function hashAccessCode(accessCode) {

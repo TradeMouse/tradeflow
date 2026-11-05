@@ -37,6 +37,9 @@ test("inferRoutePattern groups the public/auth surface instead of collapsing it 
   assert.equal(inferRoutePattern("POST", "/api/billing/checkout"), "/api/billing/checkout");
   assert.equal(inferRoutePattern("POST", "/api/billing/portal"), "/api/billing/portal");
   assert.equal(inferRoutePattern("POST", "/api/billing/signup"), "/api/billing/signup");
+  assert.equal(inferRoutePattern("POST", "/api/billing/signup/start"), "/api/billing/signup/start");
+  assert.equal(inferRoutePattern("POST", "/api/billing/signup/confirm"), "/api/billing/signup/confirm");
+  assert.equal(inferRoutePattern("POST", "/api/billing/onboard"), "/api/billing/onboard");
   assert.equal(inferRoutePattern("GET", "/api/billing/pricing"), "/api/billing/pricing");
   assert.equal(inferRoutePattern("POST", "/api/billing/webhook"), "/api/billing/webhook");
   assert.equal(inferRoutePattern("GET", "/pricing"), "/pricing");
