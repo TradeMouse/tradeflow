@@ -2570,6 +2570,13 @@ function isHealthRoute(pathname) {
 }
 
 function resolvePublicRateLimitClientKey(request) {
+  const forwarded = sanitizeString(request.headers?.["x-forwarded-for"], 512) || "";
+  if (forwarded) {
+    const firstHop = sanitizeString(forwarded.split(",")[0], 128) || "";
+    if (firstHop) {
+      return firstHop;
+    }
+  }
   return sanitizeString(request.socket?.remoteAddress, 128) || "unknown";
 }
 

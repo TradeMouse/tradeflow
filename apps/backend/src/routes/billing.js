@@ -413,13 +413,7 @@ export function createBillingRouteSupport({
 
     const orgDisplayName = sanitize(payload?.orgName || payload?.orgDisplayName, 256) || "";
     const billingEmail = sanitize(payload?.email || payload?.billingEmail, 320) || "";
-    const clientKey = sanitize(
-      requestContext?.clientKey
-      || request?.socket?.remoteAddress
-      || request?.headers?.["x-forwarded-for"]
-      || "",
-      128
-    ) || "";
+    const clientKey = resolveSignupClientKey(request, requestContext, sanitize);
 
     const pending = await billingStore.createPendingSignup({
       orgDisplayName,
@@ -494,71 +488,90 @@ export function createBillingRouteSupport({
       return;
     }
 
-    const confirmed = await billingStore.confirmPendingSignup({
+    const begun = await billingStore.beginConfirmPendingSignup({
       pendingSignupId: payload?.pendingSignupId,
       code: payload?.code || payload?.verificationCode
     });
-    if (!confirmed.ok) {
-      writeJson(response, confirmed.status || 503, {
-        error: confirmed.error || "Unable to confirm signup",
-        code: confirmed.code || undefined,
-        attemptsRemaining: confirmed.attemptsRemaining
+    if (!begun.ok) {
+      writeJson(response, begun.status || 503, {
+        error: begun.error || "Unable to confirm signup",
+        code: begun.code || undefined,
+        attemptsRemaining: begun.attemptsRemaining
       });
       return;
     }
 
-    const orgDisplayName = confirmed.orgDisplayName;
-    const billingEmail = confirmed.email;
-    const orgId = buildSignupOrgId(orgDisplayName);
+    const pendingSignupId = begun.pendingSignupId;
+    const orgDisplayName = begun.orgDisplayName;
+    const billingEmail = begun.email;
     const plan = resolvePlanCatalogEntry("free");
-    const created = await billingStore.upsert(orgId, {
-      billingStatus: "free",
-      planId: "free",
-      orgDisplayName,
-      billingEmail,
-      seatLimit: plan.seatLimit,
-      smsIncludedMonthly: plan.smsIncludedMonthly
-    });
-    if (!created.ok) {
-      writeJson(response, created.status || 503, {
-        error: created.error || "Unable to create pilot billing record"
-      });
-      return;
-    }
 
-    const access = await billingStore.issueSignupAccessCode(orgId);
-    if (!access.ok) {
-      writeJson(response, access.status || 503, {
-        error: access.error || "Unable to issue access code"
-      });
-      return;
-    }
+    try {
+      let orgId = sanitize(begun.existingOrgId, 128) || "";
+      let createdNew = false;
+      if (!orgId) {
+        orgId = buildSignupOrgId(orgDisplayName);
+        const created = await billingStore.upsert(orgId, {
+          billingStatus: "free",
+          planId: "free",
+          orgDisplayName,
+          billingEmail,
+          seatLimit: plan.seatLimit,
+          smsIncludedMonthly: plan.smsIncludedMonthly
+        });
+        if (!created.ok) {
+          await billingStore.abortPendingSignupConfirm(pendingSignupId);
+          writeJson(response, created.status || 503, {
+            error: created.error || "Unable to create pilot billing record"
+          });
+          return;
+        }
+        createdNew = true;
+      }
 
-    const origin = typeof resolveRequestOrigin === "function"
-      ? resolveRequestOrigin(request)
-      : "http://localhost";
-    const base = String(origin || "http://localhost").replace(/\/$/, "");
-    const inviteLink = `${base}/join?accessCode=${encodeURIComponent(access.accessCode)}`;
+      const access = await billingStore.issueSignupAccessCode(orgId);
+      if (!access.ok) {
+        await billingStore.abortPendingSignupConfirm(pendingSignupId);
+        writeJson(response, access.status || 503, {
+          error: access.error || "Unable to issue access code"
+        });
+        return;
+      }
 
-    writeJson(response, 200, {
-      orgId,
-      accessCode: access.accessCode,
-      inviteLink,
-      created: true,
-      planId: "free",
-      billingStatus: "free",
-      orgDisplayName: access.billing?.orgDisplayName || orgDisplayName,
-      billingEmail: access.billing?.billingEmail || billingEmail,
-      note: "Workspace created. Open Tradeflow and join with this access code — or the app can sign you in automatically.",
-      billing: {
-        orgId: access.billing?.orgId || orgId,
+      await billingStore.finishPendingSignup(pendingSignupId);
+
+      const origin = typeof resolveRequestOrigin === "function"
+        ? resolveRequestOrigin(request)
+        : "http://localhost";
+      const base = String(origin || "http://localhost").replace(/\/$/, "");
+      const inviteLink = `${base}/join?accessCode=${encodeURIComponent(access.accessCode)}`;
+
+      writeJson(response, 200, {
+        orgId,
+        accessCode: access.accessCode,
+        inviteLink,
+        created: createdNew,
+        recovered: !createdNew,
         planId: "free",
         billingStatus: "free",
         orgDisplayName: access.billing?.orgDisplayName || orgDisplayName,
         billingEmail: access.billing?.billingEmail || billingEmail,
-        seatLimit: access.billing?.seatLimit || plan.seatLimit
-      }
-    });
+        note: "Workspace created. Open Tradeflow and join with this access code — or the app can sign you in automatically.",
+        billing: {
+          orgId: access.billing?.orgId || orgId,
+          planId: "free",
+          billingStatus: "free",
+          orgDisplayName: access.billing?.orgDisplayName || orgDisplayName,
+          billingEmail: access.billing?.billingEmail || billingEmail,
+          seatLimit: access.billing?.seatLimit || plan.seatLimit
+        }
+      });
+    } catch (error) {
+      await billingStore.abortPendingSignupConfirm(pendingSignupId);
+      writeJson(response, 500, {
+        error: sanitize(error?.message, 512) || "Signup confirmation failed"
+      });
+    }
   }
 
   async function handleOperatorOnboard(request, response) {
@@ -1603,6 +1616,27 @@ function shouldReturnSignupDevCode(env = process.env) {
     return true;
   }
   return String(env?.NODE_ENV || "").trim().toLowerCase() === "test";
+}
+
+/**
+ * Prefer the left-most X-Forwarded-For hop (Caddy / proxy client) over the
+ * direct socket address so signup rate limits are not collapsed behind one LB IP.
+ */
+export function resolveSignupClientKey(request, requestContext = null, sanitize = sanitizeString) {
+  const fromContext = sanitize(requestContext?.clientKey, 128) || "";
+  if (fromContext) {
+    return fromContext;
+  }
+
+  const forwarded = sanitize(request?.headers?.["x-forwarded-for"], 512) || "";
+  if (forwarded) {
+    const firstHop = sanitize(forwarded.split(",")[0], 128) || "";
+    if (firstHop) {
+      return firstHop;
+    }
+  }
+
+  return sanitize(request?.socket?.remoteAddress, 128) || "";
 }
 
 /**

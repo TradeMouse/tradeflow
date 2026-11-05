@@ -257,7 +257,9 @@ test("self-serve free pilot requires email confirmation and blocks duplicate ema
 
     const signupPage = await fetch(`${backend.baseUrl}/signup`);
     assert.equal(signupPage.status, 200);
-    assert.match(await signupPage.text(), /Pilot — free|Email me a code/);
+    const signupHtml = await signupPage.text();
+    assert.match(signupHtml, /Pilot — free|Email me a code/);
+    assert.match(signupHtml, /api\.tradeflow-llc\.com/);
   } finally {
     await backend.stop();
   }

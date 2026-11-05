@@ -158,6 +158,34 @@
     </main>
     <script>
       (function () {
+        // GitHub Pages / marketing hosts have no /api — same pattern as sms-consent.js.
+        const PRODUCTION_API_ORIGIN = "https://api.tradeflow-llc.com";
+
+        function isApiCapableOrigin(origin) {
+          try {
+            const hostname = new URL(origin).hostname.toLowerCase();
+            return (
+              hostname === "api.tradeflow-llc.com"
+              || hostname === "localhost"
+              || hostname === "127.0.0.1"
+              || hostname === "::1"
+              || hostname.endsWith(".test")
+              || hostname.endsWith(".local")
+            );
+          } catch (error) {
+            return false;
+          }
+        }
+
+        function resolveApiBase() {
+          const origin = window.location.origin;
+          if (isApiCapableOrigin(origin)) {
+            return origin;
+          }
+          return PRODUCTION_API_ORIGIN;
+        }
+
+        const apiBase = resolveApiBase().replace(/\/$/, "");
         const params = new URLSearchParams(window.location.search);
         const planFromQuery = (params.get("plan") || "").toLowerCase();
         const planEl = document.getElementById("planId");
@@ -171,6 +199,7 @@
         const paidFields = document.getElementById("paidFields");
         const confirmFields = document.getElementById("confirmFields");
         let pendingSignupId = "";
+        let submitting = false;
 
         function showStatus(message, tone) {
           statusEl.textContent = message;
@@ -197,6 +226,10 @@
 
         form.addEventListener("submit", async function (event) {
           event.preventDefault();
+          if (submitting) {
+            return;
+          }
+          submitting = true;
           submitBtn.disabled = true;
 
           const orgName = document.getElementById("orgName").value.trim();
@@ -207,7 +240,7 @@
             if (planId === "free") {
               if (!pendingSignupId) {
                 showStatus("Sending confirmation code…", "info");
-                const response = await fetch("/api/billing/signup/start", {
+                const response = await fetch(apiBase + "/api/billing/signup/start", {
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({ orgName: orgName, email: email })
@@ -223,12 +256,11 @@
                   (payload.devCode ? ("\n\nDev code: " + payload.devCode) : ""),
                   "info"
                 );
-                submitBtn.disabled = false;
                 return;
               }
 
               showStatus("Confirming and creating workspace…", "info");
-              const confirmResponse = await fetch("/api/billing/signup/confirm", {
+              const confirmResponse = await fetch(apiBase + "/api/billing/signup/confirm", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
@@ -251,7 +283,7 @@
             }
 
             showStatus("Creating workspace…", "info");
-            const response = await fetch("/api/billing/signup", {
+            const response = await fetch(apiBase + "/api/billing/signup", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
@@ -281,7 +313,15 @@
             }
           } catch (error) {
             showStatus(error.message || "Signup failed", "error");
-            submitBtn.disabled = false;
+          } finally {
+            submitting = false;
+            // Keep disabled after successful paid redirect / free confirm success;
+            // re-enable when user can still act (start→code step or error).
+            if (planEl.value !== "free" || !pendingSignupId || statusEl.dataset.tone === "error") {
+              submitBtn.disabled = false;
+            } else if (planEl.value === "free" && pendingSignupId && !/Access code \(save now\)/.test(statusEl.textContent || "")) {
+              submitBtn.disabled = false;
+            }
           }
         });
       })();

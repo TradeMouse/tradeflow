@@ -12,6 +12,7 @@ import {
   assertOnboardingAdmin,
   createBillingRouteSupport,
   createSaasCheckoutSession,
+  resolveSignupClientKey,
   toPublicBillingSummary,
   verifyStripeWebhookSignature
 } from "../apps/backend/src/routes/billing.js";
@@ -408,6 +409,23 @@ test("signup email validation rejects disposable domains and normalizes email", 
   assert.match(maskEmail("owner@shop.com"), /@shop\.com$/);
 });
 
+test("resolveSignupClientKey prefers x-forwarded-for over socket address", () => {
+  assert.equal(
+    resolveSignupClientKey({
+      headers: { "x-forwarded-for": "203.0.113.9, 10.0.0.1" },
+      socket: { remoteAddress: "127.0.0.1" }
+    }),
+    "203.0.113.9"
+  );
+  assert.equal(
+    resolveSignupClientKey({
+      headers: {},
+      socket: { remoteAddress: "127.0.0.1" }
+    }),
+    "127.0.0.1"
+  );
+});
+
 test("pending signup create/confirm issues one free org per email", async () => {
   const dir = await mkdtemp(join(tmpdir(), "tradeflow-signup-"));
   const store = new FileBackedBillingStore({
@@ -423,20 +441,29 @@ test("pending signup create/confirm issues one free org per email", async () => 
     assert.equal(started.ok, true);
     assert.ok(started.verificationCode);
 
-    const confirmed = await store.confirmPendingSignup({
+    const begun = await store.beginConfirmPendingSignup({
       pendingSignupId: started.pendingSignupId,
       code: started.verificationCode
     });
-    assert.equal(confirmed.ok, true);
-    assert.equal(confirmed.email, "boss@unit.shop");
+    assert.equal(begun.ok, true);
+    assert.equal(begun.email, "boss@unit.shop");
+
+    const parallel = await store.beginConfirmPendingSignup({
+      pendingSignupId: started.pendingSignupId,
+      code: started.verificationCode
+    });
+    assert.equal(parallel.ok, false);
+    assert.equal(parallel.code, "confirm_in_flight");
 
     const created = await store.upsert("org_unit_test", {
       billingStatus: "free",
       planId: "free",
-      orgDisplayName: confirmed.orgDisplayName,
-      billingEmail: confirmed.email
+      orgDisplayName: begun.orgDisplayName,
+      billingEmail: begun.email
     });
     assert.equal(created.ok, true);
+
+    await store.finishPendingSignup(begun.pendingSignupId);
 
     const blocked = await store.createPendingSignup({
       orgDisplayName: "Second",
@@ -445,6 +472,38 @@ test("pending signup create/confirm issues one free org per email", async () => 
     });
     assert.equal(blocked.ok, false);
     assert.equal(blocked.code, "email_org_exists");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("abortPendingSignupConfirm restores challenge after failed org create", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "tradeflow-signup-abort-"));
+  const store = new FileBackedBillingStore({
+    filePath: join(dir, "billing.json")
+  });
+
+  try {
+    const started = await store.createPendingSignup({
+      orgDisplayName: "Abort Shop",
+      email: "abort@unit.shop",
+      clientKey: "abort-client"
+    });
+    const begun = await store.beginConfirmPendingSignup({
+      pendingSignupId: started.pendingSignupId,
+      code: started.verificationCode
+    });
+    assert.equal(begun.ok, true);
+
+    const aborted = await store.abortPendingSignupConfirm(begun.pendingSignupId);
+    assert.equal(aborted.restored, true);
+
+    const retry = await store.beginConfirmPendingSignup({
+      pendingSignupId: started.pendingSignupId,
+      code: started.verificationCode
+    });
+    assert.equal(retry.ok, true);
+    await store.finishPendingSignup(retry.pendingSignupId);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

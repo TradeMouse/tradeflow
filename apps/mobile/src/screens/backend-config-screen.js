@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BackHandler,
   Keyboard,
@@ -148,6 +148,8 @@ export function BackendConfigScreen({
   const [signupStarting, setSignupStarting] = useState(false);
   const [signupConfirming, setSignupConfirming] = useState(false);
   const [signupStatus, setSignupStatus] = useState(() => createConnectionStatus());
+  const signupStartInFlightRef = useRef(false);
+  const signupConfirmInFlightRef = useRef(false);
   const isAdvancedMode = settingsMode === "advanced";
 
   const activeBaseUrl = deploymentProfile === DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM
@@ -600,9 +602,16 @@ export function BackendConfigScreen({
   }
 
   async function handleStartFreePilotSignup() {
-    if (typeof onStartFreePilotSignup !== "function" || signupStarting || signupConfirming) {
+    if (
+      typeof onStartFreePilotSignup !== "function"
+      || signupStarting
+      || signupConfirming
+      || signupStartInFlightRef.current
+      || signupConfirmInFlightRef.current
+    ) {
       return;
     }
+    signupStartInFlightRef.current = true;
     setSignupStarting(true);
     setSignupStatus(createConnectionStatus("checking", "Sending confirmation email…"));
     try {
@@ -627,14 +636,22 @@ export function BackendConfigScreen({
         sanitizeString(error?.message, "Couldn't start signup.") || "Couldn't start signup."
       ));
     } finally {
+      signupStartInFlightRef.current = false;
       setSignupStarting(false);
     }
   }
 
   async function handleConfirmFreePilotSignup() {
-    if (typeof onConfirmFreePilotSignup !== "function" || signupStarting || signupConfirming) {
+    if (
+      typeof onConfirmFreePilotSignup !== "function"
+      || signupStarting
+      || signupConfirming
+      || signupStartInFlightRef.current
+      || signupConfirmInFlightRef.current
+    ) {
       return;
     }
+    signupConfirmInFlightRef.current = true;
     setSignupConfirming(true);
     setSignupStatus(createConnectionStatus("checking", "Confirming and creating workspace…"));
     try {
@@ -664,6 +681,7 @@ export function BackendConfigScreen({
         sanitizeString(error?.message, "Couldn't confirm signup.") || "Couldn't confirm signup."
       ));
     } finally {
+      signupConfirmInFlightRef.current = false;
       setSignupConfirming(false);
     }
   }

@@ -29,6 +29,8 @@ export class FileBackedBillingStore {
 
   /** @type {Map<string, object>} pendingId → pending free-pilot signup */
   #pendingSignups = new Map();
+  /** @type {Set<string>} in-process single-flight locks for confirm */
+  #confirmLocks = new Set();
 
   constructor({ filePath, now = () => new Date() } = {}) {
     this.#filePath = filePath;
@@ -765,7 +767,13 @@ export class FileBackedBillingStore {
     return { ok: true, status: 200, cancelled: true, persistence };
   }
 
-  async confirmPendingSignup({ pendingSignupId, code, maxAttempts = 5 } = {}) {
+  /**
+   * Verify the email confirmation code and mark the challenge as confirming.
+   * Does NOT delete the pending row — callers must finishPendingSignup after
+   * org + access-code creation succeeds, or abortPendingSignupConfirm on failure,
+   * so a crash mid-create remains recoverable.
+   */
+  async beginConfirmPendingSignup({ pendingSignupId, code, maxAttempts = 5 } = {}) {
     await this.#ensureLoaded();
     this.#purgeExpiredPendingSignups();
 
@@ -780,75 +788,156 @@ export class FileBackedBillingStore {
       };
     }
 
-    const pending = this.#pendingSignups.get(id);
-    if (!pending || pending.status !== "pending") {
-      return {
-        ok: false,
-        status: 404,
-        error: "Signup confirmation expired or not found. Start again.",
-        code: "pending_not_found"
-      };
-    }
-
-    const expiresMs = Date.parse(pending.expiresAt);
-    if (!Number.isFinite(expiresMs) || expiresMs <= this.#now().getTime()) {
-      this.#pendingSignups.delete(id);
-      await this.#persist();
-      return {
-        ok: false,
-        status: 410,
-        error: "Confirmation code expired. Start signup again.",
-        code: "pending_expired"
-      };
-    }
-
-    const existing = await this.findOrgByBillingEmail(pending.email);
-    if (existing.billing) {
-      this.#pendingSignups.delete(id);
-      await this.#persist();
+    if (this.#confirmLocks.has(id)) {
       return {
         ok: false,
         status: 409,
-        error: "This email already has a Tradeflow workspace.",
-        code: "email_org_exists",
-        orgId: existing.billing.orgId
+        error: "Confirmation already in progress. Wait a moment and retry.",
+        code: "confirm_in_flight"
       };
     }
+    this.#confirmLocks.add(id);
+    let holdConfirmLock = false;
 
-    const expectedHash = pending.codeHash;
-    const providedHash = hashSignupVerificationCode(normalizedCode);
-    if (!expectedHash || expectedHash !== providedHash) {
-      const attempts = Number(pending.attempts) + 1;
-      pending.attempts = attempts;
-      if (attempts >= maxAttempts) {
+    try {
+      const pending = this.#pendingSignups.get(id);
+      if (!pending || (pending.status !== "pending" && pending.status !== "confirming")) {
+        return {
+          ok: false,
+          status: 404,
+          error: "Signup confirmation expired or not found. Start again.",
+          code: "pending_not_found"
+        };
+      }
+
+      if (pending.status === "confirming") {
+        return {
+          ok: false,
+          status: 409,
+          error: "Confirmation already in progress. Wait a moment and retry.",
+          code: "confirm_in_flight"
+        };
+      }
+
+      const expiresMs = Date.parse(pending.expiresAt);
+      if (!Number.isFinite(expiresMs) || expiresMs <= this.#now().getTime()) {
         this.#pendingSignups.delete(id);
         await this.#persist();
         return {
           ok: false,
-          status: 429,
-          error: "Too many invalid confirmation attempts. Start signup again.",
-          code: "confirm_locked"
+          status: 410,
+          error: "Confirmation code expired. Start signup again.",
+          code: "pending_expired"
         };
       }
-      this.#pendingSignups.set(id, pending);
-      await this.#persist();
-      return {
-        ok: false,
-        status: 401,
-        error: "Invalid confirmation code",
-        code: "invalid_code",
-        attemptsRemaining: Math.max(0, maxAttempts - attempts)
-      };
-    }
 
-    this.#pendingSignups.delete(id);
-    const persistence = await this.#persist();
+      const existing = await this.findOrgByBillingEmail(pending.email);
+      // A prior confirm may have created the org then failed before finish —
+      // allow recovery by returning that orgId instead of hard-blocking.
+      const existingOrgId = existing.billing?.orgId || "";
+
+      const expectedHash = pending.codeHash;
+      const providedHash = hashSignupVerificationCode(normalizedCode);
+      if (!expectedHash || expectedHash !== providedHash) {
+        const attempts = Number(pending.attempts) + 1;
+        pending.attempts = attempts;
+        if (attempts >= maxAttempts) {
+          this.#pendingSignups.delete(id);
+          await this.#persist();
+          return {
+            ok: false,
+            status: 429,
+            error: "Too many invalid confirmation attempts. Start signup again.",
+            code: "confirm_locked"
+          };
+        }
+        this.#pendingSignups.set(id, pending);
+        await this.#persist();
+        return {
+          ok: false,
+          status: 401,
+          error: "Invalid confirmation code",
+          code: "invalid_code",
+          attemptsRemaining: Math.max(0, maxAttempts - attempts)
+        };
+      }
+
+      const next = {
+        ...pending,
+        status: "confirming"
+      };
+      this.#pendingSignups.set(id, next);
+      const persistence = await this.#persist();
+      holdConfirmLock = true;
+      return {
+        ok: true,
+        status: 200,
+        pendingSignupId: id,
+        orgDisplayName: pending.orgDisplayName,
+        email: pending.email,
+        existingOrgId,
+        persistence
+      };
+    } catch (error) {
+      throw error;
+    } finally {
+      if (!holdConfirmLock) {
+        this.#confirmLocks.delete(id);
+      }
+    }
+  }
+
+  async finishPendingSignup(pendingSignupId) {
+    await this.#ensureLoaded();
+    const id = sanitizeString(pendingSignupId, 128) || "";
+    try {
+      if (id && this.#pendingSignups.has(id)) {
+        this.#pendingSignups.delete(id);
+        const persistence = await this.#persist();
+        return { ok: true, status: 200, persistence };
+      }
+      return { ok: true, status: 200, alreadyGone: true };
+    } finally {
+      if (id) {
+        this.#confirmLocks.delete(id);
+      }
+    }
+  }
+
+  async abortPendingSignupConfirm(pendingSignupId) {
+    await this.#ensureLoaded();
+    const id = sanitizeString(pendingSignupId, 128) || "";
+    try {
+      const pending = id ? this.#pendingSignups.get(id) : null;
+      if (pending && pending.status === "confirming") {
+        this.#pendingSignups.set(id, {
+          ...pending,
+          status: "pending"
+        });
+        const persistence = await this.#persist();
+        return { ok: true, status: 200, restored: true, persistence };
+      }
+      return { ok: true, status: 200, restored: false };
+    } finally {
+      if (id) {
+        this.#confirmLocks.delete(id);
+      }
+    }
+  }
+
+  /** @deprecated Prefer beginConfirmPendingSignup + finish/abort for recoverable creates. */
+  async confirmPendingSignup(options = {}) {
+    const begun = await this.beginConfirmPendingSignup(options);
+    if (!begun.ok) {
+      return begun;
+    }
+    await this.finishPendingSignup(begun.pendingSignupId);
     return {
       ok: true,
       status: 200,
-      orgDisplayName: pending.orgDisplayName,
-      email: pending.email,
-      persistence
+      orgDisplayName: begun.orgDisplayName,
+      email: begun.email,
+      persistence: begun.persistence
     };
   }
 
@@ -1230,7 +1319,9 @@ function loadPendingSignups(rawList, { now = () => new Date() } = {}) {
     const pendingSignupId = sanitizeString(raw?.pendingSignupId, 128) || "";
     const email = normalizeBillingEmail(raw?.email);
     const codeHash = sanitizeString(raw?.codeHash, 128) || "";
-    const status = sanitizeString(raw?.status, 32) || "pending";
+    // Crash mid-confirm leaves status=confirming with no in-memory lock — reopen as pending.
+    const rawStatus = sanitizeString(raw?.status, 32) || "pending";
+    const status = rawStatus === "confirming" ? "pending" : rawStatus;
     const createdAt = sanitizeString(raw?.createdAt, 64) || toIso(now());
     const createdMs = Date.parse(createdAt);
     const expiresAt = sanitizeString(raw?.expiresAt, 64) || "";
