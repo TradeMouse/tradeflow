@@ -310,6 +310,22 @@ export function createSessionStore({ accessTtlMs, refreshTtlMs, now = () => Date
         ok: true,
         session: formatSession(nextSession)
       };
+    },
+    revokePrincipal(orgId, userId) {
+      purgeExpiredSessions();
+      const principal = normalizePrincipal({ orgId, userId });
+      if (!principal) {
+        return { ok: false, reason: "invalid" };
+      }
+
+      const principalKey = getPrincipalSessionKey(principal);
+      const session = principalSessions.get(principalKey);
+      if (!session) {
+        return { ok: true, revoked: false };
+      }
+
+      deleteSession(session);
+      return { ok: true, revoked: true };
     }
   };
 }

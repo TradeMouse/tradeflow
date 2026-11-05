@@ -18,7 +18,8 @@ import {
   BackendConfigDeploymentSection,
   BackendConfigHeroCard,
   BackendConfigPricingSection,
-  BackendConfigSessionSection
+  BackendConfigSessionSection,
+  BackendConfigTeamSection
 } from "./backend-config-components.js";
 import {
   DEFAULT_BACKEND_POLICY,
@@ -92,7 +93,10 @@ export function BackendConfigScreen({
   onClearWorkspace,
   onFetchBilling = null,
   onOpenBillingPortal = null,
-  onCreateBillingCheckout = null
+  onCreateBillingCheckout = null,
+  onFetchMembers = null,
+  onInviteMember = null,
+  onRevokeMember = null
 }) {
   const [deploymentProfile, setDeploymentProfile] = useState(
     normalizeDeploymentProfile(initialConfig?.deploymentProfile)
@@ -124,6 +128,16 @@ export function BackendConfigScreen({
   const [portalLoading, setPortalLoading] = useState(false);
   const [checkoutLoading, setCheckoutLoading] = useState(false);
   const [checkoutPlanId, setCheckoutPlanId] = useState("");
+  const [members, setMembers] = useState([]);
+  const [seatLimit, setSeatLimit] = useState(0);
+  const [seatUsed, setSeatUsed] = useState(0);
+  const [canManageMembers, setCanManageMembers] = useState(false);
+  const [membersLoading, setMembersLoading] = useState(false);
+  const [membersError, setMembersError] = useState("");
+  const [inviteName, setInviteName] = useState("");
+  const [invitingMember, setInvitingMember] = useState(false);
+  const [lastInvite, setLastInvite] = useState(null);
+  const [revokingMemberId, setRevokingMemberId] = useState("");
   const isAdvancedMode = settingsMode === "advanced";
 
   const activeBaseUrl = deploymentProfile === DEPLOYMENT_PROFILE_ENTERPRISE_CUSTOM
@@ -256,6 +270,108 @@ export function BackendConfigScreen({
       void refreshBilling();
     }
   }, [authToken, hasSession, onFetchBilling, refreshBilling]);
+
+  const refreshMembers = useCallback(async () => {
+    if (typeof onFetchMembers !== "function") {
+      setMembersError("Sign in to manage teammates.");
+      return;
+    }
+    setMembersLoading(true);
+    setMembersError("");
+    try {
+      const payload = await onFetchMembers();
+      setMembers(Array.isArray(payload?.members) ? payload.members : []);
+      setSeatLimit(Number(payload?.seatLimit) || 0);
+      setSeatUsed(Number(payload?.seatUsed) || 0);
+      setCanManageMembers(Boolean(payload?.canManage));
+    } catch (error) {
+      setMembers([]);
+      setCanManageMembers(false);
+      setMembersError(
+        sanitizeString(error?.message, "Couldn't load team.") || "Couldn't load team."
+      );
+    } finally {
+      setMembersLoading(false);
+    }
+  }, [onFetchMembers]);
+
+  useEffect(() => {
+    if (typeof onFetchMembers === "function" && (hasSession || authToken)) {
+      void refreshMembers();
+    }
+  }, [authToken, hasSession, onFetchMembers, refreshMembers]);
+
+  async function handleInviteMember() {
+    if (typeof onInviteMember !== "function") {
+      setMembersError("Invites are unavailable until the app is connected.");
+      return;
+    }
+    setInvitingMember(true);
+    setMembersError("");
+    try {
+      const payload = await onInviteMember({
+        displayName: inviteName
+      });
+      setLastInvite({
+        accessCode: sanitizeString(payload?.accessCode, "") || "",
+        inviteLink: sanitizeString(payload?.inviteLink, "") || "",
+        member: payload?.member || null
+      });
+      setInviteName("");
+      if (Array.isArray(payload?.members)) {
+        setMembers(payload.members);
+      }
+      if (Number.isFinite(Number(payload?.seatLimit))) {
+        setSeatLimit(Number(payload.seatLimit));
+      }
+      if (Number.isFinite(Number(payload?.seatUsed))) {
+        setSeatUsed(Number(payload.seatUsed));
+      }
+    } catch (error) {
+      setMembersError(
+        sanitizeString(error?.message, "Couldn't create invite.") || "Couldn't create invite."
+      );
+    } finally {
+      setInvitingMember(false);
+    }
+  }
+
+  async function handleRevokeMember(member) {
+    if (typeof onRevokeMember !== "function") {
+      setMembersError("Removing teammates is unavailable until the app is connected.");
+      return;
+    }
+    const memberId = sanitizeString(member?.memberId || member?.userId, "");
+    if (!memberId) {
+      setMembersError("Missing member id.");
+      return;
+    }
+    setRevokingMemberId(memberId);
+    setMembersError("");
+    try {
+      const payload = await onRevokeMember(memberId);
+      if (Array.isArray(payload?.members)) {
+        setMembers(payload.members);
+      } else {
+        await refreshMembers();
+      }
+      if (Number.isFinite(Number(payload?.seatLimit))) {
+        setSeatLimit(Number(payload.seatLimit));
+      }
+      if (Number.isFinite(Number(payload?.seatUsed))) {
+        setSeatUsed(Number(payload.seatUsed));
+      }
+      if (lastInvite?.member?.memberId === memberId) {
+        setLastInvite(null);
+      }
+    } catch (error) {
+      setMembersError(
+        sanitizeString(error?.message, "Couldn't remove teammate.") || "Couldn't remove teammate."
+      );
+    } finally {
+      setRevokingMemberId("");
+    }
+  }
 
   async function handleManageBilling() {
     if (typeof onOpenBillingPortal !== "function") {
@@ -639,6 +755,25 @@ export function BackendConfigScreen({
           onManageBillingPress={handleManageBilling}
           onUpgradePress={handleUpgradePress}
         />
+
+        {typeof onFetchMembers === "function" && (hasSession || Boolean(authToken)) ? (
+          <BackendConfigTeamSection
+            members={members}
+            seatLimit={seatLimit || Number(billing?.seatLimit) || 0}
+            seatUsed={seatUsed || Number(billing?.seatUsed) || 0}
+            canManage={canManageMembers}
+            membersLoading={membersLoading}
+            membersError={membersError}
+            inviteName={inviteName}
+            inviting={invitingMember}
+            lastInvite={lastInvite}
+            revokingMemberId={revokingMemberId}
+            onInviteNameChange={setInviteName}
+            onRefreshMembers={refreshMembers}
+            onInvitePress={handleInviteMember}
+            onRevokePress={handleRevokeMember}
+          />
+        ) : null}
 
         <BackendConfigPricingSection
           defaultLaborRate={defaultLaborRate}

@@ -6,7 +6,8 @@ export function createAuthSessionRouteSupport({
   sanitizeString,
   sessionStore,
   tokenMap,
-  resolveDynamicAccessCode = null
+  resolveDynamicAccessCode = null,
+  onAccessCodeSignedIn = null
 } = {}) {
   function parseAuthSessionRoute(pathname) {
     if (pathname === "/api/auth/sign-in" || pathname === "/api/auth/session/sign-in") {
@@ -70,6 +71,18 @@ export function createAuthSessionRouteSupport({
       orgId: orgResolution.orgId,
       userId: principal.userId
     });
+
+    if (typeof onAccessCodeSignedIn === "function") {
+      try {
+        await onAccessCodeSignedIn(accessCode, {
+          orgId: orgResolution.orgId,
+          userId: principal.userId
+        });
+      } catch {
+        // Non-fatal: session is still valid even if join bookkeeping fails.
+      }
+    }
+
     writeJson(response, 200, {
       session
     });

@@ -54,6 +54,7 @@ const restoreModuleLoadStubs = installModuleLoadStubs({
 const restoreMobileSourceTranspiler = installMobileSourceTranspiler();
 const {
   BackendConfigBillingSection,
+  BackendConfigTeamSection,
   shouldOfferUpgradeCheckout
 } = mobileRequire("./src/screens/backend-config-components.js");
 const { toUserFacingErrorMessage } = mobileRequire("./src/ui/user-facing-error.js");
@@ -251,6 +252,25 @@ test("tradeflow client exposes billing endpoints", async () => {
         if (String(url).includes("/api/billing/checkout")) {
           return { checkout: { checkoutUrl: "https://checkout.stripe.com/c/pay/test" } };
         }
+        if (String(url).includes("/api/members")) {
+          if ((init?.method || "GET") === "POST") {
+            return {
+              accessCode: "tf_invite",
+              inviteLink: "https://api.example/join?accessCode=tf_invite",
+              member: { memberId: "mem_1", displayName: "Alex", role: "member", status: "invited" },
+              members: []
+            };
+          }
+          if ((init?.method || "GET") === "DELETE") {
+            return { member: { memberId: "mem_1", status: "revoked" }, members: [] };
+          }
+          return {
+            members: [{ memberId: "mem_owner", role: "owner", status: "active" }],
+            canManage: true,
+            seatLimit: 2,
+            seatUsed: 1
+          };
+        }
         return {
           billing: {
             planId: "starter",
@@ -278,9 +298,19 @@ test("tradeflow client exposes billing endpoints", async () => {
     const checkout = await client.createBillingCheckout({ planId: "pro", interval: "year" });
     assert.match(checkout.checkout.checkoutUrl, /checkout\.stripe\.com/);
 
+    const members = await client.listMembers();
+    assert.equal(members.canManage, true);
+    const invite = await client.inviteMember({ displayName: "Alex" });
+    assert.equal(invite.accessCode, "tf_invite");
+    const revoked = await client.revokeMember("mem_1");
+    assert.equal(revoked.member.status, "revoked");
+
     assert.ok(calls.some((call) => call.url.endsWith("/api/billing")));
     assert.ok(calls.some((call) => call.url.endsWith("/api/billing/portal") && call.method === "POST"));
     assert.ok(calls.some((call) => call.url.endsWith("/api/billing/checkout") && call.method === "POST"));
+    assert.ok(calls.some((call) => call.url.endsWith("/api/members") && call.method === "GET"));
+    assert.ok(calls.some((call) => call.url.endsWith("/api/members") && call.method === "POST"));
+    assert.ok(calls.some((call) => call.url.endsWith("/api/members/mem_1") && call.method === "DELETE"));
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -387,4 +417,67 @@ test("BackendConfigScreen free plan upgrade calls checkout and opens URL", async
 
   assert.deepEqual(checkoutCalls, [{ planId: "starter", interval: "month" }]);
   assert.deepEqual(linkingCalls, ["https://checkout.stripe.com/c/pay/starter"]);
+});
+
+test("BackendConfigTeamSection lists members and exposes invite/remove for owners", async () => {
+  const revokeCalls = [];
+  let renderer;
+  await act(() => {
+    renderer = TestRenderer.create(
+      React.createElement(BackendConfigTeamSection, {
+        members: [
+          {
+            memberId: "mem_owner",
+            userId: "user-owner",
+            displayName: "Owner",
+            role: "owner",
+            status: "active"
+          },
+          {
+            memberId: "mem_alex",
+            userId: "user-mem_alex",
+            displayName: "Alex",
+            role: "member",
+            status: "invited"
+          }
+        ],
+        seatLimit: 2,
+        seatUsed: 2,
+        canManage: true,
+        membersLoading: false,
+        membersError: "",
+        inviteName: "Sam",
+        inviting: false,
+        lastInvite: {
+          accessCode: "tf_example",
+          inviteLink: "https://api.example/join?accessCode=tf_example"
+        },
+        revokingMemberId: "",
+        onInviteNameChange: () => {},
+        onRefreshMembers: () => {},
+        onInvitePress: () => {},
+        onRevokePress: (member) => {
+          revokeCalls.push(member.memberId);
+        }
+      })
+    );
+  });
+
+  const text = renderer.root
+    .findAll((node) => node.type === reactNativeStub.Text)
+    .map(getTextContent)
+    .join(" ");
+  assert.match(text, /Team/);
+  assert.match(text, /2 \/ 2 seats/);
+  assert.match(text, /Alex/);
+  assert.match(text, /invite pending/);
+  assert.match(text, /tf_example/);
+  assert.match(text, /Create invite/);
+
+  const remove = collectPressables(renderer).find((node) => /Remove/.test(pressableLabel(node)));
+  assert.ok(remove);
+  await act(() => {
+    remove.props.onPress();
+  });
+  assert.deepEqual(revokeCalls, ["mem_alex"]);
 });

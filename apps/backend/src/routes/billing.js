@@ -11,6 +11,7 @@ import {
   resolveStripePriceId,
   SMS_OVERAGE_UNIT_AMOUNT_CENTS
 } from "../billing/plans.js";
+import { countOccupiedSeats } from "../storage/file-backed-billing-store.js";
 import { sanitizeString } from "../sanitize-string.js";
 
 const SAAS_PURPOSE = "saas_subscription";
@@ -784,12 +785,20 @@ export function toPublicBillingSummary(billing, entitlement) {
   const record = billing || {};
   const gate = entitlement || evaluateEntitlement(record);
   const plan = resolvePlanCatalogEntry(record.planId);
+  // Existing orgs often persist `members: []` before Team hydration. An empty
+  // array is truthy for Array.isArray, so fall back to the signup-owner seat
+  // the same way GET /api/members does until the roster is written.
+  const rawMembers = Array.isArray(record.members) ? record.members : [];
+  const occupiedSeats = rawMembers.length > 0
+    ? countOccupiedSeats(rawMembers)
+    : (record.accessCodeHash || record.signupUserId ? 1 : 0);
   return {
     orgId: record.orgId || "",
     billingStatus: gate.billingStatus,
     planId: plan.planId,
     planDisplayName: plan.displayName,
     seatLimit: gate.seatLimit,
+    seatUsed: occupiedSeats,
     smsIncludedMonthly: gate.smsIncludedMonthly,
     smsUsedPeriod: gate.smsUsedPeriod,
     smsOverageUnits: gate.smsOverageUnits,

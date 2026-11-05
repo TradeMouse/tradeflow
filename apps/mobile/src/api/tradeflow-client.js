@@ -359,6 +359,27 @@ export function createTradeflowClient(config) {
       });
     },
     getBilling: async () => request("/api/billing"),
+    listMembers: async () => request("/api/members"),
+    inviteMember: async ({ displayName } = {}) => {
+      const body = {};
+      const name = sanitizeString(displayName, "");
+      if (name) {
+        body.displayName = name;
+      }
+      return request("/api/members", {
+        method: "POST",
+        body
+      });
+    },
+    revokeMember: async (memberId) => {
+      const id = sanitizeString(memberId, "");
+      if (!id) {
+        throw new ApiError("Member id is required.", 422);
+      }
+      return request(`/api/members/${encodeURIComponent(id)}`, {
+        method: "DELETE"
+      });
+    },
     createBillingCheckout: async ({ planId = "starter", interval = "month", email } = {}) => {
       const body = {
         planId: sanitizeString(planId, "starter") || "starter",
