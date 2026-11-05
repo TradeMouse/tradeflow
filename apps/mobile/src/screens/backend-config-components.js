@@ -15,7 +15,7 @@ import { BrandMark } from "../ui/brand-mark.js";
 import { Banner } from "../ui/banner.js";
 import { COLORS, RADIUS, SPACING } from "../ui/theme.js";
 
-export function BackendConfigHeroCard() {
+export function BackendConfigHeroCard({ hasSession = false } = {}) {
   return (
     <View style={styles.heroCard}>
       <View style={styles.brandRow}>
@@ -26,10 +26,137 @@ export function BackendConfigHeroCard() {
         </View>
       </View>
       <Text style={styles.eyebrow}>Get Started</Text>
-      <Text style={styles.title}>Join workspace</Text>
+      <Text style={styles.title}>{hasSession ? "Workspace setup" : "Create or join"}</Text>
       <Text style={styles.subtitle}>
-        Paste your company access code or invite link, then tap Join Workspace.
+        {hasSession
+          ? "Your workspace session is active. Manage plan, team, and pricing below."
+          : "Create a free pilot workspace with your work email, or join with an invite code."}
       </Text>
+    </View>
+  );
+}
+
+export function BackendConfigCreateOrgSection({
+  visible = true,
+  orgName,
+  email,
+  verificationCode,
+  pendingSignupId,
+  creating,
+  confirming,
+  status,
+  onOrgNameChange,
+  onEmailChange,
+  onVerificationCodeChange,
+  onStartPress,
+  onConfirmPress
+}) {
+  if (!visible) {
+    return null;
+  }
+
+  const awaitingCode = Boolean(pendingSignupId);
+  const canStart = !creating
+    && !confirming
+    && String(orgName || "").trim().length > 1
+    && String(email || "").includes("@")
+    && typeof onStartPress === "function";
+  const canConfirm = !creating
+    && !confirming
+    && awaitingCode
+    && String(verificationCode || "").trim().length >= 4
+    && typeof onConfirmPress === "function";
+
+  return (
+    <View style={styles.sectionCard}>
+      <View style={styles.sectionHeaderRow}>
+        <View style={styles.sectionHeaderCopy}>
+          <Text style={styles.sectionKicker}>New shop</Text>
+          <Text style={styles.sectionTitle}>Create workspace</Text>
+        </View>
+      </View>
+      <Text style={styles.sectionCopy}>
+        Start a free pilot for your company. We email a confirmation code — no org is created until you confirm.
+      </Text>
+
+      <Text style={styles.label}>Company / shop name</Text>
+      <TextInput
+        autoCapitalize="words"
+        autoCorrect={false}
+        editable={!creating && !confirming}
+        onChangeText={onOrgNameChange}
+        placeholder="Acme Plumbing"
+        placeholderTextColor="#8a9892"
+        style={styles.input}
+        value={orgName}
+      />
+
+      <Text style={styles.label}>Work email</Text>
+      <TextInput
+        autoCapitalize="none"
+        autoCorrect={false}
+        editable={!creating && !confirming}
+        keyboardType="email-address"
+        onChangeText={onEmailChange}
+        placeholder="you@yourshop.com"
+        placeholderTextColor="#8a9892"
+        style={styles.input}
+        value={email}
+      />
+      <Text style={styles.note}>
+        One free pilot per email. Temporary or disposable addresses are blocked.
+      </Text>
+
+      <Pressable
+        disabled={!canStart}
+        onPress={onStartPress}
+        style={({ pressed }) => [
+          styles.primaryButton,
+          !canStart && styles.buttonDisabled,
+          pressed && styles.buttonPressed
+        ]}
+      >
+        <Text style={styles.primaryButtonText}>
+          {creating ? "Sending code…" : awaitingCode ? "Resend code" : "Email me a code"}
+        </Text>
+      </Pressable>
+
+      {awaitingCode ? (
+        <>
+          <Text style={styles.label}>Confirmation code</Text>
+          <TextInput
+            autoCapitalize="none"
+            autoCorrect={false}
+            editable={!creating && !confirming}
+            keyboardType="number-pad"
+            onChangeText={onVerificationCodeChange}
+            placeholder="6-digit code"
+            placeholderTextColor="#8a9892"
+            style={styles.input}
+            value={verificationCode}
+          />
+          <Pressable
+            disabled={!canConfirm}
+            onPress={onConfirmPress}
+            style={({ pressed }) => [
+              styles.secondaryButton,
+              !canConfirm && styles.buttonDisabled,
+              pressed && styles.buttonPressed
+            ]}
+          >
+            <Text style={styles.secondaryButtonText}>
+              {confirming ? "Creating workspace…" : "Confirm and create"}
+            </Text>
+          </Pressable>
+        </>
+      ) : null}
+
+      {status?.state === "success" ? (
+        <Banner tone="success">{status.message}</Banner>
+      ) : null}
+      {status?.state === "error" ? (
+        <Banner tone="warning">{status.message}</Banner>
+      ) : null}
     </View>
   );
 }

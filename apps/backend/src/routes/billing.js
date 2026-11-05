@@ -11,7 +11,10 @@ import {
   resolveStripePriceId,
   SMS_OVERAGE_UNIT_AMOUNT_CENTS
 } from "../billing/plans.js";
-import { countOccupiedSeats } from "../storage/file-backed-billing-store.js";
+import {
+  countOccupiedSeats,
+  maskEmail
+} from "../storage/file-backed-billing-store.js";
 import { sanitizeString } from "../sanitize-string.js";
 
 const SAAS_PURPOSE = "saas_subscription";
@@ -34,6 +37,7 @@ export function createBillingRouteSupport({
   billingSuccessUrl = process.env.TRADEFLOW_BILLING_SUCCESS_URL || "",
   billingCancelUrl = process.env.TRADEFLOW_BILLING_CANCEL_URL || "",
   onboardingAdminToken = process.env.TRADEFLOW_ONBOARDING_ADMIN_TOKEN || "",
+  deliveryPipeline = null,
   fetchImpl = globalThis.fetch,
   createCheckoutSession = createSaasCheckoutSession,
   createPortalSession = createBillingPortalSession,
@@ -49,6 +53,12 @@ export function createBillingRouteSupport({
     }
     if (pathname === "/api/billing/portal") {
       return { action: "portal" };
+    }
+    if (pathname === "/api/billing/signup/start") {
+      return { action: "signup-start" };
+    }
+    if (pathname === "/api/billing/signup/confirm") {
+      return { action: "signup-confirm" };
     }
     if (pathname === "/api/billing/signup") {
       return { action: "signup" };
@@ -75,6 +85,12 @@ export function createBillingRouteSupport({
         return;
       case "portal":
         await handleBillingPortal(request, response, { requestContext });
+        return;
+      case "signup-start":
+        await handleBillingSignupStart(request, response, { requestContext });
+        return;
+      case "signup-confirm":
+        await handleBillingSignupConfirm(request, response, { requestContext });
         return;
       case "signup":
         await handleBillingSignup(request, response, { requestContext });
@@ -381,6 +397,170 @@ export function createBillingRouteSupport({
     }
   }
 
+  async function handleBillingSignupStart(request, response, { requestContext } = {}) {
+    if (request.method !== "POST") {
+      writeJson(response, 405, { error: "Method not allowed" });
+      return;
+    }
+
+    let payload;
+    try {
+      payload = await readJsonBody(request);
+    } catch (error) {
+      writeJson(response, 400, { error: error.message });
+      return;
+    }
+
+    const orgDisplayName = sanitize(payload?.orgName || payload?.orgDisplayName, 256) || "";
+    const billingEmail = sanitize(payload?.email || payload?.billingEmail, 320) || "";
+    const clientKey = sanitize(
+      requestContext?.clientKey
+      || request?.socket?.remoteAddress
+      || request?.headers?.["x-forwarded-for"]
+      || "",
+      128
+    ) || "";
+
+    const pending = await billingStore.createPendingSignup({
+      orgDisplayName,
+      email: billingEmail,
+      clientKey
+    });
+    if (!pending.ok) {
+      writeJson(response, pending.status || 503, {
+        error: pending.error || "Unable to start signup",
+        code: pending.code || undefined
+      });
+      return;
+    }
+
+    const message = [
+      "Your Tradeflow confirmation code is:",
+      pending.verificationCode,
+      "",
+      "Enter this code in the app to create your free pilot workspace.",
+      "It expires in 15 minutes. If you did not request this, ignore this email."
+    ].join("\n");
+
+    let delivery = { ok: true, provider: "simulated", channel: "email" };
+    if (deliveryPipeline && typeof deliveryPipeline.send === "function") {
+      delivery = await deliveryPipeline.send({
+        channel: "email",
+        recipient: pending.email,
+        message,
+        idempotencyKey: `signup-verify:${pending.pendingSignupId}`
+      });
+    }
+
+    if (!delivery?.ok) {
+      if (typeof billingStore.cancelPendingSignup === "function") {
+        await billingStore.cancelPendingSignup(pending.pendingSignupId);
+      }
+      writeJson(response, 502, {
+        error: sanitize(delivery?.error, 512) || "Unable to send confirmation email",
+        code: "email_send_failed"
+      });
+      return;
+    }
+
+    const body = {
+      pendingSignupId: pending.pendingSignupId,
+      email: pending.emailMasked || maskEmail(pending.email),
+      orgDisplayName: pending.orgDisplayName,
+      expiresAt: pending.expiresAt,
+      deliveryProvider: delivery.provider || "simulated",
+      note: "We emailed a confirmation code. Enter it to create your free pilot workspace."
+    };
+
+    // Tests / local ops without Resend: return the code so flows stay automatable.
+    if (shouldReturnSignupDevCode(env)) {
+      body.devCode = pending.verificationCode;
+    }
+
+    writeJson(response, 200, body);
+  }
+
+  async function handleBillingSignupConfirm(request, response) {
+    if (request.method !== "POST") {
+      writeJson(response, 405, { error: "Method not allowed" });
+      return;
+    }
+
+    let payload;
+    try {
+      payload = await readJsonBody(request);
+    } catch (error) {
+      writeJson(response, 400, { error: error.message });
+      return;
+    }
+
+    const confirmed = await billingStore.confirmPendingSignup({
+      pendingSignupId: payload?.pendingSignupId,
+      code: payload?.code || payload?.verificationCode
+    });
+    if (!confirmed.ok) {
+      writeJson(response, confirmed.status || 503, {
+        error: confirmed.error || "Unable to confirm signup",
+        code: confirmed.code || undefined,
+        attemptsRemaining: confirmed.attemptsRemaining
+      });
+      return;
+    }
+
+    const orgDisplayName = confirmed.orgDisplayName;
+    const billingEmail = confirmed.email;
+    const orgId = buildSignupOrgId(orgDisplayName);
+    const plan = resolvePlanCatalogEntry("free");
+    const created = await billingStore.upsert(orgId, {
+      billingStatus: "free",
+      planId: "free",
+      orgDisplayName,
+      billingEmail,
+      seatLimit: plan.seatLimit,
+      smsIncludedMonthly: plan.smsIncludedMonthly
+    });
+    if (!created.ok) {
+      writeJson(response, created.status || 503, {
+        error: created.error || "Unable to create pilot billing record"
+      });
+      return;
+    }
+
+    const access = await billingStore.issueSignupAccessCode(orgId);
+    if (!access.ok) {
+      writeJson(response, access.status || 503, {
+        error: access.error || "Unable to issue access code"
+      });
+      return;
+    }
+
+    const origin = typeof resolveRequestOrigin === "function"
+      ? resolveRequestOrigin(request)
+      : "http://localhost";
+    const base = String(origin || "http://localhost").replace(/\/$/, "");
+    const inviteLink = `${base}/join?accessCode=${encodeURIComponent(access.accessCode)}`;
+
+    writeJson(response, 200, {
+      orgId,
+      accessCode: access.accessCode,
+      inviteLink,
+      created: true,
+      planId: "free",
+      billingStatus: "free",
+      orgDisplayName: access.billing?.orgDisplayName || orgDisplayName,
+      billingEmail: access.billing?.billingEmail || billingEmail,
+      note: "Workspace created. Open Tradeflow and join with this access code — or the app can sign you in automatically.",
+      billing: {
+        orgId: access.billing?.orgId || orgId,
+        planId: "free",
+        billingStatus: "free",
+        orgDisplayName: access.billing?.orgDisplayName || orgDisplayName,
+        billingEmail: access.billing?.billingEmail || billingEmail,
+        seatLimit: access.billing?.seatLimit || plan.seatLimit
+      }
+    });
+  }
+
   async function handleOperatorOnboard(request, response) {
     if (request.method !== "POST") {
       writeJson(response, 405, { error: "Method not allowed" });
@@ -520,8 +700,24 @@ export function createBillingRouteSupport({
       writeJson(response, 422, { error: "Signup requires orgName and email" });
       return;
     }
+    if (planId === "free") {
+      writeJson(response, 422, {
+        error: "Free pilot signup requires email confirmation via /api/billing/signup/start then /confirm"
+      });
+      return;
+    }
     if (planId !== "starter" && planId !== "pro") {
       writeJson(response, 422, { error: "Signup requires planId starter or pro" });
+      return;
+    }
+
+    const existing = await billingStore.findOrgByBillingEmail(billingEmail);
+    if (existing.billing) {
+      writeJson(response, 409, {
+        error: "This email already has a Tradeflow workspace",
+        code: "email_org_exists",
+        orgId: existing.billing.orgId
+      });
       return;
     }
 
@@ -1399,6 +1595,14 @@ function buildSignupOrgId(orgDisplayName) {
     .replace(/^-+|-+$/g, "")
     .slice(0, 24) || "shop";
   return `org_${slug}_${randomBytes(4).toString("hex")}`;
+}
+
+function shouldReturnSignupDevCode(env = process.env) {
+  const flag = String(env?.TRADEFLOW_SIGNUP_RETURN_DEV_CODE || "").trim().toLowerCase();
+  if (flag === "1" || flag === "true" || flag === "yes") {
+    return true;
+  }
+  return String(env?.NODE_ENV || "").trim().toLowerCase() === "test";
 }
 
 /**

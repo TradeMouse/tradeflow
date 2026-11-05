@@ -1,6 +1,6 @@
 import { sanitizeString } from "../utils/sanitize.js";
 
-import { normalizeSessionAuth } from "../utils/session-auth.js";
+import { normalizeSessionAuth, resolveSessionOrgId } from "../utils/session-auth.js";
 import { parseBootstrapAccessCode } from "../utils/bootstrap-access-code.js";
 import { recordApiBreadcrumb } from "../telemetry/crash-reporting.js";
 import { applyVoiceEditInstructions, summarizeVoiceEditChanges } from "../jobs/job-editing.js";
@@ -121,7 +121,10 @@ export function createTradeflowClient(config) {
     }
 
     const includeAuth = options.includeAuth !== false;
-    const resolvedOrgId = sanitizeString(options.orgIdOverride, "") || orgId;
+    const hasOrgOverride = Object.prototype.hasOwnProperty.call(options, "orgIdOverride");
+    const resolvedOrgId = hasOrgOverride
+      ? sanitizeString(options.orgIdOverride, "")
+      : (resolveSessionOrgId(sessionAuth, orgId) || orgId);
     const bearerToken = sanitizeString(options.authTokenOverride, "") || resolveAuthToken();
     const usingSessionToken = includeAuth && isCurrentSessionAccessToken(bearerToken);
     if (includeAuth && !bearerToken) {
@@ -235,30 +238,67 @@ export function createTradeflowClient(config) {
         throw new ApiError("Sign-in requires access code.", 422);
       }
 
+      // Access codes resolve their own org. Only send an explicit orgId when the
+      // caller provides one — otherwise managed default org-demo causes Cross-org 403.
+      const explicitOrgId = sanitizeString(signInOrgId, "");
+      const signInBody = { accessCode: normalizedAccessCode };
+      if (explicitOrgId) {
+        signInBody.orgId = explicitOrgId;
+      }
+
       const sessionPayload = await request("/api/auth/session/sign-in", {
         method: "POST",
         includeAuth: false,
-        orgIdOverride: sanitizeString(signInOrgId, orgId),
-        body: {
-          accessCode: normalizedAccessCode,
-          orgId: sanitizeString(signInOrgId, orgId)
-        }
+        orgIdOverride: explicitOrgId,
+        body: signInBody
       });
 
-      const nextSessionAuth = normalizeSessionAuth(
-        sessionPayload?.sessionAuth
+      const rawSession = sessionPayload?.sessionAuth
         || sessionPayload?.session
         || sessionPayload?.auth?.session
-      );
+        || null;
+      const nextSessionAuth = normalizeSessionAuth(rawSession);
 
       if (!nextSessionAuth) {
         throw new ApiError("Session sign-in response did not include access token.", 502);
       }
 
+      if (!nextSessionAuth.orgId) {
+        const sessionOrgId = sanitizeString(rawSession?.orgId, "");
+        if (sessionOrgId) {
+          nextSessionAuth.orgId = sessionOrgId;
+        }
+      }
+
       applySessionAuth(nextSessionAuth);
       return {
-        sessionAuth: { ...nextSessionAuth }
+        sessionAuth: { ...nextSessionAuth },
+        orgId: sanitizeString(nextSessionAuth.orgId, "")
       };
+    },
+    startFreePilotSignup: async ({ orgName, email } = {}) => {
+      const body = {
+        orgName: sanitizeString(orgName, ""),
+        email: sanitizeString(email, "")
+      };
+      return request("/api/billing/signup/start", {
+        method: "POST",
+        includeAuth: false,
+        orgIdOverride: "",
+        body
+      });
+    },
+    confirmFreePilotSignup: async ({ pendingSignupId, code } = {}) => {
+      const body = {
+        pendingSignupId: sanitizeString(pendingSignupId, ""),
+        code: sanitizeString(code, "")
+      };
+      return request("/api/billing/signup/confirm", {
+        method: "POST",
+        includeAuth: false,
+        orgIdOverride: "",
+        body
+      });
     },
     listJobs: async () => {
       const payload = await request("/api/jobs");

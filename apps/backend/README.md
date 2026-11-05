@@ -80,12 +80,21 @@ Auth hardening:
 
 All `/api/jobs*`, `/api/providers/*`, and `/metrics` endpoints require auth + org scope.
 
-Operator client onboarding (comp / free pilots):
+Self-serve organization signup (primary path for new clients):
 
-- `POST /api/billing/onboard` — create a free-pilot org and issue a one-time `tf_…` access code (or reissue for an existing org). Auth: `Authorization: Bearer <TRADEFLOW_ONBOARDING_ADMIN_TOKEN>`. Body: `{ "orgName": "Acme Plumbing", "email": "optional@shop.com" }` or `{ "reissueForOrgId": "org_…" }`.
-- `GET /onboard` — small operator UI for the same flow (enter the admin token in the form).
-- `GET /join?accessCode=…` — shareable client page that shows the code and Join Workspace steps.
-- Mobile redeems via App Setup → paste code or invite link → **Join Workspace** (session sign-in; same path as self-serve signup codes).
+- `POST /api/billing/signup/start` — public. Body `{ "orgName", "email" }`. Validates work email, enforces **one org per email**, rate-limits starts, emails a 6-digit confirmation code via Resend (simulated when unset). **No org is created yet.**
+- `POST /api/billing/signup/confirm` — public. Body `{ "pendingSignupId", "code" }`. On success creates `planId: free` / `billingStatus: free` org, issues `tf_…` access code + `/join` invite link.
+- Mobile: App Setup → **Create workspace** (company + work email → code → auto sign-in).
+- Web: `/signup` defaults to Pilot (free) with the same confirm flow; Starter/Pro still use Stripe Checkout via `POST /api/billing/signup`.
+- Anti-spam: disposable domains blocked; max 3 starts/email/hour and 8 starts/client/hour; confirm locked after 5 bad codes; duplicate verified email → `409 email_org_exists`.
+- Dev/test: when `NODE_ENV=test` or `TRADEFLOW_SIGNUP_RETURN_DEV_CODE=1`, start responses include `devCode`.
+
+Operator client onboarding (optional admin path):
+
+- `POST /api/billing/onboard` — create a free-pilot org and issue a `tf_…` access code (or reissue). Auth: `Authorization: Bearer <TRADEFLOW_ONBOARDING_ADMIN_TOKEN>`. Body: `{ "orgName": "Acme Plumbing", "email": "optional@shop.com" }` or `{ "reissueForOrgId": "org_…" }`.
+- `GET /onboard` — operator UI (enter the admin token in the form).
+- `GET /join?accessCode=…` — shareable client page with Join Workspace steps.
+- Mobile redeems via App Setup → paste code or invite link → **Join Workspace**.
 
 Self-serve team members (client-managed, no operator token):
 
@@ -93,7 +102,7 @@ Self-serve team members (client-managed, no operator token):
 - `POST /api/members` — owner invites a teammate; returns a one-time `tf_…` access code + `/join?accessCode=…` link (same redeem path as onboard/signup). Soft-gated by plan `seatLimit`.
 - `DELETE /api/members/:memberId` — owner revokes a member (invalidates their invite hash and live session). Cannot remove the last owner.
 - Mobile: App Setup → **Team** section after Join Workspace.
-- Paying self-serve remains `POST /api/billing/signup` + `/signup` (Stripe Checkout).
+- Paying self-serve remains `POST /api/billing/signup` + `/signup` (Stripe Checkout; also rejects emails that already own a workspace).
 
 Send endpoint notes:
 
@@ -347,6 +356,7 @@ See `docs/PHASE3_PROVIDER_SLO.md` for current SLO/error-budget policy.
 - `TRADEFLOW_BACKEND_STORAGE_COMPACTION_MAX_BYTES` (optional, default `5242880`)
 - `TRADEFLOW_REQUEST_BODY_LIMIT_BYTES` (optional, default `12000000`)
 - `TRADEFLOW_ONBOARDING_ADMIN_TOKEN` (optional; long random secret required to use `POST /api/billing/onboard` and the `/onboard` operator page for free-pilot client issuance)
+- `TRADEFLOW_SIGNUP_RETURN_DEV_CODE` (optional; `1`/`true` includes the email confirmation code in `/api/billing/signup/start` responses for local/QA — also on automatically when `NODE_ENV=test`)
 - `TRADEFLOW_AUTH_TOKENS` (JSON object mapping token => orgId or `{orgId,userId}`; required by default in all environments unless insecure dev fallback is explicitly enabled)
 - `TRADEFLOW_AUTH_ALLOW_INSECURE_DEV_DEFAULTS` (optional, default `false`; must be paired with local-context guard + `NODE_ENV=development|test` to enable legacy shared dev tokens)
 - `TRADEFLOW_AUTH_INSECURE_DEV_LOCAL_CONTEXT` (optional, default `false`; explicit local-only guard required with `TRADEFLOW_AUTH_ALLOW_INSECURE_DEV_DEFAULTS=true`)

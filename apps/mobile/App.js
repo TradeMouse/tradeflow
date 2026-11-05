@@ -900,15 +900,16 @@ export default function App() {
         ...value,
         runtimePlatform: Platform.OS
       });
+      // Do not pass managed default orgId — access codes resolve their own workspace.
       const result = await probeClient.signInWithAccessCode({
-        accessCode: value?.authToken,
-        orgId: value?.orgId
+        accessCode: value?.authToken
       });
 
       return {
         ok: true,
         message: "Session sign-in succeeded. You can save and continue.",
-        sessionAuth: result?.sessionAuth || null
+        sessionAuth: result?.sessionAuth || null,
+        orgId: result?.orgId || result?.sessionAuth?.orgId || ""
       };
     } catch (error) {
       logUiError("config_sign_in", error);
@@ -918,6 +919,42 @@ export default function App() {
       };
     }
   }, []);
+
+  const handleStartFreePilotSignup = useCallback(async ({ orgName, email } = {}) => {
+    try {
+      const probeClient = createTradeflowClient({
+        ...(backendConfigRef.current || backendConfig || {}),
+        runtimePlatform: Platform.OS
+      });
+      return await probeClient.startFreePilotSignup({ orgName, email });
+    } catch (error) {
+      logUiError("config_signup_start", error);
+      throw error;
+    }
+  }, [backendConfig]);
+
+  const handleConfirmFreePilotSignup = useCallback(async ({ pendingSignupId, code } = {}) => {
+    try {
+      const probeClient = createTradeflowClient({
+        ...(backendConfigRef.current || backendConfig || {}),
+        runtimePlatform: Platform.OS
+      });
+      const created = await probeClient.confirmFreePilotSignup({ pendingSignupId, code });
+      const accessCode = sanitizeString(created?.accessCode, "");
+      if (!accessCode) {
+        throw new Error("Signup did not return an access code.");
+      }
+      const signIn = await probeClient.signInWithAccessCode({ accessCode });
+      return {
+        ...created,
+        sessionAuth: signIn?.sessionAuth || null,
+        orgId: signIn?.orgId || created?.orgId || ""
+      };
+    } catch (error) {
+      logUiError("config_signup_confirm", error);
+      throw error;
+    }
+  }, [backendConfig]);
 
   const handleSessionSignOut = useCallback(async (value) => {
     const nextConfig = clearBackendCredentials(value || backendConfig || {});
@@ -1125,6 +1162,8 @@ export default function App() {
         initialConfig={backendConfig}
         onSignIn={handleSessionSignIn}
         onSignOut={handleSessionSignOut}
+        onStartFreePilotSignup={handleStartFreePilotSignup}
+        onConfirmFreePilotSignup={handleConfirmFreePilotSignup}
         onClearWorkspace={handleClearWorkspaceData}
         onValidateConnection={handleValidateConnection}
         onFetchBilling={handleFetchBilling}
@@ -1291,7 +1330,8 @@ function formatDuration(durationMillis) {
 
 function buildMediaRequestHeaders(config) {
   const authToken = sanitizeString(resolveAuthToken(config), "");
-  const orgId = sanitizeString(config?.orgId, "");
+  const orgId = sanitizeString(config?.sessionAuth?.orgId, "")
+    || sanitizeString(config?.orgId, "");
   if (!authToken || !orgId) {
     return undefined;
   }

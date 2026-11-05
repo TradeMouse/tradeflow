@@ -1542,8 +1542,7 @@ test("mobile client signInWithAccessCode stores session and uses it on subsequen
 
   try {
     const signInResult = await client.signInWithAccessCode({
-      accessCode: "access-code-123",
-      orgId: "org-mobile"
+      accessCode: "access-code-123"
     });
     assert.equal(signInResult.sessionAuth?.accessToken, "session-token-signed-in");
     assert.equal(client.getSessionAuth()?.accessToken, "session-token-signed-in");
@@ -1554,9 +1553,10 @@ test("mobile client signInWithAccessCode stores session and uses it on subsequen
     assert.equal(requests[0].url, "https://backend.test/api/auth/session/sign-in");
     assert.equal(requests[0].init.method, "POST");
     assert.equal(Object.prototype.hasOwnProperty.call(requests[0].init.headers, "Authorization"), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(requests[0].init.headers, "x-tradeflow-org"), false);
     const signInBody = JSON.parse(requests[0].init.body || "{}");
     assert.equal(signInBody.accessCode, "access-code-123");
-    assert.equal(signInBody.orgId, "org-mobile");
+    assert.equal(Object.prototype.hasOwnProperty.call(signInBody, "orgId"), false);
 
     assert.equal(requests[1].url, "https://backend.test/api/jobs");
     assert.equal(requests[1].init.headers.Authorization, "Bearer session-token-signed-in");
@@ -1590,15 +1590,14 @@ test("mobile client signInWithAccessCode accepts invite links with accessCode qu
 
   try {
     const signInResult = await client.signInWithAccessCode({
-      accessCode: "https://join.tradeflow.test/?accessCode=invite-code-789&ref=app",
-      orgId: "org-mobile"
+      accessCode: "https://join.tradeflow.test/?accessCode=invite-code-789&ref=app"
     });
     assert.equal(signInResult.sessionAuth?.accessToken, "session-token-signed-in");
 
     assert.equal(requests.length, 1);
     const signInBody = JSON.parse(requests[0].init.body || "{}");
     assert.equal(signInBody.accessCode, "invite-code-789");
-    assert.equal(signInBody.orgId, "org-mobile");
+    assert.equal(Object.prototype.hasOwnProperty.call(signInBody, "orgId"), false);
   } finally {
     globalThis.fetch = originalFetch;
   }

@@ -356,7 +356,8 @@ const billingRoutes = createBillingRouteSupport({
   resolveRequestOrigin,
   sanitizeString,
   tokenMap,
-  sessionStore
+  sessionStore,
+  deliveryPipeline
 });
 const providerRoutes = createProviderApiRouteSupport({
   authenticate: authenticateRequest,
@@ -2558,7 +2559,7 @@ function readProviderRateLimit(value, fallback, { min, max } = {}) {
   return parsed;
 }
 
-const PUBLIC_UNAUTHENTICATED_ROUTE_PATTERN = /^\/api\/(customer-signoffs(\/approve)?|public\/customer-signoffs\/[^/]+(\/approve)?|sms-consents(\/public|\/approve)?|billing\/(pricing|signup|onboard|webhook))$/;
+const PUBLIC_UNAUTHENTICATED_ROUTE_PATTERN = /^\/api\/(customer-signoffs(\/approve)?|public\/customer-signoffs\/[^/]+(\/approve)?|sms-consents(\/public|\/approve)?|billing\/(pricing|signup(\/(start|confirm))?|onboard|webhook))$/;
 
 function isPublicUnauthenticatedRoute(pathname) {
   return PUBLIC_UNAUTHENTICATED_ROUTE_PATTERN.test(sanitizeString(pathname, 2_000) || "");

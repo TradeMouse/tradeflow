@@ -396,3 +396,56 @@ test("billing webhook route verifies signature when secret configured", async ()
 
   await rm(tempDir, { recursive: true, force: true });
 });
+
+test("signup email validation rejects disposable domains and normalizes email", async () => {
+  const { validateSignupEmail, normalizeBillingEmail, maskEmail } = await import(
+    "../apps/backend/src/storage/file-backed-billing-store.js"
+  );
+  assert.equal(normalizeBillingEmail(" Owner@Shop.COM "), "owner@shop.com");
+  assert.equal(validateSignupEmail("owner@shop.com").ok, true);
+  assert.equal(validateSignupEmail("bad").ok, false);
+  assert.equal(validateSignupEmail("a@mailinator.com").code, "email_disposable");
+  assert.match(maskEmail("owner@shop.com"), /@shop\.com$/);
+});
+
+test("pending signup create/confirm issues one free org per email", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "tradeflow-signup-"));
+  const store = new FileBackedBillingStore({
+    filePath: join(dir, "billing.json")
+  });
+
+  try {
+    const started = await store.createPendingSignup({
+      orgDisplayName: "Unit Shop",
+      email: "boss@unit.shop",
+      clientKey: "test-client"
+    });
+    assert.equal(started.ok, true);
+    assert.ok(started.verificationCode);
+
+    const confirmed = await store.confirmPendingSignup({
+      pendingSignupId: started.pendingSignupId,
+      code: started.verificationCode
+    });
+    assert.equal(confirmed.ok, true);
+    assert.equal(confirmed.email, "boss@unit.shop");
+
+    const created = await store.upsert("org_unit_test", {
+      billingStatus: "free",
+      planId: "free",
+      orgDisplayName: confirmed.orgDisplayName,
+      billingEmail: confirmed.email
+    });
+    assert.equal(created.ok, true);
+
+    const blocked = await store.createPendingSignup({
+      orgDisplayName: "Second",
+      email: "boss@unit.shop",
+      clientKey: "test-client"
+    });
+    assert.equal(blocked.ok, false);
+    assert.equal(blocked.code, "email_org_exists");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
