@@ -484,7 +484,8 @@ const membersRoutes = createMembersRouteSupport({
   billingStore,
   sessionStore,
   tokenMap,
-  resolveRequestOrigin
+  resolveRequestOrigin,
+  publicAppBaseUrl: sanitizeString(process.env.TRADEFLOW_PUBLIC_APP_BASE_URL, 2_000) || ""
 });
 let store = null;
 
@@ -547,7 +548,9 @@ const server = createServer(async (request, response) => {
       const persistenceReady = !persistenceStrictMode || readiness.persistence.persisted;
       const providerReady = !providerReadiness.strictMode || providerReadiness.ready;
       const deliveryReady = !deliveryReadiness.strictMode || deliveryReadiness.ready;
-      const ready = persistenceReady && providerReady && deliveryReady;
+      const emailConfigured = Boolean(deliveryReadiness?.email?.configured);
+      const signupEmailReady = !isProductionNodeEnv(process.env.NODE_ENV) || emailConfigured;
+      const ready = persistenceReady && providerReady && deliveryReady && signupEmailReady;
       writeJson(response, ready ? 200 : 503, {
         ready,
         service: "tradeflow-backend",
@@ -555,6 +558,8 @@ const server = createServer(async (request, response) => {
         persistenceStrictMode,
         persistence: readiness.persistence,
         providerReadiness,
+        signupEmailReady,
+        emailConfigured,
         deliveryReadiness: redactDeliveryReadinessForPublicHealth(deliveryReadiness)
       });
       return;
@@ -2580,7 +2585,7 @@ function readProviderRateLimit(value, fallback, { min, max } = {}) {
   return parsed;
 }
 
-const PUBLIC_UNAUTHENTICATED_ROUTE_PATTERN = /^\/api\/(customer-signoffs(\/approve)?|public\/customer-signoffs\/[^/]+(\/approve)?|sms-consents(\/public|\/approve)?|billing\/(pricing|signup(\/(start|confirm))?|onboard|webhook))$/;
+const PUBLIC_UNAUTHENTICATED_ROUTE_PATTERN = /^\/api\/(customer-signoffs(\/approve)?|public\/customer-signoffs\/[^/]+(\/approve)?|sms-consents(\/public|\/approve)?|billing\/(pricing|signup(\/(start|confirm|claim))?|onboard|webhook))$/;
 
 function isPublicUnauthenticatedRoute(pathname) {
   return PUBLIC_UNAUTHENTICATED_ROUTE_PATTERN.test(sanitizeString(pathname, 2_000) || "");

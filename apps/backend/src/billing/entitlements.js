@@ -12,9 +12,15 @@ const ENTITLED_STATUSES = new Set(["free", "trialing", "active"]);
  * past_due remains entitled for PAST_DUE_GRACE_MS from pastDueSince (or updatedAt fallback).
  */
 export function evaluateEntitlement(billingRecord, { now = () => new Date() } = {}) {
-  const record = billingRecord && typeof billingRecord === "object" ? billingRecord : {};
-  const plan = resolvePlanCatalogEntry(record.planId);
+  if (!billingRecord || typeof billingRecord !== "object") {
+    return missingBillingEntitlement();
+  }
+  const record = billingRecord;
   const billingStatus = normalizeBillingStatus(record.billingStatus);
+  if (!billingStatus) {
+    return missingBillingEntitlement();
+  }
+  const plan = resolvePlanCatalogEntry(record.planId);
   const nowMs = toMs(now());
 
   let entitled = ENTITLED_STATUSES.has(billingStatus);
@@ -78,8 +84,10 @@ export function billingGateDeniedPayload(entitlement, feature = "feature") {
     code: "billing_entitlement_denied",
     billing: {
       billingStatus: status,
-      planId: entitlement?.planId || "free",
-      planDisplayName: entitlement?.planDisplayName || PLAN_CATALOG.free.displayName,
+      planId: entitlement?.billingStatus === "missing" ? "" : (entitlement?.planId || "free"),
+      planDisplayName: entitlement?.billingStatus === "missing"
+        ? "No plan"
+        : (entitlement?.planDisplayName || PLAN_CATALOG.free.displayName),
       reason: entitlement?.reason || "not_entitled",
       graceEndsAt: entitlement?.graceEndsAt || "",
       manageBillingHint: "Open Workspace → Plan & billing to update payment or choose a plan."
@@ -100,6 +108,9 @@ export function buildGateCopy(feature, billingStatus, entitlement) {
   }
   if (billingStatus === "incomplete") {
     return `${featureLabel} is unavailable until checkout completes. Finish signup in Plan & billing.`;
+  }
+  if (billingStatus === "missing") {
+    return `${featureLabel} needs an explicit Tradeflow plan. Free stays free until you start Pro, and a workspace with no billing record is not on Free.`;
   }
   return `${featureLabel} is unavailable on the current billing status (${billingStatus}).`;
 }
@@ -132,12 +143,25 @@ function billingGateReason(status) {
   }
 }
 
+function missingBillingEntitlement() {
+  return {
+    entitled: false,
+    graceActive: false,
+    graceEndsAt: "",
+    billingStatus: "missing",
+    planId: "",
+    planDisplayName: "No plan",
+    seatLimit: 0,
+    smsIncludedMonthly: 0,
+    smsUsedPeriod: 0,
+    smsOverageUnits: 0,
+    depositsEntitled: false,
+    reason: "missing_billing"
+  };
+}
+
 function normalizeBillingStatus(value) {
-  const status = String(value || "").trim().toLowerCase();
-  if (!status) {
-    return "free";
-  }
-  return status;
+  return String(value || "").trim().toLowerCase();
 }
 
 function toMs(value) {

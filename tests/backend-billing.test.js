@@ -61,6 +61,9 @@ test("evaluateEntitlement keeps free/active entitled and applies 7-day past_due 
   const now = () => new Date("2026-10-06T12:00:00.000Z");
 
   assert.equal(evaluateEntitlement({ billingStatus: "free", planId: "free" }, { now }).entitled, true);
+  assert.equal(evaluateEntitlement(null, { now }).entitled, false);
+  assert.equal(evaluateEntitlement({}, { now }).reason, "missing_billing");
+  assert.equal(evaluateEntitlement({ planId: "starter" }, { now }).billingStatus, "missing");
   assert.equal(evaluateEntitlement({ billingStatus: "active", planId: "starter" }, { now }).entitled, true);
   assert.equal(evaluateEntitlement({ billingStatus: "canceled", planId: "starter" }, { now }).entitled, false);
 
@@ -227,8 +230,8 @@ test("billing routes: summary, soft gate, webhook idempotency, SMS overage repor
     { action: "summary" }
   );
   assert.equal(captured.status, 200);
-  assert.equal(captured.body.billing.billingStatus, "free");
-  assert.equal(captured.body.billing.entitled, true);
+  assert.equal(captured.body.billing.billingStatus, "missing");
+  assert.equal(captured.body.billing.entitled, false);
 
   await store.upsert("org-demo", {
     billingStatus: "canceled",

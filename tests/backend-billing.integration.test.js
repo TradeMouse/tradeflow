@@ -5,6 +5,7 @@ import { authHeaders, startBackend } from "./helpers/backend-test-harness.js";
 test("billing API, pricing page, and soft gate work end-to-end", async () => {
   const backend = await startBackend({
     seedJobs: [],
+    seedBilling: false,
     envOverrides: {
       TRADEFLOW_STRIPE_SECRET_KEY: "",
       NODE_ENV: "test"
@@ -35,8 +36,9 @@ test("billing API, pricing page, and soft gate work end-to-end", async () => {
     });
     assert.equal(summaryResponse.status, 200);
     const summary = await summaryResponse.json();
-    assert.equal(summary.billing.billingStatus, "free");
-    assert.equal(summary.billing.entitled, true);
+    assert.equal(summary.billing.billingStatus, "missing");
+    assert.equal(summary.billing.entitled, false);
+    assert.equal(summary.billing.planId, "");
 
     const checkoutResponse = await fetch(`${backend.baseUrl}/api/billing/checkout`, {
       method: "POST",
@@ -59,7 +61,7 @@ test("billing API, pricing page, and soft gate work end-to-end", async () => {
     const portal = await portalResponse.json();
     assert.match(portal.portal.portalUrl, /simulated-billing-portal/);
 
-    const signupResponse = await fetch(`${backend.baseUrl}/api/billing/signup`, {
+    const unverified = await fetch(`${backend.baseUrl}/api/billing/signup`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -69,11 +71,45 @@ test("billing API, pricing page, and soft gate work end-to-end", async () => {
         interval: "year"
       })
     });
-    assert.equal(signupResponse.status, 200);
-    const signup = await signupResponse.json();
-    assert.match(signup.orgId, /^org_/);
-    assert.match(signup.accessCode, /^tf_/);
-    assert.ok(signup.checkout?.checkoutUrl);
+    assert.equal(unverified.status, 422);
+    assert.equal((await unverified.json()).code, "email_confirmation_required");
+
+    const startedPaid = await fetch(`${backend.baseUrl}/api/billing/signup/start`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        orgName: "Test Shop",
+        email: "owner@test.shop",
+        planId: "pro",
+        interval: "year"
+      })
+    });
+    assert.equal(startedPaid.status, 200);
+    const startedPaidBody = await startedPaid.json();
+    const confirmedPaid = await fetch(`${backend.baseUrl}/api/billing/signup/confirm`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        pendingSignupId: startedPaidBody.pendingSignupId,
+        code: startedPaidBody.devCode
+      })
+    });
+    assert.equal(confirmedPaid.status, 200);
+    const confirmedPaidBody = await confirmedPaid.json();
+    assert.equal(confirmedPaidBody.accessCode, undefined);
+    assert.equal(confirmedPaidBody.emailVerified, true);
+    assert.match(confirmedPaidBody.checkout.checkoutUrl, /simulated-billing-checkout/);
+    const claimed = await fetch(`${backend.baseUrl}/api/billing/signup/claim`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        orgId: confirmedPaidBody.orgId,
+        checkoutSessionId: confirmedPaidBody.checkout.sessionId
+      })
+    });
+    assert.equal(claimed.status, 200);
+    const claimedBody = await claimed.json();
+    assert.match(claimedBody.accessCode, /^tf_/);
 
     const signupPage = await fetch(`${backend.baseUrl}/signup`);
     assert.equal(signupPage.status, 200);
@@ -274,6 +310,39 @@ test("self-serve free pilot requires email confirmation and blocks duplicate ema
     assert.match(signupHtml, /\$29\/mo/);
     assert.match(signupHtml, /flex-direction:\s*column/);
     assert.match(signupHtml, /api\.tradeflow-llc\.com/);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("production signup start fails closed when email delivery is not configured", async () => {
+  const backend = await startBackend({
+    seedJobs: [],
+    seedBilling: false,
+    envOverrides: {
+      NODE_ENV: "production",
+      TRADEFLOW_AUTH_TOKENS: JSON.stringify({
+        "dev-local-token": { orgId: "org-demo", userId: "user-dev" }
+      }),
+      TRADEFLOW_EMAIL_RESEND_API_KEY: "",
+      TRADEFLOW_EMAIL_RESEND_FROM_ADDRESS: ""
+    }
+  });
+  try {
+    const ready = await fetch(`${backend.baseUrl}/health/ready`);
+    assert.equal(ready.status, 503);
+    const readyBody = await ready.json();
+    assert.equal(readyBody.ready, false);
+    assert.equal(readyBody.signupEmailReady, false);
+    assert.equal(readyBody.emailConfigured, false);
+
+    const start = await fetch(`${backend.baseUrl}/api/billing/signup/start`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ orgName: "No Mail", email: "owner@nomail.shop" })
+    });
+    assert.equal(start.status, 503);
+    assert.equal((await start.json()).code, "email_not_configured");
   } finally {
     await backend.stop();
   }

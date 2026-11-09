@@ -177,7 +177,8 @@ export function publicPricingPayload() {
       `New Pro subscriptions include a ${PRO_TRIAL_DAYS}-day trial when Stripe Checkout is configured`,
       "Pro is a solo workspace. Crew, for extra people, is coming soon",
       "Billed per organization workspace",
-      "SMS overage auto-metered at $0.02 per message"
+      "SMS overage auto-metered at $0.02 per message",
+      "Free is an explicit plan and stays free until you start Pro. A workspace with no billing record is not on Free."
     ]
   };
 }

@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { sanitizeString } from "../sanitize-string.js";
-import { resolvePlanCatalogEntry } from "../billing/plans.js";
+import { canonicalizePlanId, resolvePlanCatalogEntry } from "../billing/plans.js";
 import {
   voiceEstimateLimitDeniedPayload,
   voiceEstimateUsageSnapshot
@@ -737,6 +737,8 @@ export class FileBackedBillingStore {
   async createPendingSignup({
     orgDisplayName,
     email,
+    planId = "free",
+    interval = "month",
     clientKey = "",
     codeTtlMs = 15 * 60 * 1000,
     maxStartsPerEmailPerHour = 3,
@@ -812,11 +814,15 @@ export class FileBackedBillingStore {
     const code = String(randomBytes(3).readUIntBE(0, 3) % 1_000_000).padStart(6, "0");
     const createdAt = toIso(this.#now());
     const expiresAt = toIso(new Date(nowMs + Math.max(60_000, Number(codeTtlMs) || 900_000)));
+    const normalizedPlan = canonicalizePlanId(sanitizeString(planId, 32), { fallback: "free" });
+    const normalizedInterval = sanitizeString(interval, 16)?.toLowerCase() === "year" ? "year" : "month";
     const pending = {
       pendingSignupId,
       status: "pending",
       orgDisplayName: orgName,
       email: normalizedEmail,
+      planId: normalizedPlan === "pro" ? "pro" : "free",
+      interval: normalizedInterval,
       codeHash: hashSignupVerificationCode(code),
       attempts: 0,
       clientKey: normalizedClientKey,
@@ -968,6 +974,8 @@ export class FileBackedBillingStore {
         pendingSignupId: id,
         orgDisplayName: pending.orgDisplayName,
         email: pending.email,
+        planId: pending.planId || "free",
+        interval: pending.interval || "month",
         existingOrgId,
         persistence
       };
@@ -1183,6 +1191,8 @@ export class FileBackedBillingStore {
         status: entry.status,
         orgDisplayName: entry.orgDisplayName,
         email: entry.email,
+        planId: entry.planId || "free",
+        interval: entry.interval || "month",
         codeHash: entry.codeHash,
         attempts: entry.attempts,
         clientKey: entry.clientKey,
@@ -1244,6 +1254,7 @@ export function normalizeBillingRecord(orgId, raw = {}, { now = () => new Date()
     billingEmail: sanitizeString(raw?.billingEmail, 320) || "",
     orgDisplayName: sanitizeString(raw?.orgDisplayName, 256) || "",
     accessCodeHash: sanitizeString(raw?.accessCodeHash, 128) || "",
+    pendingCheckoutSessionId: sanitizeString(raw?.pendingCheckoutSessionId, 256) || "",
     signupUserId: sanitizeString(raw?.signupUserId, 128) || "",
     members: Array.isArray(raw?.members)
       ? raw.members.map((entry) => normalizeMemberRecord(entry, { now })).filter(Boolean)
@@ -1463,6 +1474,8 @@ function loadPendingSignups(rawList, { now = () => new Date() } = {}) {
       pendingSignupId,
       status,
       orgDisplayName: sanitizeString(raw?.orgDisplayName, 256) || "",
+      planId: sanitizeString(raw?.planId, 32)?.toLowerCase() || "free",
+      interval: sanitizeString(raw?.interval, 16)?.toLowerCase() === "year" ? "year" : "month",
       email,
       codeHash,
       attempts: Math.max(0, Number(raw?.attempts) || 0),
