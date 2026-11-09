@@ -15,6 +15,8 @@ COPY apps/web/signoff.html ./apps/web/signoff.html
 COPY apps/web/sms-consent.html ./apps/web/sms-consent.html
 COPY apps/web/pricing.html ./apps/web/pricing.html
 COPY apps/web/signup.html ./apps/web/signup.html
+COPY apps/web/join.html ./apps/web/join.html
+COPY apps/web/onboard.html ./apps/web/onboard.html
 COPY apps/web/src ./apps/web/src
 # Brand mark + related assets referenced by API-hosted consent/sign-off HTML.
 COPY apps/web/assets ./apps/web/assets

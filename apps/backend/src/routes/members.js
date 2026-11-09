@@ -17,8 +17,16 @@ export function createMembersRouteSupport({
   sessionStore,
   tokenMap,
   resolveRequestOrigin,
+  publicAppBaseUrl = "",
   sanitizeString: sanitize = sanitizeString
 } = {}) {
+  function buildJoinLink(request) {
+    const configured = sanitize(publicAppBaseUrl, 2_000);
+    const origin = configured
+      || (typeof resolveRequestOrigin === "function" ? resolveRequestOrigin(request) : "");
+    const base = String(origin || "http://localhost").replace(/\/$/, "");
+    return `${base}/join`;
+  }
   function parseMembersRoute(pathname) {
     if (pathname === "/api/members") {
       return { action: "collection" };
@@ -172,11 +180,7 @@ export function createMembersRouteSupport({
       return;
     }
 
-    const origin = typeof resolveRequestOrigin === "function"
-      ? resolveRequestOrigin(request)
-      : "http://localhost";
-    const base = String(origin || "http://localhost").replace(/\/$/, "");
-    const inviteLink = `${base}/join`;
+    const inviteLink = buildJoinLink(request);
 
     writeJson(response, 200, {
       member: invited.member,

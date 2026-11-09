@@ -102,6 +102,18 @@ function resolveDocumentFile(pathname) {
     case "/customer-signoff":
     case "/customer-signoff.html":
       return "signoff.html";
+    case "/signup":
+    case "/signup.html":
+      return "signup.html";
+    case "/join":
+    case "/join.html":
+      return "join.html";
+    case "/onboard":
+    case "/onboard.html":
+      return "onboard.html";
+    case "/pricing":
+    case "/pricing.html":
+      return "pricing.html";
     default:
       return null;
   }

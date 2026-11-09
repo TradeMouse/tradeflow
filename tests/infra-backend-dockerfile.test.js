@@ -42,6 +42,13 @@ test("backend Dockerfile drops root via entrypoint and declares a container-leve
     "image must declare its own HEALTHCHECK so `docker run` without the compose file still gets liveness/readiness signal"
   );
   assert.match(contents, /\/health\/ready/, "HEALTHCHECK should probe the readiness endpoint, not just liveness");
+  for (const page of ["signoff.html", "sms-consent.html", "pricing.html", "signup.html", "join.html", "onboard.html"]) {
+    assert.match(
+      contents,
+      new RegExp(`COPY apps/web/${page} \\./apps/web/${page}`),
+      `image must copy ${page} so the API host can serve it`
+    );
+  }
 });
 
 test("backend docker entrypoint chowns persistence paths then drops to node", async () => {
