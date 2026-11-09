@@ -1816,8 +1816,8 @@ function shouldReturnSignupDevCode(env = process.env) {
 }
 
 /**
- * Prefer the left-most X-Forwarded-For hop (Caddy / proxy client) over the
- * direct socket address so signup rate limits are not collapsed behind one LB IP.
+ * Caddy reverse_proxy appends the real client to X-Forwarded-For. Rate limits
+ * use that last hop. A single value is both the first and the last hop.
  */
 export function resolveSignupClientKey(request, requestContext = null, sanitize = sanitizeString) {
   const fromContext = sanitize(requestContext?.clientKey, 128) || "";
@@ -1827,9 +1827,12 @@ export function resolveSignupClientKey(request, requestContext = null, sanitize 
 
   const forwarded = sanitize(request?.headers?.["x-forwarded-for"], 512) || "";
   if (forwarded) {
-    const firstHop = sanitize(forwarded.split(",")[0], 128) || "";
-    if (firstHop) {
-      return firstHop;
+    const hops = forwarded
+      .split(",")
+      .map((hop) => sanitize(hop, 128) || "")
+      .filter(Boolean);
+    if (hops.length > 0) {
+      return hops[hops.length - 1];
     }
   }
 

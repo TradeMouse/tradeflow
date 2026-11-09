@@ -431,13 +431,20 @@ test("signup email validation rejects disposable domains and normalizes email", 
   assert.match(maskEmail("owner@shop.com"), /@shop\.com$/);
 });
 
-test("resolveSignupClientKey prefers x-forwarded-for over socket address", () => {
+test("resolveSignupClientKey uses the proxy-appended x-forwarded-for hop", () => {
   assert.equal(
     resolveSignupClientKey({
       headers: { "x-forwarded-for": "203.0.113.9, 10.0.0.1" },
       socket: { remoteAddress: "127.0.0.1" }
     }),
-    "203.0.113.9"
+    "10.0.0.1"
+  );
+  assert.equal(
+    resolveSignupClientKey({
+      headers: { "x-forwarded-for": "198.51.100.20" },
+      socket: { remoteAddress: "127.0.0.1" }
+    }),
+    "198.51.100.20"
   );
   assert.equal(
     resolveSignupClientKey({

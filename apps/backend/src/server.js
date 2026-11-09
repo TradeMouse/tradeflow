@@ -2596,14 +2596,23 @@ function isHealthRoute(pathname) {
 }
 
 function resolvePublicRateLimitClientKey(request) {
+  // Caddy's reverse_proxy appends the connecting client to X-Forwarded-For.
+  // The last hop is the address the proxy added. The left-most value is
+  // whatever the caller supplied and is not a client identity.
   const forwarded = sanitizeString(request.headers?.["x-forwarded-for"], 512) || "";
-  if (forwarded) {
-    const firstHop = sanitizeString(forwarded.split(",")[0], 128) || "";
-    if (firstHop) {
-      return firstHop;
-    }
+  const appended = proxyAppendedClientAddress(forwarded);
+  if (appended) {
+    return appended;
   }
   return sanitizeString(request.socket?.remoteAddress, 128) || "unknown";
+}
+
+function proxyAppendedClientAddress(forwarded) {
+  const hops = String(forwarded || "")
+    .split(",")
+    .map((hop) => sanitizeString(hop, 128) || "")
+    .filter(Boolean);
+  return hops.length > 0 ? hops[hops.length - 1] : "";
 }
 
 function createProviderRequestLimiter({ maxRequests, windowMs }) {
