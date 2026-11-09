@@ -278,3 +278,94 @@ test("self-serve free pilot requires email confirmation and blocks duplicate ema
     await backend.stop();
   }
 });
+
+test("members cannot wipe org data or change billing; owners and static tokens still can", async () => {
+  const backend = await startBackend({
+    seedJobs: [{ id: "job-keep", status: "draft", customer: { name: "Ada" } }],
+    envOverrides: {
+      NODE_ENV: "test",
+      TRADEFLOW_ONBOARDING_ADMIN_TOKEN: "test-onboarding-admin-token"
+    }
+  });
+
+  function sessionHeaders(session) {
+    return {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${session.accessToken}`,
+      "x-tradeflow-org": session.orgId
+    };
+  }
+
+  try {
+    const bootstrap = await fetch(`${backend.baseUrl}/api/billing/onboard`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer test-onboarding-admin-token"
+      },
+      body: JSON.stringify({ orgName: "Gated Shop", email: "gated@shop.test" })
+    });
+    assert.equal(bootstrap.status, 200);
+    const created = await bootstrap.json();
+
+    const ownerSignIn = await fetch(`${backend.baseUrl}/api/auth/session/sign-in`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ accessCode: created.accessCode })
+    });
+    assert.equal(ownerSignIn.status, 200);
+    const ownerSession = (await ownerSignIn.json()).session;
+
+    const invite = await fetch(`${backend.baseUrl}/api/members`, {
+      method: "POST",
+      headers: sessionHeaders(ownerSession),
+      body: JSON.stringify({ displayName: "Crew" })
+    });
+    assert.equal(invite.status, 200);
+    const invited = await invite.json();
+
+    const memberSignIn = await fetch(`${backend.baseUrl}/api/auth/session/sign-in`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ accessCode: invited.accessCode })
+    });
+    assert.equal(memberSignIn.status, 200);
+    const memberSession = (await memberSignIn.json()).session;
+
+    const jobs = await fetch(`${backend.baseUrl}/api/jobs`, {
+      headers: sessionHeaders(memberSession)
+    });
+    assert.equal(jobs.status, 200);
+
+    for (const [method, path] of [
+      ["DELETE", "/api/orgs/data"],
+      ["POST", "/api/orgs/data/retention"],
+      ["POST", "/api/billing/checkout"],
+      ["POST", "/api/billing/portal"]
+    ]) {
+      const denied = await fetch(`${backend.baseUrl}${path}`, {
+        method,
+        headers: sessionHeaders(memberSession),
+        body: method === "DELETE" ? undefined : JSON.stringify({ planId: "starter", interval: "month" })
+      });
+      assert.equal(denied.status, 403, `${method} ${path}`);
+      const body = await denied.json();
+      assert.equal(body.code, "owner_required");
+    }
+
+    const ownerCheckout = await fetch(`${backend.baseUrl}/api/billing/checkout`, {
+      method: "POST",
+      headers: sessionHeaders(ownerSession),
+      body: JSON.stringify({ planId: "starter", interval: "month" })
+    });
+    assert.equal(ownerCheckout.status, 200);
+
+    const staticWipe = await fetch(`${backend.baseUrl}/api/orgs/data`, {
+      method: "DELETE",
+      headers: authHeaders()
+    });
+    assert.equal(staticWipe.status, 200);
+  } finally {
+    await backend.stop();
+  }
+});

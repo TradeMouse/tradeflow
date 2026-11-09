@@ -712,17 +712,12 @@ const server = createServer(async (request, response) => {
     }
 
     if (url.pathname === "/api/orgs/data" || url.pathname === "/api/orgs/data/retention") {
-      const auth = authenticateRequest(request, tokenMap, sessionStore);
-      if (!auth.ok) {
-        writeJson(response, auth.status, { error: auth.error });
+      const owner = await billingRoutes.assertOrgOwner(request);
+      if (!owner.ok) {
+        writeJson(response, owner.status, { error: owner.error, code: owner.code });
         return;
       }
-
-      const orgResolution = resolveRequestOrg(request, auth.principal.orgId);
-      if (!orgResolution.ok) {
-        writeJson(response, 403, { error: orgResolution.error });
-        return;
-      }
+      const orgResolution = { orgId: owner.orgId };
 
       const isRetentionRoute = url.pathname === "/api/orgs/data/retention";
       const expectedMethod = isRetentionRoute ? "POST" : "DELETE";

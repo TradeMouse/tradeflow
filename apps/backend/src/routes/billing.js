@@ -112,6 +112,65 @@ export function createBillingRouteSupport({
     }
   }
 
+  function presentedBearerToken(request) {
+    const authorization = request?.headers?.authorization;
+    if (typeof authorization !== "string" || !authorization.startsWith("Bearer ")) {
+      return "";
+    }
+    return authorization.slice("Bearer ".length).trim();
+  }
+
+  async function assertOrgOwner(request) {
+    const auth = authenticate(request, tokenMap, sessionStore);
+    if (!auth.ok) {
+      return { ok: false, status: auth.status, error: auth.error };
+    }
+
+    const orgResolution = resolveRequestOrg(request, auth.principal.orgId);
+    if (!orgResolution.ok) {
+      return { ok: false, status: 403, error: orgResolution.error };
+    }
+
+    const bearer = presentedBearerToken(request);
+    if (bearer && tokenMap?.has(bearer)) {
+      return {
+        ok: true,
+        orgId: orgResolution.orgId,
+        principal: auth.principal,
+        via: "static_token"
+      };
+    }
+
+    await billingStore.warm?.();
+    const actor = billingStore.findMemberForPrincipal?.(orgResolution.orgId, auth.principal.userId) || null;
+    if (actor?.role === "owner" && actor.status !== "revoked") {
+      return {
+        ok: true,
+        orgId: orgResolution.orgId,
+        principal: auth.principal,
+        actor
+      };
+    }
+
+    const existing = await billingStore.getByOrgId(orgResolution.orgId);
+    const signupUserId = existing.billing?.signupUserId || "user-owner";
+    if (!actor && (auth.principal.userId === signupUserId || auth.principal.userId === "user-owner")) {
+      return {
+        ok: true,
+        orgId: orgResolution.orgId,
+        principal: auth.principal,
+        via: "signup_owner"
+      };
+    }
+
+    return {
+      ok: false,
+      status: 403,
+      error: "Only workspace owners can do that",
+      code: "owner_required"
+    };
+  }
+
   async function assertOrgEntitled(request, { feature } = {}) {
     const auth = authenticate(request, tokenMap, sessionStore);
     if (!auth.ok) {
@@ -189,17 +248,12 @@ export function createBillingRouteSupport({
       return;
     }
 
-    const auth = authenticate(request, tokenMap, sessionStore);
-    if (!auth.ok) {
-      writeJson(response, auth.status, { error: auth.error });
+    const owner = await assertOrgOwner(request);
+    if (!owner.ok) {
+      writeJson(response, owner.status, { error: owner.error, code: owner.code });
       return;
     }
-
-    const orgResolution = resolveRequestOrg(request, auth.principal.orgId);
-    if (!orgResolution.ok) {
-      writeJson(response, 403, { error: orgResolution.error });
-      return;
-    }
+    const orgResolution = { orgId: owner.orgId };
 
     let payload;
     try {
@@ -350,17 +404,12 @@ export function createBillingRouteSupport({
       return;
     }
 
-    const auth = authenticate(request, tokenMap, sessionStore);
-    if (!auth.ok) {
-      writeJson(response, auth.status, { error: auth.error });
+    const owner = await assertOrgOwner(request);
+    if (!owner.ok) {
+      writeJson(response, owner.status, { error: owner.error, code: owner.code });
       return;
     }
-
-    const orgResolution = resolveRequestOrg(request, auth.principal.orgId);
-    if (!orgResolution.ok) {
-      writeJson(response, 403, { error: orgResolution.error });
-      return;
-    }
+    const orgResolution = { orgId: owner.orgId };
 
     const ensured = await billingStore.getOrCreate(orgResolution.orgId);
     if (!ensured.ok) {
@@ -989,6 +1038,7 @@ export function createBillingRouteSupport({
     parseBillingRoute,
     handleBillingRequest,
     assertOrgEntitled,
+    assertOrgOwner,
     recordSuccessfulSmsSend,
     evaluateEntitlementForOrg: async (orgId) => {
       const ensured = await billingStore.getOrCreate(orgId);
