@@ -52,6 +52,7 @@ test("backend docker entrypoint chowns persistence paths then drops to node", as
   assert.match(contents, /TRADEFLOW_BACKEND_DATA_FILE/, "entrypoint must honor the configured data file path");
   assert.match(contents, /TRADEFLOW_BACKEND_STORAGE_LOG_FILE|wal\.jsonl/, "entrypoint must cover the WAL path");
   assert.match(contents, /TRADEFLOW_BACKEND_SMS_CONSENT_FILE|sms-consents/, "entrypoint must cover the consent registry path");
+  assert.match(contents, /TRADEFLOW_AUTH_SESSION_FILE|sessions\.json/, "entrypoint must cover the durable session file");
   assert.match(contents, /TRADEFLOW_BACKEND_MEDIA_DIR|\/media/, "entrypoint must cover the media directory");
   assert.match(contents, /id -u.*=.*0/, "entrypoint must only chown when running as root");
 });

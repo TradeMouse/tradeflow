@@ -9,6 +9,7 @@ set -eu
 DATA_FILE="${TRADEFLOW_BACKEND_DATA_FILE:-/var/lib/tradeflow/jobs.json}"
 WAL_FILE="${TRADEFLOW_BACKEND_STORAGE_LOG_FILE:-${DATA_FILE}.wal.jsonl}"
 CONSENT_FILE="${TRADEFLOW_BACKEND_SMS_CONSENT_FILE:-${DATA_FILE}.sms-consents.json}"
+SESSION_FILE="${TRADEFLOW_AUTH_SESSION_FILE:-${DATA_FILE}.sessions.json}"
 MEDIA_DIR="${TRADEFLOW_BACKEND_MEDIA_DIR:-}"
 
 if [ -z "${MEDIA_DIR}" ]; then
@@ -33,6 +34,7 @@ if [ "$(id -u)" = "0" ]; then
   ensure_owned_path "${DATA_FILE}"
   ensure_owned_path "${WAL_FILE}"
   ensure_owned_path "${CONSENT_FILE}"
+  ensure_owned_path "${SESSION_FILE}"
   mkdir -p "${MEDIA_DIR}" 2>/dev/null || true
   chown -R node:node "${MEDIA_DIR}" 2>/dev/null || true
 

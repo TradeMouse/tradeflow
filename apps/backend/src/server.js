@@ -244,6 +244,9 @@ const smsConsentRegistryFile = resolve(
 const billingStoreFile = resolve(
   process.env.TRADEFLOW_BACKEND_BILLING_FILE || `${dataFile}.billing.json`
 );
+const sessionFile = resolve(
+  process.env.TRADEFLOW_AUTH_SESSION_FILE || `${dataFile}.sessions.json`
+);
 const mediaDirectory = resolve(process.env.TRADEFLOW_BACKEND_MEDIA_DIR || resolve(dirname(dataFile), "media"));
 const storageMode = readStorageMode(process.env.TRADEFLOW_BACKEND_STORAGE_MODE);
 const storageLogFile = resolve(
@@ -280,7 +283,8 @@ const sessionRefreshTtlMs = readSessionDurationMs(
 const sessionStore = createSessionStore({
   accessTtlMs: sessionAccessTtlMs,
   refreshTtlMs: sessionRefreshTtlMs,
-  now: resolveAuthClock()
+  now: resolveAuthClock(),
+  filePath: sessionFile
 });
 const providerPipeline = createProviderPipeline({ env: process.env, fetchImpl: globalThis.fetch });
 const deliveryPipeline = createDeliveryPipeline({ env: process.env, fetchImpl: globalThis.fetch });
@@ -335,15 +339,10 @@ const smsConsentRegistry = new FileBackedSmsConsentRegistry({
 const billingStore = new FileBackedBillingStore({
   filePath: billingStoreFile
 });
-// Eager-load so self-serve access codes resolve synchronously for Bearer auth.
-billingStore.warm().catch(() => {
-  // Non-fatal: first billing call will retry load.
-});
-
 function authenticateRequest(request, requestTokenMap = tokenMap, requestSessionStore = sessionStore) {
-  return authenticate(request, requestTokenMap, requestSessionStore, {
-    resolveDynamicPrincipal: (accessCode) => billingStore.resolveAccessCodePrincipalSync(accessCode)
-  });
+  // Access codes are sign-in credentials, not API bearer tokens. A restarted
+  // process reloads durable sessions so a device refresh token still works.
+  return authenticate(request, requestTokenMap, requestSessionStore);
 }
 
 const billingRoutes = createBillingRouteSupport({
@@ -1060,15 +1059,23 @@ const server = createServer(async (request, response) => {
   }
 });
 
-server.listen(resolveListenOptions(port), () => {
-  const address = server.address();
-  const boundPort = typeof address === "object" && address ? address.port : port;
-  observability.log("info", "backend_startup", {
-    port: boundPort,
-    baseUrl: `http://localhost:${boundPort}`,
-    dataFile,
-    storageMode,
-    storageLogFile: storageMode === "journal" ? storageLogFile : ""
+Promise.all([
+  sessionStore.hydrate(),
+  billingStore.warm().catch(() => {
+    // Non-fatal: the first billing call retries the load.
+  })
+]).then(() => {
+  server.listen(resolveListenOptions(port), () => {
+    const address = server.address();
+    const boundPort = typeof address === "object" && address ? address.port : port;
+    observability.log("info", "backend_startup", {
+      port: boundPort,
+      baseUrl: `http://localhost:${boundPort}`,
+      dataFile,
+      storageMode,
+      storageLogFile: storageMode === "journal" ? storageLogFile : "",
+      sessionFile
+    });
   });
 });
 

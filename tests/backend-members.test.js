@@ -64,6 +64,10 @@ test("billing store invites distinct member principals and enforces seat soft ga
     const joined = await store.recordAccessCodeSignIn(invite.accessCode);
     assert.equal(joined.ok, true);
     assert.equal(joined.member.status, "active");
+    assert.equal(joined.member.hasAccessCode, false);
+    assert.equal(await store.findPrincipalByAccessCode(invite.accessCode), null);
+    const ownerAgain = await store.recordAccessCodeSignIn(ownerCode.accessCode);
+    assert.equal(ownerAgain.ok, true);
 
     const revoked = await store.revokeMember("org-crew", invite.member.memberId);
     assert.equal(revoked.ok, true);
@@ -177,12 +181,14 @@ test("members routes: owner lists, invites, revokes; sessions drop on revoke", a
     );
     assert.equal(inviteCapture.calls[0].status, 200);
     assert.match(inviteCapture.calls[0].body.accessCode, /^tf_/);
-    assert.match(inviteCapture.calls[0].body.inviteLink, /accessCode=/);
+    assert.equal(inviteCapture.calls[0].body.inviteLink, "https://api.example.test/join");
+    assert.equal(inviteCapture.calls[0].body.inviteLink.includes("accessCode="), false);
+    const memberCode = inviteCapture.calls[0].body.accessCode;
     const invitedMember = inviteCapture.calls[0].body.member;
 
     const memberSignInCapture = createJsonCapture();
     await createAuthRoutes({
-      readJsonBody: async () => ({ accessCode: inviteCapture.calls[0].body.accessCode }),
+      readJsonBody: async () => ({ accessCode: memberCode }),
       writeJson: memberSignInCapture.writeJson
     }).handleAuthSessionRequest(
       { method: "POST", headers: {} },

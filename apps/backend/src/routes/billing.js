@@ -556,7 +556,7 @@ export function createBillingRouteSupport({
         ? resolveRequestOrigin(request)
         : "http://localhost";
       const base = String(origin || "http://localhost").replace(/\/$/, "");
-      const inviteLink = `${base}/join?accessCode=${encodeURIComponent(access.accessCode)}`;
+      const inviteLink = `${base}/join`;
 
       writeJson(response, 200, {
         orgId,
@@ -676,7 +676,7 @@ export function createBillingRouteSupport({
       ? resolveRequestOrigin(request)
       : "http://localhost";
     const base = String(origin || "http://localhost").replace(/\/$/, "");
-    const inviteLink = `${base}/join?accessCode=${encodeURIComponent(access.accessCode)}`;
+    const inviteLink = `${base}/join`;
 
     writeJson(response, 200, {
       orgId,

@@ -108,7 +108,9 @@ test("operator onboard creates free pilot and issues redeemable access code", as
 
     const joinPage = await fetch(`${backend.baseUrl}/join?accessCode=tf_demo`);
     assert.equal(joinPage.status, 200);
-    assert.match(await joinPage.text(), /Join workspace/);
+    const joinHtml = await joinPage.text();
+    assert.match(joinHtml, /Join workspace/);
+    assert.doesNotMatch(joinHtml, /tf_demo|codeBox|Your access code/);
 
     const createResponse = await fetch(`${backend.baseUrl}/api/billing/onboard`, {
       method: "POST",
@@ -129,7 +131,8 @@ test("operator onboard creates free pilot and issues redeemable access code", as
     assert.equal(created.billingStatus, "free");
     assert.match(created.orgId, /^org_/);
     assert.match(created.accessCode, /^tf_/);
-    assert.match(created.inviteLink, /\/join\?accessCode=/);
+    assert.equal(created.inviteLink.endsWith("/join"), true);
+    assert.equal(created.inviteLink.includes("accessCode="), false);
 
     const signIn = await fetch(`${backend.baseUrl}/api/auth/session/sign-in`, {
       method: "POST",

@@ -176,7 +176,7 @@ export function createMembersRouteSupport({
       ? resolveRequestOrigin(request)
       : "http://localhost";
     const base = String(origin || "http://localhost").replace(/\/$/, "");
-    const inviteLink = `${base}/join?accessCode=${encodeURIComponent(invited.accessCode)}`;
+    const inviteLink = `${base}/join`;
 
     writeJson(response, 200, {
       member: invited.member,
@@ -185,7 +185,7 @@ export function createMembersRouteSupport({
       members: invited.members,
       seatLimit: invited.seatLimit,
       seatUsed: invited.seatUsed,
-      note: "Share the access code or invite link once. Teammates redeem it with Join Workspace.",
+      note: "Share the access code once, separately from the join link. Teammate codes work a single time and expire in 7 days. Paste the code in the app under Join Workspace.",
       persistence: invited.persistence
     });
   }

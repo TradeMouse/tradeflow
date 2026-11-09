@@ -8,6 +8,8 @@ import {
   voiceEstimateUsageSnapshot
 } from "../billing/voice-estimates.js";
 
+const INVITE_ACCESS_CODE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
 const DEFAULT_PERSISTENCE = Object.freeze({
   attempted: false,
   persisted: true,
@@ -235,6 +237,8 @@ export class FileBackedBillingStore {
           role: "owner",
           status: member.status === "revoked" ? "active" : (member.status || "active"),
           accessCodeHash,
+          accessCodePolicy: "rotatable",
+          accessCodeExpiresAt: "",
           revokedAt: ""
         };
       }
@@ -356,6 +360,8 @@ export class FileBackedBillingStore {
       role: inviteRole,
       status: "invited",
       accessCodeHash: hashAccessCode(accessCode),
+      accessCodePolicy: "single_use",
+      accessCodeExpiresAt: toIso(new Date(this.#now().getTime() + INVITE_ACCESS_CODE_TTL_MS)),
       invitedAt: timestamp,
       joinedAt: "",
       revokedAt: "",
@@ -504,7 +510,17 @@ export class FileBackedBillingStore {
       }
 
       const member = members[index];
-      if (member.status === "active" && member.joinedAt) {
+      if (!isAccessCodeLive(member, this.#now)) {
+        continue;
+      }
+      const consumed = member.accessCodePolicy === "single_use";
+      const nextMember = {
+        ...member,
+        status: "active",
+        joinedAt: member.joinedAt || toIso(this.#now()),
+        accessCodeHash: consumed ? "" : member.accessCodeHash
+      };
+      if (member.status === "active" && member.joinedAt && !consumed) {
         return {
           ok: true,
           status: 200,
@@ -515,11 +531,7 @@ export class FileBackedBillingStore {
       }
 
       const nextMembers = members.slice();
-      nextMembers[index] = {
-        ...member,
-        status: "active",
-        joinedAt: member.joinedAt || toIso(this.#now())
-      };
+      nextMembers[index] = nextMember;
       const result = await this.upsert(orgId, { members: nextMembers });
       if (!result.ok) {
         return result;
@@ -1138,7 +1150,7 @@ export class FileBackedBillingStore {
       });
 
       for (const member of members) {
-        if (!member.accessCodeHash || member.status === "revoked") {
+        if (!isAccessCodeLive(member, this.#now)) {
           continue;
         }
         index.set(member.accessCodeHash, record.orgId);
@@ -1264,6 +1276,8 @@ export function normalizeMemberRecord(raw = {}, { now = () => new Date() } = {})
     role,
     status,
     accessCodeHash: sanitizeString(raw?.accessCodeHash, 128) || "",
+    accessCodePolicy: normalizeAccessCodePolicy(raw?.accessCodePolicy),
+    accessCodeExpiresAt: sanitizeString(raw?.accessCodeExpiresAt, 64) || "",
     invitedAt: sanitizeString(raw?.invitedAt, 64) || timestamp,
     joinedAt: sanitizeString(raw?.joinedAt, 64) || "",
     revokedAt: sanitizeString(raw?.revokedAt, 64) || "",
@@ -1285,8 +1299,34 @@ export function toPublicMember(member) {
     joinedAt: member.joinedAt || "",
     revokedAt: member.revokedAt || "",
     createdByUserId: member.createdByUserId || "",
-    hasAccessCode: Boolean(member.accessCodeHash)
+    hasAccessCode: Boolean(member.accessCodeHash),
+    accessCodePolicy: member.accessCodePolicy || "legacy",
+    accessCodeExpiresAt: member.accessCodeExpiresAt || ""
   };
+}
+
+export function normalizeAccessCodePolicy(value) {
+  const policy = sanitizeString(value, 32)?.toLowerCase() || "";
+  if (policy === "single_use" || policy === "rotatable" || policy === "legacy") {
+    return policy;
+  }
+  return "legacy";
+}
+
+export function isAccessCodeLive(member, now = () => new Date()) {
+  if (!member?.accessCodeHash || member.status === "revoked") {
+    return false;
+  }
+  const expiresAt = sanitizeString(member.accessCodeExpiresAt, 64) || "";
+  if (!expiresAt) {
+    return true;
+  }
+  const expiresMs = Date.parse(expiresAt);
+  if (!Number.isFinite(expiresMs)) {
+    return false;
+  }
+  const current = typeof now === "function" ? now() : now;
+  return expiresMs > current.getTime();
 }
 
 export function countOccupiedSeats(members = []) {
