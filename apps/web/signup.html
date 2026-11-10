@@ -192,6 +192,7 @@
 
         const apiBase = resolveApiBase().replace(/\/$/, "");
         const params = new URLSearchParams(window.location.search);
+        const returningSessionId = params.get("checkout_session_id") || "";
         const planFromQuery = (params.get("plan") || "").toLowerCase();
         const planEl = document.getElementById("planId");
         if (planFromQuery === "starter" || planFromQuery === "pro") {
@@ -214,7 +215,6 @@
           statusEl.dataset.tone = tone || "info";
         }
 
-        let claimOrgId = "";
         let claimSessionId = "";
 
         function syncPlanUi() {
@@ -238,6 +238,40 @@
         });
         syncPlanUi();
 
+        function describeClaim(claimed) {
+          if (claimed.accessCode) {
+            return "Payment received.\n\nAccess code (save now):\n" + claimed.accessCode +
+              (claimed.emailed ? ("\n\nA copy was emailed to " + (claimed.emailMasked || "you") + ".") : "") +
+              (claimed.inviteLink ? ("\n\nInvite link:\n" + claimed.inviteLink) : "") +
+              "\n\nThe code is not in this page's address.";
+          }
+          if (claimed.alreadyIssued) {
+            return "Payment received. The access code was emailed to " +
+              (claimed.emailMasked || "the address you verified") +
+              ". It is not in this page's address. Check that inbox, including after a reload.";
+          }
+          return claimed.note || "Checkout updated.";
+        }
+
+        async function claimCheckout(sessionId) {
+          const claimResponse = await fetch(apiBase + "/api/billing/signup/claim", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ checkoutSessionId: sessionId })
+          });
+          const claimed = await claimResponse.json().catch(function () { return {}; });
+          if (!claimResponse.ok) {
+            throw new Error(claimed.error || ("Claim failed (" + claimResponse.status + ")"));
+          }
+          showStatus(describeClaim(claimed), "info");
+        }
+
+        if (returningSessionId) {
+          claimCheckout(returningSessionId).catch(function (error) {
+            showStatus(error.message || "Could not finish checkout", "error");
+          });
+        }
+
         form.addEventListener("submit", async function (event) {
           event.preventDefault();
           if (submitting) {
@@ -253,21 +287,7 @@
           try {
             if (claimSessionId) {
               showStatus("Issuing your access code…", "info");
-              const claimResponse = await fetch(apiBase + "/api/billing/signup/claim", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ orgId: claimOrgId, checkoutSessionId: claimSessionId })
-              });
-              const claimed = await claimResponse.json().catch(function () { return {}; });
-              if (!claimResponse.ok) {
-                throw new Error(claimed.error || ("Claim failed (" + claimResponse.status + ")"));
-              }
-              showStatus(
-                "Workspace " + (claimed.orgId || "") + " is paid.\n\nAccess code (save now):\n" +
-                (claimed.accessCode || "") +
-                (claimed.inviteLink ? ("\n\nInvite link:\n" + claimed.inviteLink) : ""),
-                "info"
-              );
+              await claimCheckout(claimSessionId);
               return;
             }
 
@@ -321,7 +341,6 @@
               return;
             }
             const checkout = confirmed.checkout || {};
-            claimOrgId = confirmed.orgId || "";
             claimSessionId = checkout.sessionId || "";
             syncPlanUi();
             showStatus(

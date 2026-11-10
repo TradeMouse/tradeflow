@@ -142,6 +142,13 @@ function pageStyles(html) {
   return [...linked, ...inline];
 }
 
+test("signup return page claims with the checkout session id and does not put the access code in the URL", () => {
+  const html = readWeb("signup.html");
+  assert.match(html, /checkout_session_id/);
+  assert.match(html, /\/api\/billing\/signup\/claim/);
+  assert.doesNotMatch(html, /accessCode=/);
+});
+
 for (const page of PAGES) {
   test(`${page.file} stacks main.shell children in a column at desktop and mobile widths`, () => {
     const html = readWeb(page.file);

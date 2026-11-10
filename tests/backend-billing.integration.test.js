@@ -97,19 +97,38 @@ test("billing API, pricing page, and soft gate work end-to-end", async () => {
     assert.equal(confirmedPaid.status, 200);
     const confirmedPaidBody = await confirmedPaid.json();
     assert.equal(confirmedPaidBody.accessCode, undefined);
+    assert.equal(confirmedPaidBody.orgId, undefined);
     assert.equal(confirmedPaidBody.emailVerified, true);
     assert.match(confirmedPaidBody.checkout.checkoutUrl, /simulated-billing-checkout/);
     const claimed = await fetch(`${backend.baseUrl}/api/billing/signup/claim`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        orgId: confirmedPaidBody.orgId,
         checkoutSessionId: confirmedPaidBody.checkout.sessionId
       })
     });
     assert.equal(claimed.status, 200);
     const claimedBody = await claimed.json();
     assert.match(claimedBody.accessCode, /^tf_/);
+    assert.equal(claimedBody.inviteLink.includes("accessCode="), false);
+    const reloaded = await fetch(`${backend.baseUrl}/api/billing/signup/claim`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        checkoutSessionId: confirmedPaidBody.checkout.sessionId
+      })
+    });
+    assert.equal(reloaded.status, 200);
+    const reloadedBody = await reloaded.json();
+    assert.equal(reloadedBody.alreadyIssued, true);
+    assert.equal(reloadedBody.emailed, true);
+    assert.equal(reloadedBody.accessCode, undefined);
+    const signedIn = await fetch(`${backend.baseUrl}/api/auth/session/sign-in`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ accessCode: claimedBody.accessCode })
+    });
+    assert.equal(signedIn.status, 200);
 
     const signupPage = await fetch(`${backend.baseUrl}/signup`);
     assert.equal(signupPage.status, 200);

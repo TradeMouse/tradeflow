@@ -18,8 +18,10 @@ import {
   applyStripeBillingEvent,
   assertOnboardingAdmin,
   createBillingRouteSupport,
+  checkoutSessionIsPaid,
   createSaasCheckoutSession,
   resolveSignupClientKey,
+  stripeCheckoutPaymentState,
   toPublicBillingSummary,
   verifyStripeWebhookSignature
 } from "../apps/backend/src/routes/billing.js";
@@ -733,6 +735,223 @@ test("extract route enforces the free cap and releases it when the provider fail
     assert.equal(captured.body.code, "voice_estimate_limit_reached");
     assert.equal(extractions, FREE_VOICE_ESTIMATES_PER_MONTH + 1);
     assert.equal((await store.getByOrgId("org-demo")).billing.voiceEstimatesUsedPeriod, FREE_VOICE_ESTIMATES_PER_MONTH);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("stripe checkout is paid only when payment_status is paid", async () => {
+  assert.equal(stripeCheckoutPaymentState({ status: "complete", payment_status: "unpaid" }), "unpaid");
+  assert.equal(stripeCheckoutPaymentState({ status: "complete", payment_status: "paid" }), "paid");
+  assert.equal(stripeCheckoutPaymentState({ status: "complete" }), "unpaid");
+  assert.equal(stripeCheckoutPaymentState({ payment_status: "no_payment_required" }), "paid");
+
+  const unpaid = await checkoutSessionIsPaid({
+    checkoutSessionId: "cs_test_unpaid",
+    stripeSecretKey: "sk_test_secret",
+    fetchImpl: async () => ({
+      ok: true,
+      json: async () => ({
+        id: "cs_test_unpaid",
+        status: "complete",
+        payment_status: "unpaid",
+        metadata: { pendingSignupId: "psu_test" }
+      })
+    })
+  });
+  assert.equal(unpaid.ok, false);
+  assert.equal(unpaid.code, "payment_pending");
+
+  const paid = await checkoutSessionIsPaid({
+    checkoutSessionId: "cs_test_paid",
+    pendingSignupId: "psu_test",
+    stripeSecretKey: "sk_test_secret",
+    fetchImpl: async () => ({
+      ok: true,
+      json: async () => ({
+        id: "cs_test_paid",
+        status: "complete",
+        payment_status: "paid",
+        customer: "cus_paid",
+        subscription: "sub_paid",
+        metadata: { pendingSignupId: "psu_test" }
+      })
+    })
+  });
+  assert.equal(paid.ok, true);
+  assert.equal(paid.customerId, "cus_paid");
+});
+
+test("abandoned paid checkout does not lock the email, and only a paid event issues a code", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "tradeflow-paid-retry-"));
+  const store = new FileBackedBillingStore({
+    filePath: join(dir, "billing.json")
+  });
+  const sent = [];
+  let payload = {};
+  let requestBody = {};
+  const writeJson = (_response, status, body) => {
+    payload = { status, body };
+  };
+  const support = createBillingRouteSupport({
+    authenticate: () => ({ ok: false, status: 401, error: "Missing bearer token" }),
+    resolveRequestOrg: () => ({ ok: false, error: "Missing bearer token" }),
+    readJsonBody: async () => requestBody,
+    readRawBody: async () => Buffer.from(JSON.stringify(requestBody)),
+    writeJson,
+    billingStore: store,
+    resolveRequestOrigin: () => "https://www.tradeflow-llc.com",
+    tokenMap: new Map(),
+    sessionStore: { resolveAccessToken: () => ({ ok: false }) },
+    deliveryPipeline: {
+      getReadinessSnapshot: () => ({ email: { configured: true } }),
+      send: async (message) => {
+        sent.push(message);
+        return { ok: true, provider: "resend" };
+      }
+    },
+    env: { NODE_ENV: "test" }
+  });
+
+  try {
+    const started = await store.createPendingSignup({
+      orgDisplayName: "Retry Shop",
+      email: "retry@shop.test",
+      planId: "pro",
+      interval: "month"
+    });
+    requestBody = {
+      pendingSignupId: started.pendingSignupId,
+      code: started.verificationCode
+    };
+    await support.handleBillingRequest({ method: "POST", headers: {} }, {}, { action: "signup-confirm" });
+    assert.equal(payload.status, 200);
+    assert.equal(payload.body.accessCode, undefined);
+    assert.match(payload.body.note, /email/i);
+    const billingSource = await import("node:fs/promises").then((fs) => fs.readFile(
+      new URL("../apps/backend/src/routes/billing.js", import.meta.url),
+      "utf8"
+    ));
+    assert.match(billingSource, /signup\?checkout_session_id=\{CHECKOUT_SESSION_ID\}/);
+    assert.doesNotMatch(billingSource, /checkout_session_id=\{CHECKOUT_SESSION_ID\}[^"'\\\n]*accessCode/);
+    const sessionId = payload.body.checkout.sessionId;
+    requestBody = {
+      id: "evt_failed",
+      type: "checkout.session.async_payment_failed",
+      data: {
+        object: {
+          id: sessionId,
+          payment_status: "unpaid",
+          metadata: {
+            purpose: "saas_subscription",
+            pendingSignupId: started.pendingSignupId
+          }
+        }
+      }
+    };
+    await support.handleBillingRequest({ method: "POST", headers: {} }, {}, { action: "webhook" });
+    assert.equal(payload.body.handled, true);
+    assert.equal(payload.body.pendingPayment, false);
+    assert.equal(sent.length, 0);
+
+    const again = await store.createPendingSignup({
+      orgDisplayName: "Retry Shop",
+      email: "retry@shop.test",
+      planId: "pro"
+    });
+    assert.equal(again.ok, true, "abandoned checkout must not lock the email");
+
+    requestBody = {
+      id: "evt_unpaid",
+      type: "checkout.session.completed",
+      data: {
+        object: {
+          id: sessionId,
+          payment_status: "unpaid",
+          status: "complete",
+          mode: "subscription",
+          metadata: {
+            purpose: "saas_subscription",
+            pendingSignupId: started.pendingSignupId,
+            planId: "pro"
+          }
+        }
+      }
+    };
+    await support.handleBillingRequest({ method: "POST", headers: {} }, {}, { action: "webhook" });
+    assert.equal(payload.body.pendingPayment, true);
+    assert.equal(sent.length, 0);
+
+    const released = await store.createPendingSignup({
+      orgDisplayName: "Retry Shop",
+      email: "retry@shop.test",
+      planId: "starter"
+    });
+    assert.equal(released.ok, true);
+    requestBody = {
+      pendingSignupId: released.pendingSignupId,
+      code: released.verificationCode
+    };
+    await support.handleBillingRequest({ method: "POST", headers: {} }, {}, { action: "signup-confirm" });
+    const paidSessionId = payload.body.checkout.sessionId;
+    requestBody = {
+      id: "evt_paid",
+      type: "checkout.session.async_payment_succeeded",
+      data: {
+        object: {
+          id: paidSessionId,
+          payment_status: "paid",
+          status: "complete",
+          mode: "subscription",
+          customer: "cus_retry",
+          subscription: "sub_retry",
+          metadata: {
+            purpose: "saas_subscription",
+            pendingSignupId: released.pendingSignupId,
+            planId: "starter"
+          }
+        }
+      }
+    };
+    await support.handleBillingRequest({ method: "POST", headers: {} }, {}, { action: "webhook" });
+    assert.equal(payload.body.handled, true);
+    assert.equal(sent.length, 1);
+    assert.match(sent[0].message, /tf_/);
+    assert.equal(sent[0].message.includes("http"), false);
+
+    const blocked = await store.createPendingSignup({
+      orgDisplayName: "Retry Shop",
+      email: "retry@shop.test"
+    });
+    assert.equal(blocked.code, "email_org_exists");
+
+    requestBody = {};
+    await support.handleBillingRequest({ method: "POST", headers: {} }, {}, { action: "signup-claim" });
+    assert.equal(payload.status, 422);
+    assert.equal(payload.body.code, "claim_required");
+
+    requestBody = { checkoutSessionId: paidSessionId };
+    await support.handleBillingRequest({ method: "POST", headers: {} }, {}, { action: "signup-claim" });
+    assert.equal(payload.status, 200);
+    assert.equal(payload.body.alreadyIssued, true);
+    assert.equal(payload.body.emailed, true);
+
+    requestBody = {
+      id: "evt_expired",
+      type: "checkout.session.expired",
+      data: {
+        object: {
+          id: "cs_missing",
+          metadata: { purpose: "saas_subscription", pendingSignupId: "psu_gone" }
+        }
+      }
+    };
+    await support.handleBillingRequest({ method: "POST", headers: {} }, {}, { action: "webhook" });
+    assert.equal(payload.body.handled, true);
+
+    const kept = await store.deleteAbandonedIncompleteOrg("org-does-not-exist");
+    assert.equal(kept.deleted, false);
+    assert.equal(store.findPendingByCheckoutSessionId(""), null);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

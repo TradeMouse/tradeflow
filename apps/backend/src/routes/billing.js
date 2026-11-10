@@ -584,13 +584,25 @@ export function createBillingRouteSupport({
     const plan = resolvePlanCatalogEntry(confirmedPlanId);
 
     try {
+      if (confirmedPlanId !== "free") {
+        await finishPaidSignupCheckout(response, {
+          request,
+          pendingSignupId,
+          orgDisplayName,
+          billingEmail,
+          planId: confirmedPlanId,
+          interval: confirmedInterval
+        });
+        return;
+      }
+
       let orgId = sanitize(begun.existingOrgId, 128) || "";
       let createdNew = false;
       if (!orgId) {
         orgId = buildSignupOrgId(orgDisplayName);
         const created = await billingStore.upsert(orgId, {
-          billingStatus: confirmedPlanId === "free" ? "free" : "incomplete",
-          planId: confirmedPlanId,
+          billingStatus: "free",
+          planId: "free",
           orgDisplayName,
           billingEmail,
           seatLimit: plan.seatLimit,
@@ -604,19 +616,6 @@ export function createBillingRouteSupport({
           return;
         }
         createdNew = true;
-      }
-
-      if (confirmedPlanId !== "free") {
-        await finishPaidSignupCheckout(response, {
-          request,
-          orgId,
-          orgDisplayName,
-          billingEmail,
-          planId: confirmedPlanId,
-          interval: confirmedInterval,
-          pendingSignupId
-        });
-        return;
       }
 
       const access = await billingStore.issueSignupAccessCode(orgId);
@@ -774,12 +773,11 @@ export function createBillingRouteSupport({
 
   async function finishPaidSignupCheckout(response, {
     request,
-    orgId,
+    pendingSignupId,
     orgDisplayName,
     billingEmail,
     planId,
-    interval,
-    pendingSignupId
+    interval
   }) {
     const purchasablePlanId = canonicalizePlanId(planId, { fallback: "" });
     if (!isPurchasablePlanId(purchasablePlanId)) {
@@ -790,12 +788,13 @@ export function createBillingRouteSupport({
     const origin = typeof resolveRequestOrigin === "function"
       ? resolveRequestOrigin(request)
       : "http://localhost";
+    const base = String(origin || "http://localhost").replace(/\/$/, "");
     const priceId = resolveStripePriceId(planId, interval, env);
     try {
       let customerId = "";
       if (String(stripeSecretKey || "").trim()) {
         customerId = await createStripeCustomer({
-          orgId,
+          orgId: "",
           email: billingEmail,
           name: orgDisplayName,
           stripeSecretKey,
@@ -804,7 +803,8 @@ export function createBillingRouteSupport({
         });
       }
       const checkout = await createCheckoutSession({
-        orgId,
+        orgId: "",
+        signupPendingId: pendingSignupId,
         planId,
         interval,
         priceId: priceId || `price_sim_${planId}_${interval}`,
@@ -813,37 +813,35 @@ export function createBillingRouteSupport({
         origin,
         stripeSecretKey,
         stripeApiBaseUrl,
-        successUrl: billingSuccessUrl,
-        cancelUrl: billingCancelUrl,
+        successUrl: `${base}/signup?checkout_session_id={CHECKOUT_SESSION_ID}`,
+        cancelUrl: `${base}/signup?checkout=cancelled`,
         smsMeteredPriceId: resolveSmsMeteredPriceId(env),
         trialPeriodDays: checkoutTrialDays({ planId, hasSubscription: false }),
         fetchImpl,
         now
       });
-      const stored = await billingStore.upsert(orgId, {
-        stripeCustomerId: customerId,
-        pendingCheckoutSessionId: checkout.sessionId || ""
+      const stored = await billingStore.markAwaitingPayment(pendingSignupId, {
+        checkoutSessionId: checkout.sessionId || "",
+        stripeCustomerId: customerId
       });
       if (!stored.ok) {
         await billingStore.abortPendingSignupConfirm(pendingSignupId);
         writeJson(response, stored.status || 503, { error: stored.error || "Unable to store checkout" });
         return;
       }
-      await billingStore.finishPendingSignup(pendingSignupId);
       writeJson(response, 200, {
-        orgId,
+        pendingSignupId,
         checkout,
         emailVerified: true,
         planId,
-        billingStatus: "incomplete",
+        billingStatus: "awaiting_payment",
         pricing: publicPricingPayload(),
-        note: "Email verified. Complete checkout to receive an access code. The code is not issued before payment."
+        note: "Email verified. Complete checkout to receive an access code. Closing this page does not use up the email address. After payment, the code is emailed and shown on the return page."
       });
     } catch (error) {
       await billingStore.abortPendingSignupConfirm(pendingSignupId);
       writeJson(response, 502, {
-        error: sanitize(error?.message, 512) || "Signup checkout failed",
-        orgId
+        error: sanitize(error?.message, 512) || "Signup checkout failed"
       });
     }
   }
@@ -860,6 +858,141 @@ export function createBillingRouteSupport({
     });
   }
 
+  async function emailSignupAccessCode({ email, accessCode, orgId }) {
+    const message = [
+      "Your Tradeflow access code is:",
+      accessCode,
+      "",
+      "Open the Tradeflow app, go to App Setup, and paste this code.",
+      "The code is not included in any link. Keep it until you have signed in."
+    ].join("\n");
+    if (!deliveryPipeline || typeof deliveryPipeline.send !== "function") {
+      return { ok: false, provider: "unconfigured" };
+    }
+    return deliveryPipeline.send({
+      channel: "email",
+      recipient: email,
+      message,
+      idempotencyKey: `signup-access:${orgId}`
+    });
+  }
+
+  const paidSignupLocks = new Set();
+
+  async function fulfillPaidSignup({
+    checkoutSessionId,
+    pending,
+    stripeCustomerId = "",
+    stripeSubscriptionId = "",
+    billingStatus = "active"
+  }) {
+    if (paidSignupLocks.has(checkoutSessionId)) {
+      return { ok: false, status: 409, code: "claim_in_flight", error: "Checkout is already being confirmed." };
+    }
+    paidSignupLocks.add(checkoutSessionId);
+    try {
+      return await fulfillPaidSignupUnlocked({
+        checkoutSessionId,
+        pending,
+        stripeCustomerId,
+        stripeSubscriptionId,
+        billingStatus
+      });
+    } finally {
+      paidSignupLocks.delete(checkoutSessionId);
+    }
+  }
+
+  async function fulfillPaidSignupUnlocked({
+    checkoutSessionId,
+    pending,
+    stripeCustomerId = "",
+    stripeSubscriptionId = "",
+    billingStatus = "active"
+  }) {
+    const existing = await billingStore.findByPendingCheckoutSessionId(checkoutSessionId);
+    if (existing.billing?.signupAccessCodeIssuedAt) {
+      const retained = existing.billing.pendingAccessCodeDelivery || "";
+      let emailed = !retained;
+      if (retained) {
+        const delivery = await emailSignupAccessCode({
+          email: existing.billing.billingEmail,
+          accessCode: retained,
+          orgId: existing.billing.orgId
+        });
+        if (delivery?.ok) {
+          await billingStore.upsert(existing.billing.orgId, { pendingAccessCodeDelivery: "" });
+          emailed = true;
+        }
+      }
+      return {
+        ok: true,
+        status: 200,
+        alreadyIssued: true,
+        orgId: existing.billing.orgId,
+        accessCode: retained,
+        emailed,
+        emailMasked: maskEmail(existing.billing.billingEmail)
+      };
+    }
+
+    if (!pending || pending.status !== "awaiting_payment") {
+      return {
+        ok: false,
+        status: 404,
+        code: "claim_not_found",
+        error: "Checkout session not found or no longer valid."
+      };
+    }
+
+    const orgId = buildSignupOrgId(pending.orgDisplayName);
+    const plan = resolvePlanCatalogEntry(pending.planId);
+    const created = await billingStore.upsert(orgId, {
+      billingStatus: "incomplete",
+      planId: plan.planId,
+      orgDisplayName: pending.orgDisplayName,
+      billingEmail: pending.email,
+      seatLimit: plan.seatLimit,
+      smsIncludedMonthly: plan.smsIncludedMonthly,
+      stripeCustomerId: stripeCustomerId || pending.stripeCustomerId || "",
+      stripeSubscriptionId,
+      pendingCheckoutSessionId: checkoutSessionId
+    });
+    if (!created.ok) {
+      return { ok: false, status: created.status || 503, error: created.error || "Unable to create workspace" };
+    }
+    const access = await billingStore.issueSignupAccessCode(orgId);
+    if (!access.ok) {
+      await billingStore.deleteAbandonedIncompleteOrg(orgId);
+      return { ok: false, status: access.status || 503, error: access.error || "Unable to issue access code" };
+    }
+    await billingStore.upsert(orgId, {
+      pendingAccessCodeDelivery: access.accessCode,
+      billingStatus,
+      signupAccessCodeIssuedAt: toIso(now())
+    });
+    const delivery = await emailSignupAccessCode({
+      email: pending.email,
+      accessCode: access.accessCode,
+      orgId
+    });
+    if (delivery?.ok) {
+      await billingStore.upsert(orgId, { pendingAccessCodeDelivery: "" });
+    }
+    await billingStore.finishPendingSignup(pending.pendingSignupId);
+    return {
+      ok: true,
+      status: 200,
+      alreadyIssued: false,
+      orgId,
+      accessCode: access.accessCode,
+      emailed: Boolean(delivery?.ok),
+      emailMasked: maskEmail(pending.email),
+      inviteLink: "",
+      billingStatus
+    };
+  }
+
   async function handleBillingSignupClaim(request, response) {
     if (request.method !== "POST") {
       writeJson(response, 405, { error: "Method not allowed" });
@@ -872,28 +1005,16 @@ export function createBillingRouteSupport({
       writeJson(response, 400, { error: error.message });
       return;
     }
-    const orgId = sanitize(payload?.orgId, 128) || "";
     const checkoutSessionId = sanitize(payload?.checkoutSessionId || payload?.sessionId, 256) || "";
-    if (!orgId || !checkoutSessionId) {
-      writeJson(response, 422, { error: "Claim requires orgId and checkoutSessionId", code: "claim_required" });
+    if (!checkoutSessionId) {
+      writeJson(response, 422, { error: "Claim requires checkoutSessionId", code: "claim_required" });
       return;
     }
-    const existing = await billingStore.getByOrgId(orgId);
-    const record = existing.billing;
-    if (!record || record.pendingCheckoutSessionId !== checkoutSessionId) {
-      writeJson(response, 404, { error: "Checkout session not found for this workspace", code: "claim_not_found" });
-      return;
-    }
-    if (record.accessCodeHash && record.billingStatus === "active") {
-      writeJson(response, 409, {
-        error: "Access code was already issued. Sign in with it, or ask an owner to rotate it.",
-        code: "already_claimed"
-      });
-      return;
-    }
+    await billingStore.warm?.();
+    const pending = billingStore.findPendingByCheckoutSessionId(checkoutSessionId);
     const paid = await checkoutSessionIsPaid({
       checkoutSessionId,
-      orgId,
+      pendingSignupId: pending?.pendingSignupId || "",
       stripeSecretKey,
       stripeApiBaseUrl,
       fetchImpl,
@@ -903,22 +1024,29 @@ export function createBillingRouteSupport({
       writeJson(response, paid.status || 402, { error: paid.error, code: paid.code || "checkout_unpaid" });
       return;
     }
-    const access = await billingStore.issueSignupAccessCode(orgId);
-    if (!access.ok) {
-      writeJson(response, access.status || 503, { error: access.error || "Unable to issue access code" });
+    const fulfilled = await fulfillPaidSignup({
+      checkoutSessionId,
+      pending,
+      stripeCustomerId: paid.customerId || pending?.stripeCustomerId || "",
+      stripeSubscriptionId: paid.subscriptionId || "",
+      billingStatus: checkoutCompletionBillingStatus({ metadata: { trialDays: paid.trialDays } })
+    });
+    if (!fulfilled.ok) {
+      writeJson(response, fulfilled.status || 404, { error: fulfilled.error, code: fulfilled.code });
       return;
     }
-    await billingStore.upsert(orgId, {
-      billingStatus: "active",
-      pendingCheckoutSessionId: ""
-    });
     const inviteLink = buildJoinLink(request);
     writeJson(response, 200, {
-      orgId,
-      accessCode: access.accessCode,
+      orgId: fulfilled.orgId,
+      accessCode: fulfilled.accessCode || undefined,
+      alreadyIssued: Boolean(fulfilled.alreadyIssued),
+      emailed: Boolean(fulfilled.emailed),
+      emailMasked: fulfilled.emailMasked || "",
       inviteLink,
-      billingStatus: "active",
-      note: "Checkout confirmed. Save this access code. It is shown once."
+      billingStatus: fulfilled.billingStatus || "active",
+      note: fulfilled.accessCode
+        ? "Checkout confirmed. Save this access code. A copy was emailed when delivery is configured."
+        : "Checkout confirmed. The access code was emailed. It is not included in the page address."
     });
   }
 
@@ -992,7 +1120,37 @@ export function createBillingRouteSupport({
       const result = await applyStripeBillingEvent(event, {
         billingStore,
         now,
-        env
+        env,
+        onPaidCheckout: async (session) => {
+          await billingStore.warm?.();
+          const pendingId = sanitize(session?.metadata?.pendingSignupId, 128) || "";
+          if (!pendingId) {
+            return { handled: false, orgId: "" };
+          }
+          const sessionId = sanitize(session?.id, 256) || "";
+          const pending = billingStore.findPendingByCheckoutSessionId(sessionId);
+          if (!pending) {
+            return { handled: true, skipped: true, orgId: "" };
+          }
+          const fulfilled = await fulfillPaidSignup({
+            checkoutSessionId: sessionId,
+            pending,
+            stripeCustomerId: sanitize(session?.customer, 256) || "",
+            stripeSubscriptionId: sanitize(session?.subscription, 256) || "",
+            billingStatus: checkoutCompletionBillingStatus(session)
+          });
+          return {
+            handled: Boolean(fulfilled.ok),
+            orgId: fulfilled.orgId || "",
+            accessCode: fulfilled.accessCode || ""
+          };
+        },
+        onCheckoutReleased: async (session) => {
+          await billingStore.warm?.();
+          const sessionId = sanitize(session?.id, 256) || "";
+          await billingStore.releasePendingCheckout(sessionId);
+          return { handled: true, released: true, orgId: "" };
+        }
       });
 
       if (result.orgId) {
@@ -1002,6 +1160,7 @@ export function createBillingRouteSupport({
       writeJson(response, 200, {
         received: true,
         handled: Boolean(result.handled),
+        pendingPayment: Boolean(result.pendingPayment),
         orgId: result.orgId || ""
       });
     } catch (error) {
@@ -1179,7 +1338,8 @@ export async function createSaasCheckoutSession({
   fetchImpl = globalThis.fetch,
   now = () => new Date(),
   automaticTax = true,
-  trialPeriodDays = 0
+  trialPeriodDays = 0,
+  signupPendingId = ""
 } = {}) {
   const key = String(stripeSecretKey || "").trim();
   if (!key) {
@@ -1188,7 +1348,8 @@ export async function createSaasCheckoutSession({
       planId,
       interval,
       origin,
-      now
+      now,
+      signupPendingId
     });
   }
 
@@ -1205,8 +1366,13 @@ export async function createSaasCheckoutSession({
   body.set("mode", "subscription");
   body.set("success_url", resolvedSuccessUrl);
   body.set("cancel_url", resolvedCancelUrl);
-  body.set("client_reference_id", String(orgId || ""));
-  body.set("metadata[orgId]", String(orgId || ""));
+  body.set("client_reference_id", String(signupPendingId || orgId || ""));
+  if (orgId) {
+    body.set("metadata[orgId]", String(orgId));
+  }
+  if (signupPendingId) {
+    body.set("metadata[pendingSignupId]", String(signupPendingId));
+  }
   body.set("metadata[purpose]", SAAS_PURPOSE);
   body.set("metadata[planId]", String(planId || ""));
   body.set("metadata[interval]", String(interval || "month"));
@@ -1478,7 +1644,13 @@ export function verifyStripeWebhookSignature({
   return { ok: false, error: "Stripe webhook signature mismatch" };
 }
 
-export async function applyStripeBillingEvent(event, { billingStore, now = () => new Date(), env = process.env } = {}) {
+export async function applyStripeBillingEvent(event, {
+  billingStore,
+  now = () => new Date(),
+  env = process.env,
+  onPaidCheckout = null,
+  onCheckoutReleased = null
+} = {}) {
   const type = sanitizeString(event?.type, 128) || "";
   const object = event?.data?.object && typeof event.data.object === "object"
     ? event.data.object
@@ -1492,8 +1664,15 @@ export async function applyStripeBillingEvent(event, { billingStore, now = () =>
     return applyInvoiceEvent(type, object, { billingStore, now });
   }
 
-  if (type === "checkout.session.completed") {
-    return applyCheckoutCompletedEvent(object, { billingStore, now, env });
+  if (type === "checkout.session.completed" || type === "checkout.session.async_payment_succeeded") {
+    return applyCheckoutCompletedEvent(object, { billingStore, now, env, onPaidCheckout });
+  }
+
+  if (type === "checkout.session.async_payment_failed" || type === "checkout.session.expired") {
+    if (typeof onCheckoutReleased === "function") {
+      return onCheckoutReleased(object);
+    }
+    return { handled: true, released: true, orgId: "" };
   }
 
   return { handled: false, orgId: "" };
@@ -1569,34 +1748,45 @@ async function applyInvoiceEvent(type, invoice, { billingStore, now }) {
   return { handled: true, orgId };
 }
 
-async function applyCheckoutCompletedEvent(session, { billingStore, now, env }) {
+async function applyCheckoutCompletedEvent(session, { billingStore, onPaidCheckout }) {
   const purpose = sanitizeString(session?.metadata?.purpose, 64);
   if (purpose && purpose !== SAAS_PURPOSE) {
     // Deposit (or other) Checkout — ignore for SaaS billing.
     return { handled: false, orgId: "" };
   }
 
-  const orgId = sanitizeString(session?.metadata?.orgId || session?.client_reference_id, 128) || "";
+  if (stripeCheckoutPaymentState(session) !== "paid") {
+    return { handled: true, pendingPayment: true, orgId: "" };
+  }
+
+  if (typeof onPaidCheckout === "function") {
+    const fulfilled = await onPaidCheckout(session);
+    if (fulfilled?.handled) {
+      return fulfilled;
+    }
+  }
+
+  const orgId = sanitizeString(session?.metadata?.orgId, 128) || "";
   if (!orgId) {
+    return { handled: false, orgId: "" };
+  }
+  const existing = await billingStore.getByOrgId(orgId);
+  if (!existing.billing) {
     return { handled: false, orgId: "" };
   }
 
   const requestedPlanId = sanitizeString(session?.metadata?.planId, 32)?.toLowerCase() || "pro";
   const plan = resolvePlanCatalogEntry(requestedPlanId === "free" ? "pro" : requestedPlanId);
-  const trialDays = Number.parseInt(String(session?.metadata?.trialDays || ""), 10);
-  const billingStatus = Number.isFinite(trialDays) && trialDays > 0
-    ? "trialing"
-    : (session?.mode === "subscription" ? "active" : "incomplete");
+  const billingStatus = checkoutCompletionBillingStatus(session);
 
   await billingStore.upsert(orgId, {
     billingStatus,
     planId: plan.planId,
     seatLimit: plan.seatLimit,
     smsIncludedMonthly: plan.smsIncludedMonthly,
-    stripeCustomerId: sanitizeString(session.customer, 256) || "",
-    stripeSubscriptionId: sanitizeString(session.subscription, 256) || "",
-    pastDueSince: "",
-    billingEmail: sanitizeString(session.customer_details?.email || session.customer_email, 320) || ""
+    stripeCustomerId: sanitizeString(session.customer, 256) || existing.billing.stripeCustomerId || "",
+    stripeSubscriptionId: sanitizeString(session.subscription, 256) || existing.billing.stripeSubscriptionId || "",
+    pastDueSince: ""
   });
 
   return { handled: true, orgId };
@@ -1741,7 +1931,8 @@ async function createStripeCustomer({
 
 export async function checkoutSessionIsPaid({
   checkoutSessionId,
-  orgId,
+  orgId = "",
+  pendingSignupId = "",
   stripeSecretKey = "",
   stripeApiBaseUrl = "https://api.stripe.com/v1",
   fetchImpl = globalThis.fetch,
@@ -1778,16 +1969,53 @@ export async function checkoutSessionIsPaid({
       error: sanitizeString(payload?.error?.message, 512) || "Checkout has not completed."
     };
   }
-  const paid = payload?.payment_status === "paid" || payload?.status === "complete";
+  const state = stripeCheckoutPaymentState(payload);
+  const metadataPending = sanitizeString(payload?.metadata?.pendingSignupId, 128) || "";
   const metadataOrg = sanitizeString(payload?.metadata?.orgId, 128) || "";
-  if (!paid || (metadataOrg && metadataOrg !== orgId)) {
-    return { ok: false, status: 402, code: "checkout_unpaid", error: "Checkout has not completed." };
+  if (state !== "paid") {
+    const processing = String(payload?.status || "").toLowerCase() === "complete";
+    return {
+      ok: false,
+      status: 402,
+      code: processing ? "payment_pending" : "checkout_unpaid",
+      error: processing
+        ? "Payment is processing. The access code is emailed when the payment clears."
+        : "Checkout has not been paid."
+    };
   }
-  return { ok: true, provider: "stripe" };
+  if (pendingSignupId && metadataPending && metadataPending !== pendingSignupId) {
+    return { ok: false, status: 404, code: "claim_not_found", error: "Checkout session does not match this signup." };
+  }
+  if (orgId && metadataOrg && metadataOrg !== orgId) {
+    return { ok: false, status: 404, code: "claim_not_found", error: "Checkout session does not match this workspace." };
+  }
+  return {
+    ok: true,
+    provider: "stripe",
+    customerId: sanitizeString(payload?.customer, 256) || "",
+    subscriptionId: sanitizeString(payload?.subscription, 256) || "",
+    trialDays: Number.parseInt(String(payload?.metadata?.trialDays || ""), 10) || 0
+  };
 }
 
-function createSimulatedSaasCheckoutSession({ orgId, planId, interval, origin, now }) {
-  const sessionId = `sim_saas_${sanitizeString(orgId, 64) || "org"}_${now().getTime()}`;
+function checkoutCompletionBillingStatus(session) {
+  const trialDays = Number.parseInt(String(session?.metadata?.trialDays || ""), 10);
+  if (Number.isFinite(trialDays) && trialDays > 0) {
+    return "trialing";
+  }
+  return "active";
+}
+
+export function stripeCheckoutPaymentState(session) {
+  const paymentStatus = String(session?.payment_status || "").toLowerCase();
+  if (paymentStatus === "paid" || paymentStatus === "no_payment_required") {
+    return "paid";
+  }
+  return "unpaid";
+}
+
+function createSimulatedSaasCheckoutSession({ orgId, planId, interval, origin, now, signupPendingId = "" }) {
+  const sessionId = `sim_saas_${sanitizeString(signupPendingId || orgId, 64) || "org"}_${now().getTime()}`;
   const base = String(origin || "http://localhost").replace(/\/$/, "");
   return {
     provider: "simulated",
