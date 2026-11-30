@@ -4,7 +4,10 @@ import {
   evaluateEntitlement
 } from "../billing/entitlements.js";
 import {
-  PLAN_IDS,
+  canonicalizePlanId,
+  checkoutTrialDays,
+  isPurchasablePlanId,
+  legacyStarterStripePriceIds,
   publicPricingPayload,
   resolvePlanCatalogEntry,
   resolveSmsMeteredPriceId,
@@ -206,10 +209,11 @@ export function createBillingRouteSupport({
       return;
     }
 
-    const planId = sanitize(payload?.planId, 32)?.toLowerCase() || "starter";
+    const requestedPlanId = sanitize(payload?.planId, 32)?.toLowerCase() || "pro";
+    const planId = canonicalizePlanId(requestedPlanId, { fallback: "" });
     const interval = sanitize(payload?.interval, 16)?.toLowerCase() || "month";
-    if (planId !== "starter" && planId !== "pro") {
-      writeJson(response, 422, { error: "Checkout requires planId starter or pro" });
+    if (!isPurchasablePlanId(planId)) {
+      writeJson(response, 422, { error: "Checkout requires planId pro" });
       return;
     }
 
@@ -231,6 +235,10 @@ export function createBillingRouteSupport({
         stripeSecretKey: "",
         successUrl: billingSuccessUrl,
         cancelUrl: billingCancelUrl,
+        trialPeriodDays: checkoutTrialDays({
+          planId,
+          hasSubscription: Boolean(ensured.billing?.stripeSubscriptionId)
+        }),
         fetchImpl,
         now
       });
@@ -303,6 +311,10 @@ export function createBillingRouteSupport({
         successUrl: billingSuccessUrl,
         cancelUrl: billingCancelUrl,
         smsMeteredPriceId: resolveSmsMeteredPriceId(env),
+        trialPeriodDays: checkoutTrialDays({
+          planId,
+          hasSubscription: Boolean(ensured.billing?.stripeSubscriptionId)
+        }),
         fetchImpl,
         now,
         requestContext
@@ -432,7 +444,7 @@ export function createBillingRouteSupport({
       "Your Tradeflow confirmation code is:",
       pending.verificationCode,
       "",
-      "Enter this code in the app to create your free pilot workspace.",
+      "Enter this code in the app to create your free workspace.",
       "It expires in 15 minutes. If you did not request this, ignore this email."
     ].join("\n");
 
@@ -463,7 +475,7 @@ export function createBillingRouteSupport({
       orgDisplayName: pending.orgDisplayName,
       expiresAt: pending.expiresAt,
       deliveryProvider: delivery.provider || "simulated",
-      note: "We emailed a confirmation code. Enter it to create your free pilot workspace."
+      note: "We emailed a confirmation code. Enter it to create your free workspace."
     };
 
     // Tests / local ops without Resend: return the code so flows stay automatable.
@@ -677,7 +689,7 @@ export function createBillingRouteSupport({
       orgDisplayName: access.billing?.orgDisplayName || orgDisplayName,
       billingEmail: access.billing?.billingEmail || billingEmail,
       note: createdNew
-        ? "Pilot workspace created. Share the access code once — the mobile app redeems it via Join Workspace."
+        ? "Free workspace created. Share the access code once — the mobile app redeems it via Join Workspace."
         : "Access code rotated. Previous codes for this org no longer work.",
       operatorNote: contactNote || undefined,
       billing: {
@@ -706,21 +718,22 @@ export function createBillingRouteSupport({
 
     const orgDisplayName = sanitize(payload?.orgName || payload?.orgDisplayName, 256) || "";
     const billingEmail = sanitize(payload?.email, 320) || "";
-    const planId = sanitize(payload?.planId, 32)?.toLowerCase() || "starter";
+    const requestedPlanId = sanitize(payload?.planId, 32)?.toLowerCase() || "pro";
+    const planId = canonicalizePlanId(requestedPlanId, { fallback: "" });
     const interval = sanitize(payload?.interval, 16)?.toLowerCase() || "month";
 
     if (!orgDisplayName || !billingEmail) {
       writeJson(response, 422, { error: "Signup requires orgName and email" });
       return;
     }
-    if (planId === "free") {
+    if (requestedPlanId === "free") {
       writeJson(response, 422, {
-        error: "Free pilot signup requires email confirmation via /api/billing/signup/start then /confirm"
+        error: "Free signup requires email confirmation via /api/billing/signup/start then /confirm"
       });
       return;
     }
-    if (planId !== "starter" && planId !== "pro") {
-      writeJson(response, 422, { error: "Signup requires planId starter or pro" });
+    if (!isPurchasablePlanId(planId)) {
+      writeJson(response, 422, { error: "Signup requires planId pro" });
       return;
     }
 
@@ -791,6 +804,7 @@ export function createBillingRouteSupport({
         successUrl: billingSuccessUrl,
         cancelUrl: billingCancelUrl,
         smsMeteredPriceId: resolveSmsMeteredPriceId(env),
+        trialPeriodDays: checkoutTrialDays({ planId, hasSubscription: false }),
         fetchImpl,
         now
       });
@@ -1012,6 +1026,11 @@ export function toPublicBillingSummary(billing, entitlement) {
     smsUsedPeriod: gate.smsUsedPeriod,
     smsOverageUnits: gate.smsOverageUnits,
     overagePerSmsCents: SMS_OVERAGE_UNIT_AMOUNT_CENTS,
+    voiceEstimatesUnlimited: gate.voiceEstimatesUnlimited === true,
+    voiceEstimatesIncludedMonthly: gate.voiceEstimatesIncludedMonthly,
+    voiceEstimatesUsedPeriod: gate.voiceEstimatesUsedPeriod,
+    voiceEstimatesRemaining: gate.voiceEstimatesRemaining,
+    voiceEstimatePeriodStart: gate.voiceEstimatePeriodStart || "",
     periodStart: record.periodStart || "",
     periodEnd: record.periodEnd || "",
     entitled: gate.entitled,
@@ -1040,7 +1059,8 @@ export async function createSaasCheckoutSession({
   smsMeteredPriceId = "",
   fetchImpl = globalThis.fetch,
   now = () => new Date(),
-  automaticTax = true
+  automaticTax = true,
+  trialPeriodDays = 0
 } = {}) {
   const key = String(stripeSecretKey || "").trim();
   if (!key) {
@@ -1076,6 +1096,13 @@ export async function createSaasCheckoutSession({
   body.set("subscription_data[metadata][planId]", String(planId || ""));
   body.set("line_items[0][price]", String(priceId || ""));
   body.set("line_items[0][quantity]", "1");
+
+  const trialDays = Math.max(0, Math.floor(Number(trialPeriodDays) || 0));
+  if (trialDays > 0) {
+    body.set("subscription_data[trial_period_days]", String(trialDays));
+    body.set("metadata[trialDays]", String(trialDays));
+    body.set("subscription_data[metadata][trialDays]", String(trialDays));
+  }
 
   if (smsMeteredPriceId) {
     body.set("line_items[1][price]", String(smsMeteredPriceId));
@@ -1435,11 +1462,15 @@ async function applyCheckoutCompletedEvent(session, { billingStore, now, env }) 
     return { handled: false, orgId: "" };
   }
 
-  const planId = sanitizeString(session?.metadata?.planId, 32)?.toLowerCase() || "starter";
-  const plan = resolvePlanCatalogEntry(planId);
+  const requestedPlanId = sanitizeString(session?.metadata?.planId, 32)?.toLowerCase() || "pro";
+  const plan = resolvePlanCatalogEntry(requestedPlanId === "free" ? "pro" : requestedPlanId);
+  const trialDays = Number.parseInt(String(session?.metadata?.trialDays || ""), 10);
+  const billingStatus = Number.isFinite(trialDays) && trialDays > 0
+    ? "trialing"
+    : (session?.mode === "subscription" ? "active" : "incomplete");
 
   await billingStore.upsert(orgId, {
-    billingStatus: session?.mode === "subscription" ? "active" : "incomplete",
+    billingStatus,
     planId: plan.planId,
     seatLimit: plan.seatLimit,
     smsIncludedMonthly: plan.smsIncludedMonthly,
@@ -1507,8 +1538,8 @@ function mapStripeSubscriptionStatus(status) {
 
 function resolvePlanIdFromSubscription(subscription, env) {
   const fromMeta = sanitizeString(subscription?.metadata?.planId, 32)?.toLowerCase();
-  if (fromMeta && PLAN_IDS.includes(fromMeta)) {
-    return fromMeta;
+  if (isPurchasablePlanId(fromMeta)) {
+    return "pro";
   }
 
   const priceIds = [];
@@ -1520,19 +1551,19 @@ function resolvePlanIdFromSubscription(subscription, env) {
     }
   }
 
-  const starterMonthly = resolveStripePriceId("starter", "month", env);
-  const starterAnnual = resolveStripePriceId("starter", "year", env);
   const proMonthly = resolveStripePriceId("pro", "month", env);
   const proAnnual = resolveStripePriceId("pro", "year", env);
+  const knownPaidPrices = new Set(
+    [proMonthly, proAnnual, ...legacyStarterStripePriceIds(env)].filter(Boolean)
+  );
 
-  if (priceIds.some((id) => id === proMonthly || id === proAnnual)) {
+  if (priceIds.some((id) => knownPaidPrices.has(id))) {
     return "pro";
   }
-  if (priceIds.some((id) => id === starterMonthly || id === starterAnnual)) {
-    return "starter";
-  }
 
-  return "starter";
+  // A Stripe subscription with no recognizable price is still a paid plan.
+  // Defaulting to Free would apply the voice-estimate cap to a paying shop.
+  return "pro";
 }
 
 function findSmsSubscriptionItemId(subscription, env) {

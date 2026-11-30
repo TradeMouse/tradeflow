@@ -11,7 +11,9 @@ export function createProviderApiRouteSupport({
   ProviderRequestError,
   tokenMap,
   sessionStore,
-  assertOrgEntitled = null
+  assertOrgEntitled = null,
+  reserveVoiceEstimate = null,
+  releaseVoiceEstimate = null
 } = {}) {
   function parseProviderApiRoute(pathname) {
     if (pathname === "/api/providers/transcribe") {
@@ -172,6 +174,23 @@ export function createProviderApiRouteSupport({
       return;
     }
 
+    // Reserve after the body parses so a bad payload does not spend the
+    // free-tier allowance. Release if extraction throws so a provider failure
+    // is not billed as a voice estimate.
+    let voiceReserved = false;
+    if (typeof reserveVoiceEstimate === "function") {
+      const reservation = await reserveVoiceEstimate(request);
+      if (!reservation?.ok) {
+        writeJson(
+          response,
+          reservation?.status || 402,
+          reservation?.body || { error: "Voice estimate limit reached", code: "voice_estimate_limit_reached" }
+        );
+        return;
+      }
+      voiceReserved = true;
+    }
+
     try {
       const result = await providerPipeline.extract({
         job: payload?.job,
@@ -190,6 +209,14 @@ export function createProviderApiRouteSupport({
 
       writeJson(response, 200, result);
     } catch (error) {
+      if (voiceReserved && typeof releaseVoiceEstimate === "function") {
+        try {
+          await releaseVoiceEstimate(request);
+        } catch {
+          // Keep the provider failure as the response. The allowance can be
+          // off by one until the next month if the release itself fails.
+        }
+      }
       const reason = providerMetricReasonFromError(error);
       observability.recordProviderCall({
         capability: "extraction",

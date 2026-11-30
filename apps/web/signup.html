@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light">
-    <meta name="description" content="Create a Tradeflow workspace — free pilot with email confirmation, or Starter/Pro with Stripe Checkout.">
+    <meta name="description" content="Create a Tradeflow workspace — Free with email confirmation, or Pro with a 14-day trial via Stripe Checkout.">
     <title>Tradeflow Signup</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -26,6 +26,11 @@
         min-height: 100vh;
       }
       .shell {
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        justify-content: flex-start;
+        width: min(100%, 520px);
         max-width: 520px;
         margin: 0 auto;
         padding: var(--space-xxl) var(--space-lg);
@@ -116,7 +121,7 @@
         <span class="brand-lockup__name">tradeflow</span>
       </div>
       <h1>Create your workspace</h1>
-      <p class="lede">Start a free pilot with work-email confirmation, or subscribe to Starter/Pro. One workspace per email.</p>
+      <p class="lede">Start on Free (3 voice estimates a month) with work-email confirmation, or try Pro for 14 days. One workspace per email.</p>
 
       <form id="signupForm" novalidate>
         <label>
@@ -130,9 +135,8 @@
         <label>
           Plan
           <select id="planId" name="planId">
-            <option value="free" selected>Pilot — free</option>
-            <option value="starter">Starter — $49/mo</option>
-            <option value="pro">Pro — $99/mo</option>
+            <option value="free" selected>Free — 3 voice estimates/month</option>
+            <option value="pro">Pro — $29/mo, 14-day trial</option>
           </select>
         </label>
         <div class="paid-fields" id="paidFields" hidden>
@@ -140,7 +144,7 @@
             Billing interval
             <select id="interval" name="interval">
               <option value="month">Monthly</option>
-              <option value="year">Annual (≈2 months free)</option>
+              <option value="year">Annual — $288/year ($24/mo)</option>
             </select>
           </label>
         </div>
@@ -189,8 +193,10 @@
         const params = new URLSearchParams(window.location.search);
         const planFromQuery = (params.get("plan") || "").toLowerCase();
         const planEl = document.getElementById("planId");
-        if (planFromQuery === "pro" || planFromQuery === "starter" || planFromQuery === "free") {
-          planEl.value = planFromQuery;
+        if (planFromQuery === "starter" || planFromQuery === "pro") {
+          planEl.value = "pro";
+        } else if (planFromQuery === "free") {
+          planEl.value = "free";
         }
 
         const form = document.getElementById("signupForm");

@@ -100,12 +100,14 @@ test("BackendConfigBillingSection renders plan status and manage billing CTA for
     renderer = TestRenderer.create(
       React.createElement(BackendConfigBillingSection, {
         billing: {
-          planId: "starter",
-          planDisplayName: "Starter",
+          planId: "pro",
+          planDisplayName: "Pro",
           billingStatus: "active",
           entitled: true,
           smsUsedPeriod: 12,
-          smsIncludedMonthly: 100,
+          smsIncludedMonthly: 400,
+          voiceEstimatesUnlimited: true,
+          voiceEstimatesUsedPeriod: 4,
           hasStripeCustomer: true
         },
         billingLoading: false,
@@ -125,15 +127,16 @@ test("BackendConfigBillingSection renders plan status and manage billing CTA for
     .map(getTextContent)
     .join(" ");
   assert.match(text, /Plan & billing/);
-  assert.match(text, /Starter/);
+  assert.match(text, /Pro/);
   assert.match(text, /active/);
-  assert.match(text, /12 \/ 100 SMS/);
+  assert.match(text, /12 \/ 400 SMS/);
+  assert.match(text, /Unlimited voice estimates/);
   assert.match(text, /Manage billing/);
-  assert.doesNotMatch(text, /Upgrade to Starter/);
-  assert.doesNotMatch(text, /Upgrade to Pro/);
+  assert.doesNotMatch(text, /Start 14-day Pro trial/);
+  assert.doesNotMatch(text, /Pro annual/);
 });
 
-test("BackendConfigBillingSection shows upgrade CTAs for free pilot and hides Manage billing", async () => {
+test("BackendConfigBillingSection shows Pro upgrade CTAs for free and hides Manage billing", async () => {
   const upgradeCalls = [];
   let renderer;
   await act(() => {
@@ -141,11 +144,15 @@ test("BackendConfigBillingSection shows upgrade CTAs for free pilot and hides Ma
       React.createElement(BackendConfigBillingSection, {
         billing: {
           planId: "free",
-          planDisplayName: "Pilot",
+          planDisplayName: "Free",
           billingStatus: "free",
           entitled: true,
           smsUsedPeriod: 0,
           smsIncludedMonthly: 100,
+          voiceEstimatesUnlimited: false,
+          voiceEstimatesIncludedMonthly: 3,
+          voiceEstimatesUsedPeriod: 3,
+          voiceEstimatesRemaining: 0,
           hasStripeCustomer: false
         },
         billingLoading: false,
@@ -156,8 +163,8 @@ test("BackendConfigBillingSection shows upgrade CTAs for free pilot and hides Ma
         canStartCheckout: true,
         onRefreshBilling: () => {},
         onManageBillingPress: () => {},
-        onUpgradePress: (planId) => {
-          upgradeCalls.push(planId);
+        onUpgradePress: (planId, interval) => {
+          upgradeCalls.push({ planId, interval });
         }
       })
     );
@@ -167,25 +174,30 @@ test("BackendConfigBillingSection shows upgrade CTAs for free pilot and hides Ma
     .findAll((node) => node.type === reactNativeStub.Text)
     .map(getTextContent)
     .join(" ");
-  assert.match(text, /Pilot/);
-  assert.match(text, /Upgrade to Starter/);
-  assert.match(text, /Upgrade to Pro/);
-  assert.match(text, /Stripe Checkout/);
+  assert.match(text, /Free/);
+  assert.match(text, /3 of 3 voice estimates/);
+  assert.match(text, /Start 14-day Pro trial/);
+  assert.match(text, /Pro annual — \$288\/yr/);
+  assert.match(text, /\$29\/month/);
+  assert.match(text, /Coming soon/i);
   assert.doesNotMatch(text, /Manage billing/);
 
   const pressables = collectPressables(renderer);
-  const starter = pressables.find((node) => /Upgrade to Starter/.test(pressableLabel(node)));
-  const pro = pressables.find((node) => /Upgrade to Pro/.test(pressableLabel(node)));
-  assert.ok(starter);
-  assert.ok(pro);
+  const monthly = pressables.find((node) => /Start 14-day Pro trial/.test(pressableLabel(node)));
+  const annual = pressables.find((node) => /Pro annual/.test(pressableLabel(node)));
+  assert.ok(monthly);
+  assert.ok(annual);
 
   await act(() => {
-    starter.props.onPress();
+    monthly.props.onPress();
   });
   await act(() => {
-    pro.props.onPress();
+    annual.props.onPress();
   });
-  assert.deepEqual(upgradeCalls, ["starter", "pro"]);
+  assert.deepEqual(upgradeCalls, [
+    { planId: "pro", interval: "month" },
+    { planId: "pro", interval: "year" }
+  ]);
 });
 
 test("BackendConfigBillingSection upgrade press calls checkout handler with plan id", async () => {
@@ -208,18 +220,18 @@ test("BackendConfigBillingSection upgrade press calls checkout handler with plan
         canStartCheckout: true,
         onRefreshBilling: () => {},
         onManageBillingPress: () => {},
-        onUpgradePress: (planId) => upgradeCalls.push(planId)
+        onUpgradePress: (planId, interval) => upgradeCalls.push({ planId, interval })
       })
     );
   });
 
-  const starter = collectPressables(renderer).find((node) =>
-    /Upgrade to Starter/.test(pressableLabel(node))
+  const monthly = collectPressables(renderer).find((node) =>
+    /Start 14-day Pro trial/.test(pressableLabel(node))
   );
   await act(() => {
-    starter.props.onPress();
+    monthly.props.onPress();
   });
-  assert.deepEqual(upgradeCalls, ["starter"]);
+  assert.deepEqual(upgradeCalls, [{ planId: "pro", interval: "month" }]);
 });
 
 test("toUserFacingErrorMessage surfaces billing gate copy for 402", () => {
@@ -234,6 +246,20 @@ test("toUserFacingErrorMessage surfaces billing gate copy for 402", () => {
 
   assert.match(message, /past due/i);
   assert.match(message, /Update billing/i);
+});
+
+test("toUserFacingErrorMessage surfaces the free voice-estimate cap", () => {
+  const message = toUserFacingErrorMessage({
+    status: 402,
+    message: "Free includes 3 voice estimates per month.",
+    responsePayload: {
+      code: "voice_estimate_limit_reached",
+      error: "Free includes 3 voice estimates per month. You've used 3. Upgrade to Pro for unlimited voice estimates."
+    }
+  }, { context: "voice_capture" });
+
+  assert.match(message, /3 voice estimates per month/);
+  assert.match(message, /Upgrade to Pro/);
 });
 
 test("tradeflow client exposes billing endpoints", async () => {
@@ -403,20 +429,20 @@ test("BackendConfigScreen free plan upgrade calls checkout and opens URL", async
     .findAll((node) => node.type === screenStub.Text)
     .map(getTextContent)
     .join(" ");
-  assert.match(text, /Upgrade to Starter/);
-  assert.match(text, /Upgrade to Pro/);
+  assert.match(text, /Start 14-day Pro trial/);
+  assert.match(text, /Pro annual/);
 
-  const starter = renderer.root
+  const monthly = renderer.root
     .findAll((node) => node.type === screenStub.Pressable)
-    .find((node) => /Upgrade to Starter/.test(getTextContent(node)));
-  assert.ok(starter);
+    .find((node) => /Start 14-day Pro trial/.test(getTextContent(node)));
+  assert.ok(monthly);
 
   await act(async () => {
-    await starter.props.onPress();
+    await monthly.props.onPress();
   });
 
-  assert.deepEqual(checkoutCalls, [{ planId: "starter", interval: "month" }]);
-  assert.deepEqual(linkingCalls, ["https://checkout.stripe.com/c/pay/starter"]);
+  assert.deepEqual(checkoutCalls, [{ planId: "pro", interval: "month" }]);
+  assert.deepEqual(linkingCalls, ["https://checkout.stripe.com/c/pay/pro"]);
 });
 
 test("BackendConfigTeamSection lists members and exposes invite/remove for owners", async () => {
@@ -469,6 +495,7 @@ test("BackendConfigTeamSection lists members and exposes invite/remove for owner
     .join(" ");
   assert.match(text, /Team/);
   assert.match(text, /2 \/ 2 seats/);
+  assert.match(text, /Crew — coming soon/);
   assert.match(text, /Alex/);
   assert.match(text, /invite pending/);
   assert.match(text, /tf_example/);

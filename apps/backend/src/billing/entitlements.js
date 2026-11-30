@@ -3,6 +3,7 @@ import {
   PLAN_CATALOG,
   resolvePlanCatalogEntry
 } from "./plans.js";
+import { voiceEstimateUsageSnapshot } from "./voice-estimates.js";
 
 const ENTITLED_STATUSES = new Set(["free", "trialing", "active"]);
 
@@ -44,6 +45,8 @@ export function evaluateEntitlement(billingRecord, { now = () => new Date() } = 
     ? Math.max(0, Number(record.smsUsedPeriod))
     : 0;
   const smsOverageUnits = Math.max(0, smsUsedPeriod - smsIncludedMonthly);
+  const voiceNow = Number.isFinite(nowMs) ? new Date(nowMs) : new Date();
+  const voice = voiceEstimateUsageSnapshot(record, plan, { now: voiceNow });
 
   return {
     entitled,
@@ -56,6 +59,11 @@ export function evaluateEntitlement(billingRecord, { now = () => new Date() } = 
     smsIncludedMonthly,
     smsUsedPeriod,
     smsOverageUnits,
+    voiceEstimatesUnlimited: voice.unlimited,
+    voiceEstimatesIncludedMonthly: voice.limit,
+    voiceEstimatesUsedPeriod: voice.used,
+    voiceEstimatesRemaining: voice.remaining,
+    voiceEstimatePeriodStart: voice.periodStart,
     depositsEntitled: entitled && plan.depositsEntitled !== false,
     reason: entitled
       ? (graceActive ? "past_due_grace" : "ok")
@@ -88,7 +96,7 @@ export function buildGateCopy(feature, billingStatus, entitlement) {
     return `${featureLabel} is paused because payment is past due.${graceHint} Update billing to continue.`;
   }
   if (billingStatus === "canceled" || billingStatus === "unpaid") {
-    return `${featureLabel} requires an active Tradeflow plan. Choose Starter or Pro in Plan & billing.`;
+    return `${featureLabel} requires an active Tradeflow plan. Choose Pro in Plan & billing.`;
   }
   if (billingStatus === "incomplete") {
     return `${featureLabel} is unavailable until checkout completes. Finish signup in Plan & billing.`;

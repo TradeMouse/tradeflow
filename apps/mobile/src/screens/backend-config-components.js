@@ -30,7 +30,7 @@ export function BackendConfigHeroCard({ hasSession = false } = {}) {
       <Text style={styles.subtitle}>
         {hasSession
           ? "Your workspace session is active. Manage plan, team, and pricing below."
-          : "Create a free pilot workspace with your work email, or join with an invite code."}
+          : "Create a free workspace with your work email, or join with an invite code."}
       </Text>
     </View>
   );
@@ -76,7 +76,7 @@ export function BackendConfigCreateOrgSection({
         </View>
       </View>
       <Text style={styles.sectionCopy}>
-        Start a free pilot for your company. We email a confirmation code — no org is created until you confirm.
+        Start on Free (3 voice estimates a month). We email a confirmation code — no org is created until you confirm.
       </Text>
 
       <Text style={styles.label}>Company / shop name</Text>
@@ -104,7 +104,7 @@ export function BackendConfigCreateOrgSection({
         value={email}
       />
       <Text style={styles.note}>
-        One free pilot per email. Temporary or disposable addresses are blocked.
+        One free workspace per email. Temporary or disposable addresses are blocked.
       </Text>
 
       <Pressable
@@ -234,7 +234,7 @@ export function BackendConfigSessionSection({
   );
 }
 
-/** True when org is not on an active/trialing Starter or Pro subscription. */
+/** True when org is not on an active or trialing Pro subscription. Legacy Starter counts as paid. */
 export function shouldOfferUpgradeCheckout(billing) {
   if (!billing || typeof billing !== "object") {
     return false;
@@ -243,6 +243,27 @@ export function shouldOfferUpgradeCheckout(billing) {
   const status = String(billing.billingStatus || "").trim().toLowerCase();
   const paidPlan = planId === "starter" || planId === "pro";
   return !(paidPlan && (status === "active" || status === "trialing"));
+}
+
+function voiceEstimateLine(billing) {
+  if (!billing || typeof billing !== "object") {
+    return "";
+  }
+  if (billing.voiceEstimatesUnlimited === true) {
+    const used = Number(billing.voiceEstimatesUsedPeriod) || 0;
+    return used > 0
+      ? `Unlimited voice estimates · ${used} this month`
+      : "Unlimited voice estimates";
+  }
+  const limit = Number(billing.voiceEstimatesIncludedMonthly);
+  if (!Number.isFinite(limit)) {
+    return "";
+  }
+  const used = Number(billing.voiceEstimatesUsedPeriod) || 0;
+  const remaining = Number.isFinite(Number(billing.voiceEstimatesRemaining))
+    ? Number(billing.voiceEstimatesRemaining)
+    : Math.max(0, limit - used);
+  return `${used} of ${limit} voice estimates used this month · ${remaining} left`;
 }
 
 export function BackendConfigBillingSection({
@@ -261,11 +282,18 @@ export function BackendConfigBillingSection({
   const statusLabel = billing?.billingStatus
     ? String(billing.billingStatus).replace(/_/g, " ")
     : "unknown";
-  const planLabel = billing?.planDisplayName || billing?.planId || "Pilot";
+  const planLabel = billing?.planDisplayName || billing?.planId || "Free";
   const entitled = billing?.entitled !== false;
-  const smsLine = billing
+  const smsLine = billing && Number.isFinite(Number(billing.smsIncludedMonthly))
     ? `${Number(billing.smsUsedPeriod) || 0} / ${Number(billing.smsIncludedMonthly) || 0} SMS this period`
     : "";
+  const estimateLine = voiceEstimateLine(billing);
+  const voiceCapReached = Boolean(
+    billing
+    && billing.voiceEstimatesUnlimited !== true
+    && Number.isFinite(Number(billing.voiceEstimatesIncludedMonthly))
+    && Number(billing.voiceEstimatesRemaining) === 0
+  );
   const showUpgrade = shouldOfferUpgradeCheckout(billing);
   const hasStripeCustomer = Boolean(billing?.hasStripeCustomer || billing?.stripeCustomerId);
   const showManageBilling = Boolean(
@@ -302,8 +330,15 @@ export function BackendConfigBillingSection({
               ? "Send, voice, and deposits are available on this plan."
               : "Send, voice, and deposits are paused until billing is updated."}
           </Text>
+          {estimateLine ? <Text style={styles.note}>{estimateLine}</Text> : null}
           {smsLine ? <Text style={styles.note}>{smsLine}</Text> : null}
         </>
+      ) : null}
+
+      {voiceCapReached ? (
+        <Banner tone="warning">
+          {`Free includes ${Number(billing.voiceEstimatesIncludedMonthly)} voice estimates a month. Upgrade to Pro for unlimited estimates.`}
+        </Banner>
       ) : null}
 
       {billingError ? <Banner tone="warning">{billingError}</Banner> : null}
@@ -314,7 +349,7 @@ export function BackendConfigBillingSection({
             disabled={!canStartCheckout || upgradeBusy}
             onPress={() => {
               if (typeof onUpgradePress === "function") {
-                onUpgradePress("starter");
+                onUpgradePress("pro", "month");
               }
             }}
             style={({ pressed }) => [
@@ -324,16 +359,16 @@ export function BackendConfigBillingSection({
             ]}
           >
             <Text style={styles.primaryButtonText}>
-              {upgradeBusy && activeCheckoutPlan === "starter"
+              {upgradeBusy && activeCheckoutPlan === "pro:month"
                 ? "Opening checkout…"
-                : "Upgrade to Starter"}
+                : "Start 14-day Pro trial"}
             </Text>
           </Pressable>
           <Pressable
             disabled={!canStartCheckout || upgradeBusy}
             onPress={() => {
               if (typeof onUpgradePress === "function") {
-                onUpgradePress("pro");
+                onUpgradePress("pro", "year");
               }
             }}
             style={({ pressed }) => [
@@ -343,13 +378,13 @@ export function BackendConfigBillingSection({
             ]}
           >
             <Text style={styles.secondaryButtonText}>
-              {upgradeBusy && activeCheckoutPlan === "pro"
+              {upgradeBusy && activeCheckoutPlan === "pro:year"
                 ? "Opening checkout…"
-                : "Upgrade to Pro"}
+                : "Pro annual — $288/yr"}
             </Text>
           </Pressable>
           <Text style={styles.note}>
-            Upgrade opens Stripe Checkout in your browser for this organization.
+            Pro is $29/month after the 14-day trial, or $288/year ($24/month). Checkout opens in your browser. Crew, for extra people, is coming soon.
           </Text>
         </>
       ) : null}
@@ -423,9 +458,14 @@ export function BackendConfigTeamSection({
         </View>
       </View>
       <Text style={styles.sectionCopy}>
-        Invite teammates with a one-time access code. They join in the app the same way you did.
+        {seatLimit === 1
+          ? "Free and Pro include one person. Crew, for extra people, is coming soon."
+          : "Invite teammates with a one-time access code. They join in the app the same way you did."}
       </Text>
       <Text style={styles.note}>{seatsLabel}</Text>
+      {seatLimit !== 1 ? (
+        <Text style={styles.note}>Crew — coming soon for extra people.</Text>
+      ) : null}
 
       {membersLoading && visibleMembers.length === 0 ? (
         <Text style={styles.note}>Loading team…</Text>
@@ -485,7 +525,7 @@ export function BackendConfigTeamSection({
         </View>
       ) : null}
 
-      {canManage ? (
+      {canManage && seatLimit !== 1 ? (
         <>
           <Text style={styles.label}>Invite teammate</Text>
           <TextInput
@@ -512,7 +552,7 @@ export function BackendConfigTeamSection({
             </Text>
           </Pressable>
         </>
-      ) : (
+      ) : canManage ? null : (
         <Text style={styles.note}>Only workspace owners can add or remove teammates.</Text>
       )}
 

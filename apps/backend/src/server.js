@@ -359,6 +359,23 @@ const billingRoutes = createBillingRouteSupport({
   sessionStore,
   deliveryPipeline
 });
+
+async function reserveVoiceEstimate(request) {
+  const entitled = await billingRoutes.assertOrgEntitled(request, { feature: "providers" });
+  if (!entitled.ok) {
+    return entitled;
+  }
+  return billingStore.consumeVoiceEstimate(entitled.orgId);
+}
+
+async function releaseVoiceEstimate(request) {
+  const entitled = await billingRoutes.assertOrgEntitled(request, { feature: "providers" });
+  if (!entitled.ok || !entitled.orgId) {
+    return { ok: false };
+  }
+  return billingStore.releaseVoiceEstimate(entitled.orgId);
+}
+
 const providerRoutes = createProviderApiRouteSupport({
   authenticate: authenticateRequest,
   resolveRequestOrg,
@@ -372,7 +389,9 @@ const providerRoutes = createProviderApiRouteSupport({
   ProviderRequestError,
   tokenMap,
   sessionStore,
-  assertOrgEntitled: (request, options) => billingRoutes.assertOrgEntitled(request, options)
+  assertOrgEntitled: (request, options) => billingRoutes.assertOrgEntitled(request, options),
+  reserveVoiceEstimate: (request) => reserveVoiceEstimate(request),
+  releaseVoiceEstimate: (request) => releaseVoiceEstimate(request)
 });
 const mediaRoutes = createMediaApiRouteSupport({
   authenticate: authenticateRequest,
