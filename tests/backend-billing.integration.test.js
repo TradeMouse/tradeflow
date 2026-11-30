@@ -15,13 +15,20 @@ test("billing API, pricing page, and soft gate work end-to-end", async () => {
     const pricingPage = await fetch(`${backend.baseUrl}/pricing`);
     assert.equal(pricingPage.status, 200);
     const pricingHtml = await pricingPage.text();
-    assert.match(pricingHtml, /Starter/);
-    assert.match(pricingHtml, /\$49/);
+    assert.match(pricingHtml, /\$29\/mo/);
+    assert.match(pricingHtml, /\$288\/yr/);
+    assert.match(pricingHtml, /Coming soon/);
+    assert.match(pricingHtml, /3 voice estimates/);
+    assert.doesNotMatch(pricingHtml, /\$49\/mo/);
+    assert.doesNotMatch(pricingHtml, /\$99\/mo/);
 
     const pricingApi = await fetch(`${backend.baseUrl}/api/billing/pricing`);
     assert.equal(pricingApi.status, 200);
     const pricingJson = await pricingApi.json();
-    assert.equal(pricingJson.plans[0].monthlyCents, 4900);
+    const pro = pricingJson.plans.find((plan) => plan.planId === "pro");
+    assert.equal(pro.monthlyCents, 2900);
+    assert.equal(pro.annualCents, 28800);
+    assert.equal(pro.trialDays, 14);
 
     const summaryResponse = await fetch(`${backend.baseUrl}/api/billing`, {
       headers: authHeaders()
@@ -40,6 +47,8 @@ test("billing API, pricing page, and soft gate work end-to-end", async () => {
     const checkout = await checkoutResponse.json();
     assert.equal(checkout.checkout.purpose, "saas_subscription");
     assert.match(checkout.checkout.checkoutUrl, /simulated-billing-checkout/);
+    assert.equal(checkout.billing.planId, "pro");
+    assert.equal(checkout.billing.planDisplayName, "Pro");
 
     const portalResponse = await fetch(`${backend.baseUrl}/api/billing/portal`, {
       method: "POST",
@@ -258,7 +267,9 @@ test("self-serve free pilot requires email confirmation and blocks duplicate ema
     const signupPage = await fetch(`${backend.baseUrl}/signup`);
     assert.equal(signupPage.status, 200);
     const signupHtml = await signupPage.text();
-    assert.match(signupHtml, /Pilot — free|Email me a code/);
+    assert.match(signupHtml, /Free — 3 voice estimates\/month|Email me a code/);
+    assert.match(signupHtml, /\$29\/mo/);
+    assert.match(signupHtml, /flex-direction:\s*column/);
     assert.match(signupHtml, /api\.tradeflow-llc\.com/);
   } finally {
     await backend.stop();

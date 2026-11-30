@@ -420,9 +420,10 @@ export function createTradeflowClient(config) {
         method: "DELETE"
       });
     },
-    createBillingCheckout: async ({ planId = "starter", interval = "month", email } = {}) => {
+    createBillingCheckout: async ({ planId = "pro", interval = "month", email } = {}) => {
+      const requestedPlan = sanitizeString(planId, "pro") || "pro";
       const body = {
-        planId: sanitizeString(planId, "starter") || "starter",
+        planId: requestedPlan === "starter" ? "pro" : requestedPlan,
         interval: sanitizeString(interval, "month") || "month"
       };
       const billingEmail = sanitizeString(email, "");

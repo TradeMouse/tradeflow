@@ -85,7 +85,7 @@ Self-serve organization signup (primary path for new clients):
 - `POST /api/billing/signup/start` — public. Body `{ "orgName", "email" }`. Validates work email, enforces **one org per email**, rate-limits starts, emails a 6-digit confirmation code via Resend (simulated when unset). **No org is created yet.**
 - `POST /api/billing/signup/confirm` — public. Body `{ "pendingSignupId", "code" }`. On success creates `planId: free` / `billingStatus: free` org, issues `tf_…` access code + `/join` invite link.
 - Mobile: App Setup → **Create workspace** (company + work email → code → auto sign-in).
-- Web: `/signup` defaults to Pilot (free) with the same confirm flow; Starter/Pro still use Stripe Checkout via `POST /api/billing/signup`.
+- Web: `/signup` defaults to Free (3 voice estimates per month, constant `FREE_VOICE_ESTIMATES_PER_MONTH`) with the same confirm flow. Pro is $29/month or $288/year ($24/month) and uses Stripe Checkout via `POST /api/billing/signup`. The first Pro checkout adds a 14-day trial when `TRADEFLOW_STRIPE_PRICE_PRO_MONTHLY` / `TRADEFLOW_STRIPE_PRICE_PRO_ANNUAL` are set. Crew is not a plan.
 - Anti-spam: disposable domains blocked; max 3 starts/email/hour and 8 starts/client/hour; confirm locked after 5 bad codes; duplicate verified email → `409 email_org_exists`.
 - Dev/test: when `NODE_ENV=test` or `TRADEFLOW_SIGNUP_RETURN_DEV_CODE=1`, start responses include `devCode`.
 

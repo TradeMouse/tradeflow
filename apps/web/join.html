@@ -26,6 +26,11 @@
         min-height: 100vh;
       }
       .shell {
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        justify-content: flex-start;
+        width: min(100%, 520px);
         max-width: 520px;
         margin: 0 auto;
         padding: var(--space-xxl) var(--space-lg);
@@ -110,7 +115,7 @@
       </div>
 
       <div id="withoutCode">
-        <p class="empty">Create a free pilot at <a href="/signup">self-serve signup</a>, or ask your teammate for an invite code and paste it in the app under App Setup → Join Workspace.</p>
+        <p class="empty">Create a free workspace at <a href="/signup">self-serve signup</a>, or ask your teammate for an invite code and paste it in the app under App Setup → Join Workspace.</p>
       </div>
 
       <p class="hint">New shop? <a href="/signup">Create a workspace</a> (email confirmation required). Paying plans use the same page.</p>

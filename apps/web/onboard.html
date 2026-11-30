@@ -27,6 +27,11 @@
         min-height: 100vh;
       }
       .shell {
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        justify-content: flex-start;
+        width: min(100%, 540px);
         max-width: 540px;
         margin: 0 auto;
         padding: var(--space-xxl) var(--space-lg);
@@ -133,7 +138,7 @@
         <span class="brand-lockup__name">tradeflow</span>
       </div>
       <h1>Onboard a client</h1>
-      <p class="lede">Create a free pilot workspace and issue a one-time access code the mobile app can redeem. Self-serve Stripe signup stays on <a href="/signup">/signup</a>.</p>
+      <p class="lede">Create a free workspace and issue a one-time access code the mobile app can redeem. Self-serve Pro signup stays on <a href="/signup">/signup</a>.</p>
 
       <form id="onboardForm" novalidate>
         <label>
@@ -244,7 +249,7 @@
             }
 
             showStatus(
-              (payload.created ? "Pilot workspace created.\n" : "Access code reissued.\n") +
+              (payload.created ? "Free workspace created.\n" : "Access code reissued.\n") +
               "Org: " + (payload.orgId || "") + "\n\n" +
               "Access code (save / share once):\n" + (payload.accessCode || "") + "\n\n" +
               "Invite link:\n" + (payload.inviteLink || "") + "\n\n" +

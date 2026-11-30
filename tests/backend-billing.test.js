@@ -6,7 +6,14 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { evaluateEntitlement, billingGateDeniedPayload } from "../apps/backend/src/billing/entitlements.js";
-import { PAST_DUE_GRACE_MS, publicPricingPayload } from "../apps/backend/src/billing/plans.js";
+import {
+  FREE_VOICE_ESTIMATES_PER_MONTH,
+  PAST_DUE_GRACE_MS,
+  PRO_ANNUAL_CENTS,
+  PRO_MONTHLY_CENTS,
+  PRO_TRIAL_DAYS,
+  publicPricingPayload
+} from "../apps/backend/src/billing/plans.js";
 import {
   applyStripeBillingEvent,
   assertOnboardingAdmin,
@@ -16,6 +23,9 @@ import {
   toPublicBillingSummary,
   verifyStripeWebhookSignature
 } from "../apps/backend/src/routes/billing.js";
+import { createProviderApiRouteSupport } from "../apps/backend/src/routes/provider-api.js";
+import { ProviderRequestError } from "../apps/backend/src/provider-pipeline.js";
+import { sanitizeString } from "../apps/backend/src/sanitize-string.js";
 import { FileBackedBillingStore } from "../apps/backend/src/storage/file-backed-billing-store.js";
 
 test("assertOnboardingAdmin fails closed without configured token", () => {
@@ -137,11 +147,12 @@ test("createSaasCheckoutSession uses subscription mode and saas_subscription met
   let capturedBody = "";
   const result = await createSaasCheckoutSession({
     orgId: "org-demo",
-    planId: "starter",
+    planId: "pro",
     interval: "month",
-    priceId: "price_starter_monthly",
+    priceId: "price_pro_monthly",
     customerId: "cus_123",
     smsMeteredPriceId: "price_sms_metered",
+    trialPeriodDays: PRO_TRIAL_DAYS,
     stripeSecretKey: "sk_test_123",
     origin: "https://app.tradeflow.test",
     successUrl: "https://app.tradeflow.test/billing/success",
@@ -162,9 +173,10 @@ test("createSaasCheckoutSession uses subscription mode and saas_subscription met
   assert.equal(result.purpose, "saas_subscription");
   assert.match(capturedBody, /mode=subscription/);
   assert.match(capturedBody, /metadata%5Bpurpose%5D=saas_subscription|metadata\[purpose\]=saas_subscription/);
-  assert.match(capturedBody, /price_starter_monthly/);
+  assert.match(capturedBody, /price_pro_monthly/);
   assert.match(capturedBody, /price_sms_metered/);
   assert.match(capturedBody, /automatic_tax/);
+  assert.match(capturedBody, /trial_period_days%5D=14|trial_period_days\]=14/);
   assert.doesNotMatch(capturedBody, /purpose=deposit/);
 });
 
@@ -289,17 +301,24 @@ test("billing routes: summary, soft gate, webhook idempotency, SMS overage repor
   await rm(tempDir, { recursive: true, force: true });
 });
 
-test("public pricing payload matches confirmed packaging", () => {
+test("public pricing payload matches Pro packaging", () => {
   const pricing = publicPricingPayload();
-  assert.equal(pricing.plans[0].monthlyCents, 4900);
-  assert.equal(pricing.plans[0].annualCents, 49000);
-  assert.equal(pricing.plans[0].seatLimit, 2);
+  assert.equal(pricing.plans[0].planId, "free");
+  assert.equal(pricing.plans[0].monthlyCents, 0);
+  assert.equal(pricing.plans[0].voiceEstimatesIncludedMonthly, FREE_VOICE_ESTIMATES_PER_MONTH);
+  assert.equal(pricing.plans[0].seatLimit, 1);
   assert.equal(pricing.plans[0].smsIncludedMonthly, 100);
-  assert.equal(pricing.plans[1].monthlyCents, 9900);
-  assert.equal(pricing.plans[1].annualCents, 99000);
-  assert.equal(pricing.plans[1].seatLimit, 5);
+  assert.equal(pricing.plans[1].planId, "pro");
+  assert.equal(pricing.plans[1].monthlyCents, PRO_MONTHLY_CENTS);
+  assert.equal(pricing.plans[1].annualCents, PRO_ANNUAL_CENTS);
+  assert.equal(pricing.plans[1].trialDays, PRO_TRIAL_DAYS);
+  assert.equal(pricing.plans[1].unlimitedVoiceEstimates, true);
+  assert.equal(pricing.plans[1].seatLimit, 1);
   assert.equal(pricing.plans[1].smsIncludedMonthly, 400);
+  assert.equal(pricing.comingSoon[0].planId, "crew");
+  assert.equal(pricing.comingSoon[0].status, "coming_soon");
   assert.equal(pricing.overagePerSmsCents, 2);
+  assert.equal(pricing.plans.some((plan) => plan.planId === "starter"), false);
 });
 
 test("toPublicBillingSummary counts signup owner when members array is empty", () => {
@@ -504,6 +523,206 @@ test("abortPendingSignupConfirm restores challenge after failed org create", asy
     });
     assert.equal(retry.ok, true);
     await store.finishPendingSignup(retry.pendingSignupId);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("legacy starter entitlements follow Pro and do not use the free voice cap", () => {
+  const now = () => new Date("2026-11-15T00:00:00.000Z");
+  const entitlement = evaluateEntitlement({
+    billingStatus: "active",
+    planId: "starter",
+    voiceEstimatesUsedPeriod: 9,
+    voiceEstimatePeriodStart: "2026-11-01T00:00:00.000Z"
+  }, { now });
+  assert.equal(entitlement.planId, "pro");
+  assert.equal(entitlement.planDisplayName, "Pro");
+  assert.equal(entitlement.voiceEstimatesUnlimited, true);
+  assert.equal(entitlement.entitled, true);
+});
+
+test("free voice estimates reset each UTC month and Pro stays unlimited", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "tf-voice-cap-"));
+  let current = new Date("2026-11-20T12:00:00.000Z");
+  const store = new FileBackedBillingStore({
+    filePath: join(dir, "billing.json"),
+    now: () => current
+  });
+
+  try {
+    await store.getOrCreate("org-free");
+    for (let index = 0; index < FREE_VOICE_ESTIMATES_PER_MONTH; index += 1) {
+      const consumed = await store.consumeVoiceEstimate("org-free");
+      assert.equal(consumed.ok, true, `estimate ${index + 1} should be allowed`);
+    }
+    const blocked = await store.consumeVoiceEstimate("org-free");
+    assert.equal(blocked.ok, false);
+    assert.equal(blocked.status, 402);
+    assert.equal(blocked.code, "voice_estimate_limit_reached");
+    assert.equal(blocked.body.billing.voiceEstimatesRemaining, 0);
+
+    const released = await store.releaseVoiceEstimate("org-free");
+    assert.equal(released.ok, true);
+    assert.equal(released.billing.voiceEstimatesUsedPeriod, FREE_VOICE_ESTIMATES_PER_MONTH - 1);
+    const again = await store.consumeVoiceEstimate("org-free");
+    assert.equal(again.ok, true);
+
+    current = new Date("2026-12-01T00:00:00.000Z");
+    const nextMonth = await store.consumeVoiceEstimate("org-free");
+    assert.equal(nextMonth.ok, true);
+    assert.equal(nextMonth.usage.used, 1);
+    assert.equal(nextMonth.billing.voiceEstimatePeriodStart, "2026-12-01T00:00:00.000Z");
+
+    await store.upsert("org-pro", {
+      planId: "pro",
+      billingStatus: "active"
+    });
+    for (let index = 0; index < FREE_VOICE_ESTIMATES_PER_MONTH + 2; index += 1) {
+      const consumed = await store.consumeVoiceEstimate("org-pro");
+      assert.equal(consumed.ok, true);
+    }
+    const proRecord = await store.getByOrgId("org-pro");
+    assert.equal(proRecord.billing.planId, "pro");
+    assert.equal(proRecord.billing.voiceEstimatesUsedPeriod, FREE_VOICE_ESTIMATES_PER_MONTH + 2);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("checkout maps legacy starter to Pro, rejects Crew, and trial completion stays trialing", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "tf-voice-checkout-"));
+  const store = new FileBackedBillingStore({
+    filePath: join(dir, "billing.json"),
+    now: () => new Date("2026-11-20T00:00:00.000Z")
+  });
+  let payload = { planId: "starter", interval: "year" };
+  let captured = null;
+  const routes = createBillingRouteSupport({
+    authenticate: () => ({ ok: true, principal: { orgId: "org-demo", userId: "user-dev" } }),
+    resolveRequestOrg: () => ({ ok: true, orgId: "org-demo" }),
+    readJsonBody: async () => payload,
+    readRawBody: async () => Buffer.from(""),
+    writeJson: (_response, status, body) => {
+      captured = { status, body };
+    },
+    billingStore: store,
+    stripeSecretKey: "",
+    now: () => new Date("2026-11-20T00:00:00.000Z"),
+    tokenMap: new Map(),
+    sessionStore: { resolveAccessToken: () => ({ ok: false }) }
+  });
+
+  try {
+    await routes.handleBillingRequest(
+      { method: "POST", headers: {} },
+      {},
+      { action: "checkout" }
+    );
+    assert.equal(captured.status, 200);
+    assert.equal(captured.body.billing.planId, "pro");
+    assert.match(captured.body.checkout.checkoutUrl, /plan=pro/);
+    assert.match(captured.body.checkout.checkoutUrl, /interval=year/);
+
+    payload = { planId: "crew", interval: "month" };
+    await routes.handleBillingRequest(
+      { method: "POST", headers: {} },
+      {},
+      { action: "checkout" }
+    );
+    assert.equal(captured.status, 422);
+    assert.match(captured.body.error, /planId pro/);
+
+    const applied = await applyStripeBillingEvent({
+      id: "evt_trial",
+      type: "checkout.session.completed",
+      data: {
+        object: {
+          id: "cs_trial",
+          mode: "subscription",
+          payment_status: "no_payment_required",
+          metadata: {
+            purpose: "saas_subscription",
+            orgId: "org-demo",
+            planId: "pro",
+            trialDays: "14"
+          },
+          customer: "cus_demo",
+          subscription: "sub_trial"
+        }
+      }
+    }, {
+      billingStore: store,
+      now: () => new Date("2026-11-20T00:00:00.000Z")
+    });
+    assert.equal(applied.handled, true);
+    const billing = await store.getByOrgId("org-demo");
+    assert.equal(billing.billing.billingStatus, "trialing");
+    assert.equal(billing.billing.planId, "pro");
+    assert.equal(billing.billing.seatLimit, 1);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("extract route enforces the free cap and releases it when the provider fails", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "tf-voice-extract-"));
+  const store = new FileBackedBillingStore({
+    filePath: join(dir, "billing.json"),
+    now: () => new Date("2026-11-20T00:00:00.000Z")
+  });
+  await store.getOrCreate("org-demo");
+  let failNext = false;
+  let captured = null;
+  let extractions = 0;
+  const routes = createProviderApiRouteSupport({
+    authenticate: () => ({ ok: true, principal: { orgId: "org-demo", userId: "user-dev" } }),
+    resolveRequestOrg: () => ({ ok: true, orgId: "org-demo" }),
+    readJsonBody: async () => ({ transcript: "Replace the kitchen faucet." }),
+    writeJson: (_response, status, body) => {
+      captured = { status, body };
+    },
+    providerPipeline: {
+      extract: async () => {
+        extractions += 1;
+        if (failNext) {
+          throw new ProviderRequestError(502, "upstream failed");
+        }
+        return { extraction: { summary: "Faucet" }, meta: { source: "test" } };
+      }
+    },
+    providerRequestLimiter: { allow: () => true },
+    observability: {
+      startTimer: () => 0,
+      elapsedMs: () => 1,
+      recordProviderCall: () => {},
+      log: () => {}
+    },
+    sanitizeString,
+    sanitizeProviderMetricReason: (value) => String(value || "reason").slice(0, 80),
+    ProviderRequestError,
+    tokenMap: new Map(),
+    sessionStore: {},
+    reserveVoiceEstimate: () => store.consumeVoiceEstimate("org-demo"),
+    releaseVoiceEstimate: () => store.releaseVoiceEstimate("org-demo")
+  });
+
+  try {
+    failNext = true;
+    await routes.handleProviderRequest({ method: "POST", headers: {} }, {}, { action: "extract" });
+    assert.equal(captured.status, 502);
+    assert.equal((await store.getByOrgId("org-demo")).billing.voiceEstimatesUsedPeriod, 0);
+
+    failNext = false;
+    for (let index = 0; index < FREE_VOICE_ESTIMATES_PER_MONTH; index += 1) {
+      await routes.handleProviderRequest({ method: "POST", headers: {} }, {}, { action: "extract" });
+      assert.equal(captured.status, 200);
+    }
+    await routes.handleProviderRequest({ method: "POST", headers: {} }, {}, { action: "extract" });
+    assert.equal(captured.status, 402);
+    assert.equal(captured.body.code, "voice_estimate_limit_reached");
+    assert.equal(extractions, FREE_VOICE_ESTIMATES_PER_MONTH + 1);
+    assert.equal((await store.getByOrgId("org-demo")).billing.voiceEstimatesUsedPeriod, FREE_VOICE_ESTIMATES_PER_MONTH);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

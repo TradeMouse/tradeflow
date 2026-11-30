@@ -406,19 +406,21 @@ export function BackendConfigScreen({
     }
   }
 
-  async function handleUpgradePress(planId) {
+  async function handleUpgradePress(planId, interval = "month") {
     if (typeof onCreateBillingCheckout !== "function") {
       setBillingError("Checkout is unavailable until the app is connected.");
       return;
     }
-    const targetPlan = sanitizeString(planId, "starter")?.toLowerCase() || "starter";
+    const requestedPlan = sanitizeString(planId, "pro")?.toLowerCase() || "pro";
+    const targetPlan = requestedPlan === "starter" ? "pro" : requestedPlan;
+    const targetInterval = sanitizeString(interval, "month")?.toLowerCase() === "year" ? "year" : "month";
     setCheckoutLoading(true);
-    setCheckoutPlanId(targetPlan);
+    setCheckoutPlanId(`${targetPlan}:${targetInterval}`);
     setBillingError("");
     try {
       const payload = await onCreateBillingCheckout({
         planId: targetPlan,
-        interval: "month"
+        interval: targetInterval
       });
       const checkoutUrl = sanitizeString(
         payload?.checkout?.checkoutUrl || payload?.checkoutUrl,

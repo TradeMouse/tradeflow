@@ -3,6 +3,10 @@ import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { sanitizeString } from "../sanitize-string.js";
 import { resolvePlanCatalogEntry } from "../billing/plans.js";
+import {
+  voiceEstimateLimitDeniedPayload,
+  voiceEstimateUsageSnapshot
+} from "../billing/voice-estimates.js";
 
 const DEFAULT_PERSISTENCE = Object.freeze({
   attempted: false,
@@ -52,8 +56,8 @@ export class FileBackedBillingStore {
   }
 
   /**
-   * Returns existing record or creates a comped Pilot (free) default.
-   * Existing orgs without a row stay entitled until they card Starter.
+   * Returns existing record or creates a comped Free default.
+   * Existing orgs without a row stay on Free until they subscribe to Pro.
    */
   async getOrCreate(orgId, { defaults } = {}) {
     await this.#ensureLoaded();
@@ -569,6 +573,83 @@ export class FileBackedBillingStore {
     return this.upsert(key, {
       smsUsedPeriod: nextUsed,
       smsUsageUpdatedAt: toIso(this.#now())
+    });
+  }
+
+  /**
+   * Counts one successful voice estimate. Free is capped per UTC month.
+   * Pro is unlimited and still records usage. A stale month rolls to zero
+   * before the check, so the first estimate of a new month is allowed.
+   */
+  async consumeVoiceEstimate(orgId) {
+    await this.#ensureLoaded();
+    const key = sanitizeString(orgId, 128) || "";
+    if (!key) {
+      return { ok: false, status: 422, error: "Org id is required" };
+    }
+
+    const ensured = await this.getOrCreate(key);
+    if (!ensured.ok) {
+      return ensured;
+    }
+
+    const plan = resolvePlanCatalogEntry(ensured.billing.planId);
+    const snapshot = voiceEstimateUsageSnapshot(ensured.billing, plan, { now: this.#now() });
+    if (!snapshot.allowed) {
+      return {
+        ok: false,
+        status: 402,
+        code: "voice_estimate_limit_reached",
+        body: voiceEstimateLimitDeniedPayload(snapshot, plan),
+        usage: snapshot
+      };
+    }
+
+    const nextUsed = snapshot.used + 1;
+    const updated = await this.upsert(key, {
+      voiceEstimatesUsedPeriod: nextUsed,
+      voiceEstimatePeriodStart: snapshot.periodStart
+    });
+    if (!updated.ok) {
+      return updated;
+    }
+
+    return {
+      ok: true,
+      status: 200,
+      billing: updated.billing,
+      usage: {
+        ...snapshot,
+        used: nextUsed,
+        remaining: snapshot.unlimited || snapshot.limit == null
+          ? null
+          : Math.max(0, snapshot.limit - nextUsed)
+      }
+    };
+  }
+
+  /** Gives back a reserved estimate when extraction fails before a result. */
+  async releaseVoiceEstimate(orgId) {
+    await this.#ensureLoaded();
+    const key = sanitizeString(orgId, 128) || "";
+    if (!key) {
+      return { ok: false, status: 422, error: "Org id is required" };
+    }
+
+    const existing = await this.getByOrgId(key);
+    if (!existing.billing) {
+      return { ok: true, status: 200, billing: null };
+    }
+
+    const plan = resolvePlanCatalogEntry(existing.billing.planId);
+    const snapshot = voiceEstimateUsageSnapshot(existing.billing, plan, { now: this.#now() });
+    if (snapshot.used <= 0) {
+      return { ok: true, status: 200, billing: existing.billing, usage: snapshot };
+    }
+
+    return this.upsert(key, {
+      voiceEstimatesUsedPeriod: snapshot.used - 1,
+      voiceEstimatePeriodStart: snapshot.periodStart
     });
   }
 
@@ -1143,6 +1224,8 @@ export function normalizeBillingRecord(orgId, raw = {}, { now = () => new Date()
       ? Number(raw.smsIncludedMonthly)
       : plan.smsIncludedMonthly,
     smsUsedPeriod: Math.max(0, Number(raw?.smsUsedPeriod) || 0),
+    voiceEstimatesUsedPeriod: Math.max(0, Number(raw?.voiceEstimatesUsedPeriod) || 0),
+    voiceEstimatePeriodStart: sanitizeString(raw?.voiceEstimatePeriodStart, 64) || "",
     periodStart: sanitizeString(raw?.periodStart, 64) || "",
     periodEnd: sanitizeString(raw?.periodEnd, 64) || "",
     pastDueSince: sanitizeString(raw?.pastDueSince, 64) || "",

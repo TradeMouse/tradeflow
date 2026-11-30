@@ -646,7 +646,7 @@ test("backend config components render hero, session, pricing, and deployment st
     findTextNode(heroRenderer.root, "Create or join");
     findTextNode(
       heroRenderer.root,
-      "Create a free pilot workspace with your work email, or join with an invite code."
+      "Create a free workspace with your work email, or join with an invite code."
     );
 
     await act(async () => {

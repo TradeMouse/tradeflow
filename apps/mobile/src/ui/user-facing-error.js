@@ -125,7 +125,7 @@ function isNetworkLikeError(error, messageLower) {
 
 function isBillingEntitlementError(error, messageLower) {
   const code = normalize(error?.responsePayload?.code).toLowerCase();
-  if (code === "billing_entitlement_denied") {
+  if (code === "billing_entitlement_denied" || code === "voice_estimate_limit_reached") {
     return true;
   }
   return messageLower.includes("past due")
