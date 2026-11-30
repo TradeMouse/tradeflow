@@ -14,6 +14,7 @@ export async function startBackend({
   rawDataFileText = null,
   workspace = null,
   initializeDataFile = true,
+  seedBilling = true,
   envOverrides = {}
 } = {}) {
   const tempDir = workspace?.tempDir || await mkdtempBackendWorkspace();
@@ -40,6 +41,28 @@ export async function startBackend({
         "utf8"
       );
     }
+  }
+
+  if (seedBilling) {
+    const billingFile = `${dataFile}.billing.json`;
+    await writeFile(
+      billingFile,
+      JSON.stringify({
+        version: 1,
+        orgs: [{
+          orgId: "org-demo",
+          billingStatus: "free",
+          planId: "free",
+          seatLimit: 2,
+          smsIncludedMonthly: 100,
+          signupUserId: "user-dev",
+          orgDisplayName: "Demo",
+          members: []
+        }],
+        pendingSignups: []
+      }, null, 2),
+      "utf8"
+    );
   }
 
   // Hold the listening socket open and hand the fd to the child so nothing

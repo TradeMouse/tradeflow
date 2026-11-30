@@ -64,6 +64,20 @@ async function startDemoServer() {
   };
 }
 
+test("demo server serves signup and join without the .html suffix", async () => {
+  const server = await startDemoServer();
+  try {
+    const signup = await fetch(`${server.baseUrl}/signup`);
+    assert.equal(signup.status, 200);
+    assert.match(await signup.text(), /Create your workspace/);
+    const join = await fetch(`${server.baseUrl}/join`);
+    assert.equal(join.status, 200);
+    assert.match(await join.text(), /Join workspace/);
+  } finally {
+    await server.stop();
+  }
+});
+
 test("demo server issues a public sms-consent session instead of 404ing", async () => {
   const server = await startDemoServer();
 

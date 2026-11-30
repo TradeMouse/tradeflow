@@ -12,9 +12,15 @@ const ENTITLED_STATUSES = new Set(["free", "trialing", "active"]);
  * past_due remains entitled for PAST_DUE_GRACE_MS from pastDueSince (or updatedAt fallback).
  */
 export function evaluateEntitlement(billingRecord, { now = () => new Date() } = {}) {
-  const record = billingRecord && typeof billingRecord === "object" ? billingRecord : {};
-  const plan = resolvePlanCatalogEntry(record.planId);
+  if (!billingRecord || typeof billingRecord !== "object") {
+    return freeDefaultEntitlement({}, { now });
+  }
+  const record = billingRecord;
   const billingStatus = normalizeBillingStatus(record.billingStatus);
+  if (!billingStatus) {
+    return freeDefaultEntitlement(record, { now });
+  }
+  const plan = resolvePlanCatalogEntry(record.planId);
   const nowMs = toMs(now());
 
   let entitled = ENTITLED_STATUSES.has(billingStatus);
@@ -132,12 +138,43 @@ function billingGateReason(status) {
   }
 }
 
+/**
+ * Test shops often have jobs and no billing row. That is Free: entitled,
+ * one seat, the Free SMS allotment, and the monthly voice-estimate cap.
+ * A stored row with a blank status is treated the same way. Usage on the
+ * record, when present, still counts toward the cap.
+ */
+function freeDefaultEntitlement(record = {}, { now = () => new Date() } = {}) {
+  const plan = PLAN_CATALOG.free;
+  const nowMs = toMs(now());
+  const voiceNow = Number.isFinite(nowMs) ? new Date(nowMs) : new Date();
+  const voice = voiceEstimateUsageSnapshot(record, plan, { now: voiceNow });
+  const smsIncludedMonthly = plan.smsIncludedMonthly;
+  const smsUsedPeriod = Math.max(0, Number(record?.smsUsedPeriod) || 0);
+
+  return {
+    entitled: true,
+    graceActive: false,
+    graceEndsAt: "",
+    billingStatus: "free",
+    planId: plan.planId,
+    planDisplayName: plan.displayName,
+    seatLimit: plan.seatLimit,
+    smsIncludedMonthly,
+    smsUsedPeriod,
+    smsOverageUnits: Math.max(0, smsUsedPeriod - smsIncludedMonthly),
+    voiceEstimatesUnlimited: false,
+    voiceEstimatesIncludedMonthly: voice.limit,
+    voiceEstimatesUsedPeriod: voice.used,
+    voiceEstimatesRemaining: voice.remaining,
+    voiceEstimatePeriodStart: voice.periodStart,
+    depositsEntitled: plan.depositsEntitled !== false,
+    reason: "ok"
+  };
+}
+
 function normalizeBillingStatus(value) {
-  const status = String(value || "").trim().toLowerCase();
-  if (!status) {
-    return "free";
-  }
-  return status;
+  return String(value || "").trim().toLowerCase();
 }
 
 function toMs(value) {

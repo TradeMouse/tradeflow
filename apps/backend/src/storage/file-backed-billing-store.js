@@ -2,11 +2,24 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { sanitizeString } from "../sanitize-string.js";
-import { resolvePlanCatalogEntry } from "../billing/plans.js";
+import { canonicalizePlanId, resolvePlanCatalogEntry } from "../billing/plans.js";
 import {
   voiceEstimateLimitDeniedPayload,
   voiceEstimateUsageSnapshot
 } from "../billing/voice-estimates.js";
+
+const INVITE_ACCESS_CODE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const OPEN_SIGNUP_STATUSES = new Set(["pending", "confirming", "awaiting_payment"]);
+
+export function isAbandonedIncompleteSignup(billing) {
+  if (!billing || billing.billingStatus !== "incomplete") {
+    return false;
+  }
+  if (billing.accessCodeHash || billing.stripeSubscriptionId) {
+    return false;
+  }
+  return true;
+}
 
 const DEFAULT_PERSISTENCE = Object.freeze({
   attempted: false,
@@ -141,6 +154,20 @@ export class FileBackedBillingStore {
     };
   }
 
+  async findByPendingCheckoutSessionId(checkoutSessionId) {
+    await this.#ensureLoaded();
+    const needle = sanitizeString(checkoutSessionId, 256) || "";
+    if (!needle) {
+      return { billing: null, persistence: clone(this.#lastPersistence) };
+    }
+    for (const record of this.#records.values()) {
+      if (record.pendingCheckoutSessionId === needle) {
+        return { billing: clone(record), persistence: clone(this.#lastPersistence) };
+      }
+    }
+    return { billing: null, persistence: clone(this.#lastPersistence) };
+  }
+
   async findByStripeCustomerId(customerId) {
     await this.#ensureLoaded();
     const needle = sanitizeString(customerId, 256) || "";
@@ -235,6 +262,8 @@ export class FileBackedBillingStore {
           role: "owner",
           status: member.status === "revoked" ? "active" : (member.status || "active"),
           accessCodeHash,
+          accessCodePolicy: "rotatable",
+          accessCodeExpiresAt: "",
           revokedAt: ""
         };
       }
@@ -356,6 +385,8 @@ export class FileBackedBillingStore {
       role: inviteRole,
       status: "invited",
       accessCodeHash: hashAccessCode(accessCode),
+      accessCodePolicy: "single_use",
+      accessCodeExpiresAt: toIso(new Date(this.#now().getTime() + INVITE_ACCESS_CODE_TTL_MS)),
       invitedAt: timestamp,
       joinedAt: "",
       revokedAt: "",
@@ -504,7 +535,17 @@ export class FileBackedBillingStore {
       }
 
       const member = members[index];
-      if (member.status === "active" && member.joinedAt) {
+      if (!isAccessCodeLive(member, this.#now)) {
+        continue;
+      }
+      const consumed = member.accessCodePolicy === "single_use";
+      const nextMember = {
+        ...member,
+        status: "active",
+        joinedAt: member.joinedAt || toIso(this.#now()),
+        accessCodeHash: consumed ? "" : member.accessCodeHash
+      };
+      if (member.status === "active" && member.joinedAt && !consumed) {
         return {
           ok: true,
           status: 200,
@@ -515,11 +556,7 @@ export class FileBackedBillingStore {
       }
 
       const nextMembers = members.slice();
-      nextMembers[index] = {
-        ...member,
-        status: "active",
-        joinedAt: member.joinedAt || toIso(this.#now())
-      };
+      nextMembers[index] = nextMember;
       const result = await this.upsert(orgId, { members: nextMembers });
       if (!result.ok) {
         return result;
@@ -725,6 +762,8 @@ export class FileBackedBillingStore {
   async createPendingSignup({
     orgDisplayName,
     email,
+    planId = "free",
+    interval = "month",
     clientKey = "",
     codeTtlMs = 15 * 60 * 1000,
     maxStartsPerEmailPerHour = 3,
@@ -744,7 +783,9 @@ export class FileBackedBillingStore {
     }
 
     const existing = await this.findOrgByBillingEmail(normalizedEmail);
-    if (existing.billing) {
+    if (existing.billing && isAbandonedIncompleteSignup(existing.billing)) {
+      await this.deleteAbandonedIncompleteOrg(existing.billing.orgId);
+    } else if (existing.billing) {
       return {
         ok: false,
         status: 409,
@@ -787,11 +828,12 @@ export class FileBackedBillingStore {
 
     // Supersede prior open challenges for the same email (kept for rate accounting).
     for (const [id, entry] of this.#pendingSignups.entries()) {
-      if (entry.email === normalizedEmail && entry.status === "pending") {
+      if (entry.email === normalizedEmail && OPEN_SIGNUP_STATUSES.has(entry.status)) {
         this.#pendingSignups.set(id, {
           ...entry,
           status: "superseded",
-          codeHash: ""
+          codeHash: "",
+          checkoutSessionId: ""
         });
       }
     }
@@ -800,11 +842,15 @@ export class FileBackedBillingStore {
     const code = String(randomBytes(3).readUIntBE(0, 3) % 1_000_000).padStart(6, "0");
     const createdAt = toIso(this.#now());
     const expiresAt = toIso(new Date(nowMs + Math.max(60_000, Number(codeTtlMs) || 900_000)));
+    const normalizedPlan = canonicalizePlanId(sanitizeString(planId, 32), { fallback: "free" });
+    const normalizedInterval = sanitizeString(interval, 16)?.toLowerCase() === "year" ? "year" : "month";
     const pending = {
       pendingSignupId,
       status: "pending",
       orgDisplayName: orgName,
       email: normalizedEmail,
+      planId: normalizedPlan === "pro" ? "pro" : "free",
+      interval: normalizedInterval,
       codeHash: hashSignupVerificationCode(code),
       attempts: 0,
       clientKey: normalizedClientKey,
@@ -956,6 +1002,8 @@ export class FileBackedBillingStore {
         pendingSignupId: id,
         orgDisplayName: pending.orgDisplayName,
         email: pending.email,
+        planId: pending.planId || "free",
+        interval: pending.interval || "month",
         existingOrgId,
         persistence
       };
@@ -966,6 +1014,79 @@ export class FileBackedBillingStore {
         this.#confirmLocks.delete(id);
       }
     }
+  }
+
+  async markAwaitingPayment(pendingSignupId, {
+    checkoutSessionId,
+    stripeCustomerId = "",
+    ttlMs = 24 * 60 * 60 * 1000
+  } = {}) {
+    await this.#ensureLoaded();
+    const id = sanitizeString(pendingSignupId, 128) || "";
+    const sessionId = sanitizeString(checkoutSessionId, 256) || "";
+    const pending = id ? this.#pendingSignups.get(id) : null;
+    if (!pending || !sessionId) {
+      return { ok: false, status: 404, error: "Signup challenge not found" };
+    }
+    const next = {
+      ...pending,
+      status: "awaiting_payment",
+      codeHash: "",
+      checkoutSessionId: sessionId,
+      stripeCustomerId: sanitizeString(stripeCustomerId, 256) || "",
+      expiresAt: toIso(new Date(this.#now().getTime() + Math.max(60_000, Number(ttlMs) || 0)))
+    };
+    this.#pendingSignups.set(id, next);
+    this.#confirmLocks.delete(id);
+    const persistence = await this.#persist();
+    if (!persistence.persisted) {
+      return { ok: false, status: 503, error: "Unable to persist checkout challenge", persistence };
+    }
+    return { ok: true, status: 200, pending: { ...next }, persistence };
+  }
+
+  findPendingByCheckoutSessionId(checkoutSessionId) {
+    const sessionId = sanitizeString(checkoutSessionId, 256) || "";
+    if (!sessionId) {
+      return null;
+    }
+    for (const entry of this.#pendingSignups.values()) {
+      if (entry.checkoutSessionId === sessionId && entry.status === "awaiting_payment") {
+        return { ...entry };
+      }
+    }
+    return null;
+  }
+
+  async releasePendingCheckout(checkoutSessionId) {
+    await this.#ensureLoaded();
+    const sessionId = sanitizeString(checkoutSessionId, 256) || "";
+    let released = false;
+    for (const [id, entry] of this.#pendingSignups.entries()) {
+      if (entry.checkoutSessionId === sessionId && entry.status === "awaiting_payment") {
+        this.#pendingSignups.set(id, {
+          ...entry,
+          status: "released",
+          checkoutSessionId: ""
+        });
+        released = true;
+      }
+    }
+    const persistence = released ? await this.#persist() : clone(this.#lastPersistence);
+    return { ok: true, released, persistence };
+  }
+
+  async deleteAbandonedIncompleteOrg(orgId) {
+    await this.#ensureLoaded();
+    const key = sanitizeString(orgId, 128) || "";
+    const record = key ? this.#records.get(key) : null;
+    if (!record || !isAbandonedIncompleteSignup(record)) {
+      return { ok: true, deleted: false };
+    }
+    this.#records.delete(key);
+    this.#reindexAccessCodes();
+    const persistence = await this.#persist();
+    return { ok: Boolean(persistence.persisted), deleted: true, persistence };
   }
 
   async finishPendingSignup(pendingSignupId) {
@@ -1032,8 +1153,12 @@ export class FileBackedBillingStore {
       const outsideRateWindow = Number.isFinite(createdMs) && createdMs < (nowMs - rateWindowMs);
       const expiredPending = entry?.status === "pending"
         && (!Number.isFinite(expiresMs) || expiresMs <= nowMs);
-      const staleTerminal = entry?.status !== "pending" && outsideRateWindow;
-      if (expiredPending || staleTerminal || !Number.isFinite(createdMs)) {
+      const expiredCheckout = entry?.status === "awaiting_payment"
+        && (!Number.isFinite(expiresMs) || expiresMs <= nowMs);
+      const staleTerminal = entry?.status !== "pending"
+        && entry?.status !== "awaiting_payment"
+        && outsideRateWindow;
+      if (expiredPending || expiredCheckout || staleTerminal || !Number.isFinite(createdMs)) {
         this.#pendingSignups.delete(id);
         changed = true;
       }
@@ -1138,7 +1263,7 @@ export class FileBackedBillingStore {
       });
 
       for (const member of members) {
-        if (!member.accessCodeHash || member.status === "revoked") {
+        if (!isAccessCodeLive(member, this.#now)) {
           continue;
         }
         index.set(member.accessCodeHash, record.orgId);
@@ -1171,6 +1296,10 @@ export class FileBackedBillingStore {
         status: entry.status,
         orgDisplayName: entry.orgDisplayName,
         email: entry.email,
+        planId: entry.planId || "free",
+        interval: entry.interval || "month",
+        checkoutSessionId: entry.checkoutSessionId || "",
+        stripeCustomerId: entry.stripeCustomerId || "",
         codeHash: entry.codeHash,
         attempts: entry.attempts,
         clientKey: entry.clientKey,
@@ -1232,6 +1361,9 @@ export function normalizeBillingRecord(orgId, raw = {}, { now = () => new Date()
     billingEmail: sanitizeString(raw?.billingEmail, 320) || "",
     orgDisplayName: sanitizeString(raw?.orgDisplayName, 256) || "",
     accessCodeHash: sanitizeString(raw?.accessCodeHash, 128) || "",
+    pendingCheckoutSessionId: sanitizeString(raw?.pendingCheckoutSessionId, 256) || "",
+    signupAccessCodeIssuedAt: sanitizeString(raw?.signupAccessCodeIssuedAt, 64) || "",
+    pendingAccessCodeDelivery: sanitizeString(raw?.pendingAccessCodeDelivery, 256) || "",
     signupUserId: sanitizeString(raw?.signupUserId, 128) || "",
     members: Array.isArray(raw?.members)
       ? raw.members.map((entry) => normalizeMemberRecord(entry, { now })).filter(Boolean)
@@ -1264,6 +1396,8 @@ export function normalizeMemberRecord(raw = {}, { now = () => new Date() } = {})
     role,
     status,
     accessCodeHash: sanitizeString(raw?.accessCodeHash, 128) || "",
+    accessCodePolicy: normalizeAccessCodePolicy(raw?.accessCodePolicy),
+    accessCodeExpiresAt: sanitizeString(raw?.accessCodeExpiresAt, 64) || "",
     invitedAt: sanitizeString(raw?.invitedAt, 64) || timestamp,
     joinedAt: sanitizeString(raw?.joinedAt, 64) || "",
     revokedAt: sanitizeString(raw?.revokedAt, 64) || "",
@@ -1285,8 +1419,34 @@ export function toPublicMember(member) {
     joinedAt: member.joinedAt || "",
     revokedAt: member.revokedAt || "",
     createdByUserId: member.createdByUserId || "",
-    hasAccessCode: Boolean(member.accessCodeHash)
+    hasAccessCode: Boolean(member.accessCodeHash),
+    accessCodePolicy: member.accessCodePolicy || "legacy",
+    accessCodeExpiresAt: member.accessCodeExpiresAt || ""
   };
+}
+
+export function normalizeAccessCodePolicy(value) {
+  const policy = sanitizeString(value, 32)?.toLowerCase() || "";
+  if (policy === "single_use" || policy === "rotatable" || policy === "legacy") {
+    return policy;
+  }
+  return "legacy";
+}
+
+export function isAccessCodeLive(member, now = () => new Date()) {
+  if (!member?.accessCodeHash || member.status === "revoked") {
+    return false;
+  }
+  const expiresAt = sanitizeString(member.accessCodeExpiresAt, 64) || "";
+  if (!expiresAt) {
+    return true;
+  }
+  const expiresMs = Date.parse(expiresAt);
+  if (!Number.isFinite(expiresMs)) {
+    return false;
+  }
+  const current = typeof now === "function" ? now() : now;
+  return expiresMs > current.getTime();
 }
 
 export function countOccupiedSeats(members = []) {
@@ -1412,8 +1572,13 @@ function loadPendingSignups(rawList, { now = () => new Date() } = {}) {
     if (!pendingSignupId || !email || !Number.isFinite(createdMs)) {
       continue;
     }
+    const checkoutSessionId = sanitizeString(raw?.checkoutSessionId, 256) || "";
     if (status === "pending") {
       if (!codeHash || !Number.isFinite(expiresMs) || expiresMs <= nowMs) {
+        continue;
+      }
+    } else if (status === "awaiting_payment") {
+      if (!checkoutSessionId || !Number.isFinite(expiresMs) || expiresMs <= nowMs) {
         continue;
       }
     } else if (createdMs < (nowMs - rateWindowMs)) {
@@ -1423,6 +1588,10 @@ function loadPendingSignups(rawList, { now = () => new Date() } = {}) {
       pendingSignupId,
       status,
       orgDisplayName: sanitizeString(raw?.orgDisplayName, 256) || "",
+      planId: sanitizeString(raw?.planId, 32)?.toLowerCase() || "free",
+      interval: sanitizeString(raw?.interval, 16)?.toLowerCase() === "year" ? "year" : "month",
+      checkoutSessionId,
+      stripeCustomerId: sanitizeString(raw?.stripeCustomerId, 256) || "",
       email,
       codeHash,
       attempts: Math.max(0, Number(raw?.attempts) || 0),

@@ -244,6 +244,9 @@ const smsConsentRegistryFile = resolve(
 const billingStoreFile = resolve(
   process.env.TRADEFLOW_BACKEND_BILLING_FILE || `${dataFile}.billing.json`
 );
+const sessionFile = resolve(
+  process.env.TRADEFLOW_AUTH_SESSION_FILE || `${dataFile}.sessions.json`
+);
 const mediaDirectory = resolve(process.env.TRADEFLOW_BACKEND_MEDIA_DIR || resolve(dirname(dataFile), "media"));
 const storageMode = readStorageMode(process.env.TRADEFLOW_BACKEND_STORAGE_MODE);
 const storageLogFile = resolve(
@@ -280,7 +283,8 @@ const sessionRefreshTtlMs = readSessionDurationMs(
 const sessionStore = createSessionStore({
   accessTtlMs: sessionAccessTtlMs,
   refreshTtlMs: sessionRefreshTtlMs,
-  now: resolveAuthClock()
+  now: resolveAuthClock(),
+  filePath: sessionFile
 });
 const providerPipeline = createProviderPipeline({ env: process.env, fetchImpl: globalThis.fetch });
 const deliveryPipeline = createDeliveryPipeline({ env: process.env, fetchImpl: globalThis.fetch });
@@ -335,15 +339,10 @@ const smsConsentRegistry = new FileBackedSmsConsentRegistry({
 const billingStore = new FileBackedBillingStore({
   filePath: billingStoreFile
 });
-// Eager-load so self-serve access codes resolve synchronously for Bearer auth.
-billingStore.warm().catch(() => {
-  // Non-fatal: first billing call will retry load.
-});
-
 function authenticateRequest(request, requestTokenMap = tokenMap, requestSessionStore = sessionStore) {
-  return authenticate(request, requestTokenMap, requestSessionStore, {
-    resolveDynamicPrincipal: (accessCode) => billingStore.resolveAccessCodePrincipalSync(accessCode)
-  });
+  // Access codes are sign-in credentials, not API bearer tokens. A restarted
+  // process reloads durable sessions so a device refresh token still works.
+  return authenticate(request, requestTokenMap, requestSessionStore);
 }
 
 const billingRoutes = createBillingRouteSupport({
@@ -485,7 +484,8 @@ const membersRoutes = createMembersRouteSupport({
   billingStore,
   sessionStore,
   tokenMap,
-  resolveRequestOrigin
+  resolveRequestOrigin,
+  publicAppBaseUrl: sanitizeString(process.env.TRADEFLOW_PUBLIC_APP_BASE_URL, 2_000) || ""
 });
 let store = null;
 
@@ -548,7 +548,9 @@ const server = createServer(async (request, response) => {
       const persistenceReady = !persistenceStrictMode || readiness.persistence.persisted;
       const providerReady = !providerReadiness.strictMode || providerReadiness.ready;
       const deliveryReady = !deliveryReadiness.strictMode || deliveryReadiness.ready;
-      const ready = persistenceReady && providerReady && deliveryReady;
+      const emailConfigured = Boolean(deliveryReadiness?.email?.configured);
+      const signupEmailReady = !isProductionNodeEnv(process.env.NODE_ENV) || emailConfigured;
+      const ready = persistenceReady && providerReady && deliveryReady && signupEmailReady;
       writeJson(response, ready ? 200 : 503, {
         ready,
         service: "tradeflow-backend",
@@ -556,6 +558,8 @@ const server = createServer(async (request, response) => {
         persistenceStrictMode,
         persistence: readiness.persistence,
         providerReadiness,
+        signupEmailReady,
+        emailConfigured,
         deliveryReadiness: redactDeliveryReadinessForPublicHealth(deliveryReadiness)
       });
       return;
@@ -713,17 +717,12 @@ const server = createServer(async (request, response) => {
     }
 
     if (url.pathname === "/api/orgs/data" || url.pathname === "/api/orgs/data/retention") {
-      const auth = authenticateRequest(request, tokenMap, sessionStore);
-      if (!auth.ok) {
-        writeJson(response, auth.status, { error: auth.error });
+      const owner = await billingRoutes.assertOrgOwner(request);
+      if (!owner.ok) {
+        writeJson(response, owner.status, { error: owner.error, code: owner.code });
         return;
       }
-
-      const orgResolution = resolveRequestOrg(request, auth.principal.orgId);
-      if (!orgResolution.ok) {
-        writeJson(response, 403, { error: orgResolution.error });
-        return;
-      }
+      const orgResolution = { orgId: owner.orgId };
 
       const isRetentionRoute = url.pathname === "/api/orgs/data/retention";
       const expectedMethod = isRetentionRoute ? "POST" : "DELETE";
@@ -1060,15 +1059,23 @@ const server = createServer(async (request, response) => {
   }
 });
 
-server.listen(resolveListenOptions(port), () => {
-  const address = server.address();
-  const boundPort = typeof address === "object" && address ? address.port : port;
-  observability.log("info", "backend_startup", {
-    port: boundPort,
-    baseUrl: `http://localhost:${boundPort}`,
-    dataFile,
-    storageMode,
-    storageLogFile: storageMode === "journal" ? storageLogFile : ""
+Promise.all([
+  sessionStore.hydrate(),
+  billingStore.warm().catch(() => {
+    // Non-fatal: the first billing call retries the load.
+  })
+]).then(() => {
+  server.listen(resolveListenOptions(port), () => {
+    const address = server.address();
+    const boundPort = typeof address === "object" && address ? address.port : port;
+    observability.log("info", "backend_startup", {
+      port: boundPort,
+      baseUrl: `http://localhost:${boundPort}`,
+      dataFile,
+      storageMode,
+      storageLogFile: storageMode === "journal" ? storageLogFile : "",
+      sessionFile
+    });
   });
 });
 
@@ -2578,7 +2585,7 @@ function readProviderRateLimit(value, fallback, { min, max } = {}) {
   return parsed;
 }
 
-const PUBLIC_UNAUTHENTICATED_ROUTE_PATTERN = /^\/api\/(customer-signoffs(\/approve)?|public\/customer-signoffs\/[^/]+(\/approve)?|sms-consents(\/public|\/approve)?|billing\/(pricing|signup(\/(start|confirm))?|onboard|webhook))$/;
+const PUBLIC_UNAUTHENTICATED_ROUTE_PATTERN = /^\/api\/(customer-signoffs(\/approve)?|public\/customer-signoffs\/[^/]+(\/approve)?|sms-consents(\/public|\/approve)?|billing\/(pricing|signup(\/(start|confirm|claim))?|onboard|webhook))$/;
 
 function isPublicUnauthenticatedRoute(pathname) {
   return PUBLIC_UNAUTHENTICATED_ROUTE_PATTERN.test(sanitizeString(pathname, 2_000) || "");
@@ -2589,14 +2596,23 @@ function isHealthRoute(pathname) {
 }
 
 function resolvePublicRateLimitClientKey(request) {
+  // Caddy's reverse_proxy appends the connecting client to X-Forwarded-For.
+  // The last hop is the address the proxy added. The left-most value is
+  // whatever the caller supplied and is not a client identity.
   const forwarded = sanitizeString(request.headers?.["x-forwarded-for"], 512) || "";
-  if (forwarded) {
-    const firstHop = sanitizeString(forwarded.split(",")[0], 128) || "";
-    if (firstHop) {
-      return firstHop;
-    }
+  const appended = proxyAppendedClientAddress(forwarded);
+  if (appended) {
+    return appended;
   }
   return sanitizeString(request.socket?.remoteAddress, 128) || "unknown";
+}
+
+function proxyAppendedClientAddress(forwarded) {
+  const hops = String(forwarded || "")
+    .split(",")
+    .map((hop) => sanitizeString(hop, 128) || "")
+    .filter(Boolean);
+  return hops.length > 0 ? hops[hops.length - 1] : "";
 }
 
 function createProviderRequestLimiter({ maxRequests, windowMs }) {

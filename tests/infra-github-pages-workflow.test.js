@@ -44,4 +44,6 @@ test("github pages workflow blocks on Node CI before publishing (deploy was not 
   assert.match(waitStepSource, /workflow_id:\s*workflowFileName/, "expected the step to pass the workflow filename to listWorkflowRuns");
   assert.match(waitStepSource, /conclusion\s*===\s*"success"/, "expected the step to require a successful conclusion");
   assert.match(waitStepSource, /core\.setFailed/, "expected the step to fail the job when CI didn't succeed");
+  assert.match(source, /apps\/web\/signup\/index\.html/, "expected /signup to be published as a directory index");
+  assert.match(source, /apps\/web\/join\/index\.html/, "expected /join to be published as a directory index");
 });

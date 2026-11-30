@@ -2,6 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8">
+    <base href="/">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light">
     <meta name="description" content="Join your Tradeflow workspace with an access code.">
@@ -101,56 +102,22 @@
         <span class="brand-lockup__name">tradeflow</span>
       </div>
       <h1>Join workspace</h1>
-      <p class="lede" id="lede">Open the Tradeflow mobile app and redeem your access code on App Setup.</p>
+      <p class="lede" id="lede">Open the Tradeflow app and paste the access code your owner sent you. This page never shows that code.</p>
 
-      <div id="withCode" hidden>
-        <p>Your access code:</p>
-        <div class="code-box" id="codeBox"></div>
-        <button type="button" id="copyBtn">Copy access code</button>
-        <ol class="steps">
-          <li>Install and open Tradeflow on your phone.</li>
-          <li>On App Setup, paste this code (or the invite link).</li>
-          <li>Tap <strong>Join Workspace</strong>.</li>
-        </ol>
-      </div>
+      <ol class="steps">
+        <li>Install and open Tradeflow on your phone.</li>
+        <li>On App Setup, paste the access code from the invite message. Do not expect it in this link.</li>
+        <li>Tap <strong>Join Workspace</strong>. The app keeps you signed in across server restarts.</li>
+      </ol>
 
-      <div id="withoutCode">
-        <p class="empty">Create a free workspace at <a href="/signup">self-serve signup</a>, or ask your teammate for an invite code and paste it in the app under App Setup → Join Workspace.</p>
-      </div>
+      <p class="empty">New shop? <a href="/signup">Create a free workspace</a>. Owner codes keep working until they are rotated. Teammate codes work once and expire after 7 days.</p>
 
-      <p class="hint">New shop? <a href="/signup">Create a workspace</a> (email confirmation required). Paying plans use the same page.</p>
+      <p class="hint">Paying plans use the <a href="/signup">signup page</a>. Older invite links may still carry a code in the address bar; this page drops that query without displaying it.</p>
     </main>
     <script>
       (function () {
-        const params = new URLSearchParams(window.location.search);
-        const code = (
-          params.get("accessCode") ||
-          params.get("inviteCode") ||
-          params.get("joinCode") ||
-          params.get("code") ||
-          params.get("token") ||
-          ""
-        ).trim();
-
-        const withCode = document.getElementById("withCode");
-        const withoutCode = document.getElementById("withoutCode");
-        const codeBox = document.getElementById("codeBox");
-        const copyBtn = document.getElementById("copyBtn");
-        const lede = document.getElementById("lede");
-
-        if (code) {
-          withCode.hidden = false;
-          withoutCode.hidden = true;
-          codeBox.textContent = code;
-          lede.textContent = "Use this code in the Tradeflow mobile app to join your workspace.";
-          copyBtn.addEventListener("click", async function () {
-            try {
-              await navigator.clipboard.writeText(code);
-              copyBtn.textContent = "Copied";
-            } catch (_) {
-              copyBtn.textContent = "Select and copy above";
-            }
-          });
+        if (window.location.search) {
+          window.history.replaceState(null, "", window.location.pathname);
         }
       })();
     </script>

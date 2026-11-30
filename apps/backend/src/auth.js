@@ -1,4 +1,6 @@
 import { randomBytes } from "node:crypto";
+import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
 import { sanitizeString } from "./sanitize-string.js";
 
 export function resolveAuthTokenMap(raw, { allowInsecureDefaults = false } = {}) {
@@ -164,11 +166,18 @@ export function resolveRequestOrg(request, tokenOrgId) {
   };
 }
 
-export function createSessionStore({ accessTtlMs, refreshTtlMs, now = () => Date.now() }) {
+export function createSessionStore({
+  accessTtlMs,
+  refreshTtlMs,
+  now = () => Date.now(),
+  filePath = ""
+} = {}) {
   const accessSessions = new Map();
   const refreshSessions = new Map();
   const principalSessions = new Map();
   const resolvedNow = typeof now === "function" ? now : () => Date.now();
+  const sessionFilePath = typeof filePath === "string" ? filePath.trim() : "";
+  let persistQueue = Promise.resolve();
 
   function purgeExpiredSessions(currentTime = resolvedNow()) {
     for (const [token, session] of accessSessions.entries()) {
@@ -250,10 +259,100 @@ export function createSessionStore({ accessTtlMs, refreshTtlMs, now = () => Date
     return session;
   }
 
+  function exportSessions() {
+    const exported = [];
+    const seen = new Set();
+    for (const session of refreshSessions.values()) {
+      if (seen.has(session.refreshToken)) {
+        continue;
+      }
+      seen.add(session.refreshToken);
+      if (session.refreshExpiresAtMs <= resolvedNow()) {
+        continue;
+      }
+      exported.push({
+        orgId: session.principal.orgId,
+        userId: session.principal.userId,
+        accessToken: session.accessToken,
+        refreshToken: session.refreshToken,
+        accessExpiresAtMs: session.accessExpiresAtMs,
+        refreshExpiresAtMs: session.refreshExpiresAtMs
+      });
+    }
+    return exported;
+  }
+
+  function rememberSession(session) {
+    if (!session?.accessToken || !session?.refreshToken || !session?.principal?.orgId) {
+      return;
+    }
+    accessSessions.set(session.accessToken, session);
+    refreshSessions.set(session.refreshToken, session);
+    principalSessions.set(getPrincipalSessionKey(session.principal), session);
+  }
+
+  function persist() {
+    if (!sessionFilePath) {
+      return Promise.resolve();
+    }
+    const body = JSON.stringify({
+      version: 1,
+      sessions: exportSessions()
+    }, null, 2);
+    persistQueue = persistQueue.then(() => writeSessionFile(sessionFilePath, body), () => writeSessionFile(sessionFilePath, body));
+    return persistQueue;
+  }
+
+  async function hydrate() {
+    if (!sessionFilePath) {
+      return { loaded: false, count: 0 };
+    }
+    try {
+      const raw = await readFile(sessionFilePath, "utf8");
+      const parsed = JSON.parse(raw);
+      const entries = Array.isArray(parsed?.sessions) ? parsed.sessions : [];
+      accessSessions.clear();
+      refreshSessions.clear();
+      principalSessions.clear();
+      for (const entry of entries) {
+        const principal = normalizePrincipal({
+          orgId: entry?.orgId,
+          userId: entry?.userId
+        });
+        const accessToken = typeof entry?.accessToken === "string" ? entry.accessToken : "";
+        const refreshToken = typeof entry?.refreshToken === "string" ? entry.refreshToken : "";
+        const accessExpiresAtMs = Number(entry?.accessExpiresAtMs);
+        const refreshExpiresAtMs = Number(entry?.refreshExpiresAtMs);
+        if (!principal || !accessToken || !refreshToken) {
+          continue;
+        }
+        if (!Number.isFinite(refreshExpiresAtMs) || refreshExpiresAtMs <= resolvedNow()) {
+          continue;
+        }
+        rememberSession({
+          principal,
+          accessToken,
+          refreshToken,
+          accessExpiresAtMs: Number.isFinite(accessExpiresAtMs) ? accessExpiresAtMs : refreshExpiresAtMs,
+          refreshExpiresAtMs
+        });
+      }
+      return { loaded: true, count: refreshSessions.size };
+    } catch (error) {
+      if (error && error.code === "ENOENT") {
+        return { loaded: true, count: 0 };
+      }
+      return { loaded: false, count: 0, error: "session_file_unreadable" };
+    }
+  }
+
   return {
+    hydrate,
+    flush: () => persist(),
     createSession(principal) {
       purgeExpiredSessions();
       const session = upsertSession(principal);
+      void persist().catch(() => {});
       return formatSession(session);
     },
     resolveAccessToken(token) {
@@ -306,6 +405,7 @@ export function createSessionStore({ accessTtlMs, refreshTtlMs, now = () => Date
 
       deleteSession(session);
       const nextSession = upsertSession(session.principal);
+      void persist().catch(() => {});
       return {
         ok: true,
         session: formatSession(nextSession)
@@ -325,9 +425,27 @@ export function createSessionStore({ accessTtlMs, refreshTtlMs, now = () => Date
       }
 
       deleteSession(session);
+      void persist().catch(() => {});
       return { ok: true, revoked: true };
     }
   };
+}
+
+async function writeSessionFile(filePath, body) {
+  const directory = dirname(filePath);
+  const tempPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  await mkdir(directory, { recursive: true });
+  await writeFile(tempPath, body, { encoding: "utf8", mode: 0o600 });
+  try {
+    await rename(tempPath, filePath);
+  } catch (error) {
+    try {
+      await unlink(tempPath);
+    } catch {
+      // The original write error is the one that matters.
+    }
+    throw error;
+  }
 }
 
 function isProductionNodeEnv(nodeEnv) {

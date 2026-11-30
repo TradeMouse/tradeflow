@@ -73,6 +73,12 @@ jobs:
 
             core.setFailed(`Timed out waiting for Node CI to complete for ${sha}.`);
 
+      - name: Publish extensionless signup and join routes
+        run: |
+          mkdir -p apps/web/signup apps/web/join
+          cp apps/web/signup.html apps/web/signup/index.html
+          cp apps/web/join.html apps/web/join/index.html
+
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v4
 

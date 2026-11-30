@@ -2,6 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8">
+    <base href="/">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light">
     <meta name="description" content="Create a Tradeflow workspace — Free with email confirmation, or Pro with a 14-day trial via Stripe Checkout.">
@@ -191,6 +192,7 @@
 
         const apiBase = resolveApiBase().replace(/\/$/, "");
         const params = new URLSearchParams(window.location.search);
+        const returningSessionId = params.get("checkout_session_id") || "";
         const planFromQuery = (params.get("plan") || "").toLowerCase();
         const planEl = document.getElementById("planId");
         if (planFromQuery === "starter" || planFromQuery === "pro") {
@@ -213,14 +215,20 @@
           statusEl.dataset.tone = tone || "info";
         }
 
+        let claimSessionId = "";
+
         function syncPlanUi() {
           const planId = planEl.value;
           const isFree = planId === "free";
           paidFields.hidden = isFree;
-          confirmFields.hidden = isFree ? !pendingSignupId : true;
-          submitBtn.textContent = isFree
-            ? (pendingSignupId ? "Confirm and create" : "Email me a code")
-            : "Continue to checkout";
+          confirmFields.hidden = !pendingSignupId || Boolean(claimSessionId);
+          if (claimSessionId) {
+            submitBtn.textContent = "I finished checkout";
+          } else if (!pendingSignupId) {
+            submitBtn.textContent = "Email me a code";
+          } else {
+            submitBtn.textContent = isFree ? "Confirm and create" : "Confirm email";
+          }
         }
 
         planEl.addEventListener("change", function () {
@@ -229,6 +237,40 @@
           syncPlanUi();
         });
         syncPlanUi();
+
+        function describeClaim(claimed) {
+          if (claimed.accessCode) {
+            return "Payment received.\n\nAccess code (save now):\n" + claimed.accessCode +
+              (claimed.emailed ? ("\n\nA copy was emailed to " + (claimed.emailMasked || "you") + ".") : "") +
+              (claimed.inviteLink ? ("\n\nInvite link:\n" + claimed.inviteLink) : "") +
+              "\n\nThe code is not in this page's address.";
+          }
+          if (claimed.alreadyIssued) {
+            return "Payment received. The access code was emailed to " +
+              (claimed.emailMasked || "the address you verified") +
+              ". It is not in this page's address. Check that inbox, including after a reload.";
+          }
+          return claimed.note || "Checkout updated.";
+        }
+
+        async function claimCheckout(sessionId) {
+          const claimResponse = await fetch(apiBase + "/api/billing/signup/claim", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ checkoutSessionId: sessionId })
+          });
+          const claimed = await claimResponse.json().catch(function () { return {}; });
+          if (!claimResponse.ok) {
+            throw new Error(claimed.error || ("Claim failed (" + claimResponse.status + ")"));
+          }
+          showStatus(describeClaim(claimed), "info");
+        }
+
+        if (returningSessionId) {
+          claimCheckout(returningSessionId).catch(function (error) {
+            showStatus(error.message || "Could not finish checkout", "error");
+          });
+        }
 
         form.addEventListener("submit", async function (event) {
           event.preventDefault();
@@ -243,78 +285,72 @@
           const planId = planEl.value;
 
           try {
-            if (planId === "free") {
-              if (!pendingSignupId) {
-                showStatus("Sending confirmation code…", "info");
-                const response = await fetch(apiBase + "/api/billing/signup/start", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ orgName: orgName, email: email })
-                });
-                const payload = await response.json().catch(function () { return {}; });
-                if (!response.ok) {
-                  throw new Error(payload.error || ("Signup failed (" + response.status + ")"));
-                }
-                pendingSignupId = payload.pendingSignupId || "";
-                syncPlanUi();
-                showStatus(
-                  (payload.note || "Check your email for a confirmation code.") +
-                  (payload.devCode ? ("\n\nDev code: " + payload.devCode) : ""),
-                  "info"
-                );
-                return;
-              }
+            if (claimSessionId) {
+              showStatus("Issuing your access code…", "info");
+              await claimCheckout(claimSessionId);
+              return;
+            }
 
-              showStatus("Confirming and creating workspace…", "info");
-              const confirmResponse = await fetch(apiBase + "/api/billing/signup/confirm", {
+            if (!pendingSignupId) {
+              showStatus("Sending confirmation code…", "info");
+              const response = await fetch(apiBase + "/api/billing/signup/start", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
-                  pendingSignupId: pendingSignupId,
-                  code: document.getElementById("confirmCode").value.trim()
+                  orgName: orgName,
+                  email: email,
+                  planId: planId,
+                  interval: document.getElementById("interval").value
                 })
               });
-              const confirmed = await confirmResponse.json().catch(function () { return {}; });
-              if (!confirmResponse.ok) {
-                throw new Error(confirmed.error || ("Confirm failed (" + confirmResponse.status + ")"));
+              const payload = await response.json().catch(function () { return {}; });
+              if (!response.ok) {
+                throw new Error(payload.error || ("Signup failed (" + response.status + ")"));
               }
+              pendingSignupId = payload.pendingSignupId || "";
+              syncPlanUi();
+              showStatus(
+                (payload.note || "Check your email for a confirmation code.") +
+                (payload.devCode ? ("\n\nDev code: " + payload.devCode) : ""),
+                "info"
+              );
+              return;
+            }
+
+            showStatus("Confirming your email…", "info");
+            const confirmResponse = await fetch(apiBase + "/api/billing/signup/confirm", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                pendingSignupId: pendingSignupId,
+                code: document.getElementById("confirmCode").value.trim()
+              })
+            });
+            const confirmed = await confirmResponse.json().catch(function () { return {}; });
+            if (!confirmResponse.ok) {
+              throw new Error(confirmed.error || ("Confirm failed (" + confirmResponse.status + ")"));
+            }
+            if (confirmed.accessCode) {
               showStatus(
                 "Workspace " + (confirmed.orgId || "") + " created.\n\nAccess code (save now):\n" +
-                (confirmed.accessCode || "") +
+                confirmed.accessCode +
                 (confirmed.inviteLink ? ("\n\nInvite link:\n" + confirmed.inviteLink) : "") +
                 "\n\nOpen the Tradeflow app → App Setup → Join Workspace.",
                 "info"
               );
               return;
             }
-
-            showStatus("Creating workspace…", "info");
-            const response = await fetch(apiBase + "/api/billing/signup", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                orgName: orgName,
-                email: email,
-                planId: planId,
-                interval: document.getElementById("interval").value
-              })
-            });
-            const payload = await response.json().catch(function () { return {}; });
-            if (!response.ok) {
-              throw new Error(payload.error || ("Signup failed (" + response.status + ")"));
-            }
-
-            const accessCode = payload.accessCode || "";
-            const checkoutUrl = payload.checkout && payload.checkout.checkoutUrl;
+            const checkout = confirmed.checkout || {};
+            claimSessionId = checkout.sessionId || "";
+            syncPlanUi();
             showStatus(
-              "Workspace " + (payload.orgId || "") + " created.\n\nAccess code (save now):\n" + accessCode +
-              (checkoutUrl ? "\n\nOpening Stripe Checkout…" : ""),
+              (confirmed.note || "Email verified. Complete checkout to get an access code.") +
+              (checkout.checkoutUrl ? ("\n\nCheckout:\n" + checkout.checkoutUrl) : ""),
               "info"
             );
-
-            if (checkoutUrl) {
+            if (checkout.checkoutUrl && checkout.provider === "stripe") {
               window.setTimeout(function () {
-                window.location.assign(checkoutUrl);
+                window.location.assign(checkout.checkoutUrl);
               }, 1200);
             }
           } catch (error) {

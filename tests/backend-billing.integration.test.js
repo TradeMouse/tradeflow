@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { readFile, writeFile } from "node:fs/promises";
 import test from "node:test";
 import { authHeaders, startBackend } from "./helpers/backend-test-harness.js";
 
 test("billing API, pricing page, and soft gate work end-to-end", async () => {
   const backend = await startBackend({
     seedJobs: [],
+    seedBilling: false,
     envOverrides: {
       TRADEFLOW_STRIPE_SECRET_KEY: "",
       NODE_ENV: "test"
@@ -37,6 +39,13 @@ test("billing API, pricing page, and soft gate work end-to-end", async () => {
     const summary = await summaryResponse.json();
     assert.equal(summary.billing.billingStatus, "free");
     assert.equal(summary.billing.entitled, true);
+    assert.equal(summary.billing.planId, "free");
+    assert.equal(summary.billing.planDisplayName, "Free");
+    assert.equal(summary.billing.seatLimit, 1);
+    assert.equal(summary.billing.smsIncludedMonthly, 100);
+    assert.equal(summary.billing.voiceEstimatesIncludedMonthly, 3);
+    assert.equal(summary.billing.voiceEstimatesRemaining, 3);
+    assert.equal(summary.billing.voiceEstimatesUnlimited, false);
 
     const checkoutResponse = await fetch(`${backend.baseUrl}/api/billing/checkout`, {
       method: "POST",
@@ -59,7 +68,7 @@ test("billing API, pricing page, and soft gate work end-to-end", async () => {
     const portal = await portalResponse.json();
     assert.match(portal.portal.portalUrl, /simulated-billing-portal/);
 
-    const signupResponse = await fetch(`${backend.baseUrl}/api/billing/signup`, {
+    const unverified = await fetch(`${backend.baseUrl}/api/billing/signup`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -69,11 +78,64 @@ test("billing API, pricing page, and soft gate work end-to-end", async () => {
         interval: "year"
       })
     });
-    assert.equal(signupResponse.status, 200);
-    const signup = await signupResponse.json();
-    assert.match(signup.orgId, /^org_/);
-    assert.match(signup.accessCode, /^tf_/);
-    assert.ok(signup.checkout?.checkoutUrl);
+    assert.equal(unverified.status, 422);
+    assert.equal((await unverified.json()).code, "email_confirmation_required");
+
+    const startedPaid = await fetch(`${backend.baseUrl}/api/billing/signup/start`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        orgName: "Test Shop",
+        email: "owner@test.shop",
+        planId: "pro",
+        interval: "year"
+      })
+    });
+    assert.equal(startedPaid.status, 200);
+    const startedPaidBody = await startedPaid.json();
+    const confirmedPaid = await fetch(`${backend.baseUrl}/api/billing/signup/confirm`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        pendingSignupId: startedPaidBody.pendingSignupId,
+        code: startedPaidBody.devCode
+      })
+    });
+    assert.equal(confirmedPaid.status, 200);
+    const confirmedPaidBody = await confirmedPaid.json();
+    assert.equal(confirmedPaidBody.accessCode, undefined);
+    assert.equal(confirmedPaidBody.orgId, undefined);
+    assert.equal(confirmedPaidBody.emailVerified, true);
+    assert.match(confirmedPaidBody.checkout.checkoutUrl, /simulated-billing-checkout/);
+    const claimed = await fetch(`${backend.baseUrl}/api/billing/signup/claim`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        checkoutSessionId: confirmedPaidBody.checkout.sessionId
+      })
+    });
+    assert.equal(claimed.status, 200);
+    const claimedBody = await claimed.json();
+    assert.match(claimedBody.accessCode, /^tf_/);
+    assert.equal(claimedBody.inviteLink.includes("accessCode="), false);
+    const reloaded = await fetch(`${backend.baseUrl}/api/billing/signup/claim`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        checkoutSessionId: confirmedPaidBody.checkout.sessionId
+      })
+    });
+    assert.equal(reloaded.status, 200);
+    const reloadedBody = await reloaded.json();
+    assert.equal(reloadedBody.alreadyIssued, true);
+    assert.equal(reloadedBody.emailed, true);
+    assert.equal(reloadedBody.accessCode, undefined);
+    const signedIn = await fetch(`${backend.baseUrl}/api/auth/session/sign-in`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ accessCode: claimedBody.accessCode })
+    });
+    assert.equal(signedIn.status, 200);
 
     const signupPage = await fetch(`${backend.baseUrl}/signup`);
     assert.equal(signupPage.status, 200);
@@ -108,7 +170,9 @@ test("operator onboard creates free pilot and issues redeemable access code", as
 
     const joinPage = await fetch(`${backend.baseUrl}/join?accessCode=tf_demo`);
     assert.equal(joinPage.status, 200);
-    assert.match(await joinPage.text(), /Join workspace/);
+    const joinHtml = await joinPage.text();
+    assert.match(joinHtml, /Join workspace/);
+    assert.doesNotMatch(joinHtml, /tf_demo|codeBox|Your access code/);
 
     const createResponse = await fetch(`${backend.baseUrl}/api/billing/onboard`, {
       method: "POST",
@@ -129,7 +193,8 @@ test("operator onboard creates free pilot and issues redeemable access code", as
     assert.equal(created.billingStatus, "free");
     assert.match(created.orgId, /^org_/);
     assert.match(created.accessCode, /^tf_/);
-    assert.match(created.inviteLink, /\/join\?accessCode=/);
+    assert.equal(created.inviteLink.endsWith("/join"), true);
+    assert.equal(created.inviteLink.includes("accessCode="), false);
 
     const signIn = await fetch(`${backend.baseUrl}/api/auth/session/sign-in`, {
       method: "POST",
@@ -271,6 +336,148 @@ test("self-serve free pilot requires email confirmation and blocks duplicate ema
     assert.match(signupHtml, /\$29\/mo/);
     assert.match(signupHtml, /flex-direction:\s*column/);
     assert.match(signupHtml, /api\.tradeflow-llc\.com/);
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("production signup start fails closed when email delivery is not configured", async () => {
+  const backend = await startBackend({
+    seedJobs: [],
+    seedBilling: false,
+    envOverrides: {
+      NODE_ENV: "production",
+      TRADEFLOW_AUTH_TOKENS: JSON.stringify({
+        "dev-local-token": { orgId: "org-demo", userId: "user-dev" }
+      }),
+      TRADEFLOW_EMAIL_RESEND_API_KEY: "",
+      TRADEFLOW_EMAIL_RESEND_FROM_ADDRESS: ""
+    }
+  });
+  try {
+    const ready = await fetch(`${backend.baseUrl}/health/ready`);
+    assert.equal(ready.status, 503);
+    const readyBody = await ready.json();
+    assert.equal(readyBody.ready, false);
+    assert.equal(readyBody.signupEmailReady, false);
+    assert.equal(readyBody.emailConfigured, false);
+
+    const start = await fetch(`${backend.baseUrl}/api/billing/signup/start`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ orgName: "No Mail", email: "owner@nomail.shop" })
+    });
+    assert.equal(start.status, 503);
+    assert.equal((await start.json()).code, "email_not_configured");
+  } finally {
+    await backend.stop();
+  }
+});
+
+test("members cannot wipe org data or change billing; owners and static tokens still can", async () => {
+  let backend = await startBackend({
+    seedJobs: [{ id: "job-keep", status: "draft", customer: { name: "Ada" } }],
+    envOverrides: {
+      NODE_ENV: "test",
+      TRADEFLOW_ONBOARDING_ADMIN_TOKEN: "test-onboarding-admin-token"
+    }
+  });
+
+  function sessionHeaders(session) {
+    return {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${session.accessToken}`,
+      "x-tradeflow-org": session.orgId
+    };
+  }
+
+  try {
+    const bootstrap = await fetch(`${backend.baseUrl}/api/billing/onboard`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer test-onboarding-admin-token"
+      },
+      body: JSON.stringify({ orgName: "Gated Shop", email: "gated@shop.test" })
+    });
+    assert.equal(bootstrap.status, 200);
+    const created = await bootstrap.json();
+
+    // Free is one seat. This test needs a member, so raise the stored limit
+    // the way a legacy workspace would, then reload the API.
+    await backend.stop({ cleanup: false });
+    const billingPath = `${backend.workspace.dataFile}.billing.json`;
+    const billingFile = JSON.parse(await readFile(billingPath, "utf8"));
+    const gated = billingFile.orgs.find((org) => org.orgId === created.orgId);
+    gated.seatLimit = 2;
+    await writeFile(billingPath, JSON.stringify(billingFile));
+    backend = await startBackend({
+      workspace: backend.workspace,
+      initializeDataFile: false,
+      seedBilling: false,
+      envOverrides: {
+        NODE_ENV: "test",
+        TRADEFLOW_ONBOARDING_ADMIN_TOKEN: "test-onboarding-admin-token"
+      }
+    });
+
+    const ownerSignIn = await fetch(`${backend.baseUrl}/api/auth/session/sign-in`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ accessCode: created.accessCode })
+    });
+    assert.equal(ownerSignIn.status, 200);
+    const ownerSession = (await ownerSignIn.json()).session;
+
+    const invite = await fetch(`${backend.baseUrl}/api/members`, {
+      method: "POST",
+      headers: sessionHeaders(ownerSession),
+      body: JSON.stringify({ displayName: "Crew" })
+    });
+    assert.equal(invite.status, 200);
+    const invited = await invite.json();
+
+    const memberSignIn = await fetch(`${backend.baseUrl}/api/auth/session/sign-in`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ accessCode: invited.accessCode })
+    });
+    assert.equal(memberSignIn.status, 200);
+    const memberSession = (await memberSignIn.json()).session;
+
+    const jobs = await fetch(`${backend.baseUrl}/api/jobs`, {
+      headers: sessionHeaders(memberSession)
+    });
+    assert.equal(jobs.status, 200);
+
+    for (const [method, path] of [
+      ["DELETE", "/api/orgs/data"],
+      ["POST", "/api/orgs/data/retention"],
+      ["POST", "/api/billing/checkout"],
+      ["POST", "/api/billing/portal"]
+    ]) {
+      const denied = await fetch(`${backend.baseUrl}${path}`, {
+        method,
+        headers: sessionHeaders(memberSession),
+        body: method === "DELETE" ? undefined : JSON.stringify({ planId: "starter", interval: "month" })
+      });
+      assert.equal(denied.status, 403, `${method} ${path}`);
+      const body = await denied.json();
+      assert.equal(body.code, "owner_required");
+    }
+
+    const ownerCheckout = await fetch(`${backend.baseUrl}/api/billing/checkout`, {
+      method: "POST",
+      headers: sessionHeaders(ownerSession),
+      body: JSON.stringify({ planId: "starter", interval: "month" })
+    });
+    assert.equal(ownerCheckout.status, 200);
+
+    const staticWipe = await fetch(`${backend.baseUrl}/api/orgs/data`, {
+      method: "DELETE",
+      headers: authHeaders()
+    });
+    assert.equal(staticWipe.status, 200);
   } finally {
     await backend.stop();
   }
