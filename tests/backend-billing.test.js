@@ -611,7 +611,7 @@ test("checkout maps legacy starter to Pro, rejects Crew, and trial completion st
   let payload = { planId: "starter", interval: "year" };
   let captured = null;
   const routes = createBillingRouteSupport({
-    authenticate: () => ({ ok: true, principal: { orgId: "org-demo", userId: "user-dev" } }),
+    authenticate: () => ({ ok: true, principal: { orgId: "org-demo", userId: "user-owner" } }),
     resolveRequestOrg: () => ({ ok: true, orgId: "org-demo" }),
     readJsonBody: async () => payload,
     readRawBody: async () => Buffer.from(""),

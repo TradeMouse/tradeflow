@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile, writeFile } from "node:fs/promises";
 import test from "node:test";
 import { authHeaders, startBackend } from "./helpers/backend-test-harness.js";
 
@@ -368,7 +369,7 @@ test("production signup start fails closed when email delivery is not configured
 });
 
 test("members cannot wipe org data or change billing; owners and static tokens still can", async () => {
-  const backend = await startBackend({
+  let backend = await startBackend({
     seedJobs: [{ id: "job-keep", status: "draft", customer: { name: "Ada" } }],
     envOverrides: {
       NODE_ENV: "test",
@@ -395,6 +396,24 @@ test("members cannot wipe org data or change billing; owners and static tokens s
     });
     assert.equal(bootstrap.status, 200);
     const created = await bootstrap.json();
+
+    // Free is one seat. This test needs a member, so raise the stored limit
+    // the way a legacy workspace would, then reload the API.
+    await backend.stop({ cleanup: false });
+    const billingPath = `${backend.workspace.dataFile}.billing.json`;
+    const billingFile = JSON.parse(await readFile(billingPath, "utf8"));
+    const gated = billingFile.orgs.find((org) => org.orgId === created.orgId);
+    gated.seatLimit = 2;
+    await writeFile(billingPath, JSON.stringify(billingFile));
+    backend = await startBackend({
+      workspace: backend.workspace,
+      initializeDataFile: false,
+      seedBilling: false,
+      envOverrides: {
+        NODE_ENV: "test",
+        TRADEFLOW_ONBOARDING_ADMIN_TOKEN: "test-onboarding-admin-token"
+      }
+    });
 
     const ownerSignIn = await fetch(`${backend.baseUrl}/api/auth/session/sign-in`, {
       method: "POST",
