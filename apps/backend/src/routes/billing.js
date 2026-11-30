@@ -1261,31 +1261,7 @@ export function createBillingRouteSupport({
 export function toPublicBillingSummary(billing, entitlement) {
   const record = billing || {};
   const gate = entitlement || evaluateEntitlement(record);
-  if (gate.billingStatus === "missing") {
-    return {
-      orgId: record.orgId || "",
-      billingStatus: "missing",
-      planId: "",
-      planDisplayName: "No plan",
-      seatLimit: 0,
-      seatUsed: 0,
-      smsIncludedMonthly: 0,
-      smsUsedPeriod: 0,
-      smsOverageUnits: 0,
-      overagePerSmsCents: SMS_OVERAGE_UNIT_AMOUNT_CENTS,
-      periodStart: "",
-      periodEnd: "",
-      entitled: false,
-      graceActive: false,
-      graceEndsAt: "",
-      hasStripeCustomer: false,
-      hasSubscription: false,
-      orgDisplayName: record.orgDisplayName || "",
-      billingEmail: record.billingEmail || "",
-      updatedAt: record.updatedAt || ""
-    };
-  }
-  const plan = resolvePlanCatalogEntry(record.planId);
+  const plan = resolvePlanCatalogEntry(gate.planId || record.planId);
   // Existing orgs often persist `members: []` before Team hydration. An empty
   // array is truthy for Array.isArray, so fall back to the signup-owner seat
   // the same way GET /api/members does until the roster is written.

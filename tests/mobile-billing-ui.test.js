@@ -94,6 +94,47 @@ test("shouldOfferUpgradeCheckout is true for free/pilot and false for paid activ
   assert.equal(shouldOfferUpgradeCheckout(null), false);
 });
 
+test("BackendConfigBillingSection shows Free and the voice cap for a shop with no billing row", async () => {
+  let renderer;
+  await act(() => {
+    renderer = TestRenderer.create(
+      React.createElement(BackendConfigBillingSection, {
+        billing: {
+          planId: "free",
+          planDisplayName: "Free",
+          billingStatus: "free",
+          entitled: true,
+          seatLimit: 1,
+          smsUsedPeriod: 0,
+          smsIncludedMonthly: 100,
+          voiceEstimatesUnlimited: false,
+          voiceEstimatesIncludedMonthly: 3,
+          voiceEstimatesUsedPeriod: 0,
+          voiceEstimatesRemaining: 3,
+          hasStripeCustomer: false
+        },
+        billingLoading: false,
+        billingError: "",
+        portalLoading: false,
+        canManageBilling: true,
+        canStartCheckout: true,
+        onRefreshBilling: () => {},
+        onManageBillingPress: () => {},
+        onUpgradePress: () => {}
+      })
+    );
+  });
+
+  const text = renderer.root
+    .findAll((node) => node.type === reactNativeStub.Text)
+    .map(getTextContent)
+    .join(" ");
+  assert.match(text, /Free/);
+  assert.match(text, /0 of 3 voice estimates/);
+  assert.match(text, /0 \/ 100 SMS/);
+  assert.match(text, /Start 14-day Pro trial/);
+});
+
 test("BackendConfigBillingSection renders plan status and manage billing CTA for paid active", async () => {
   let renderer;
   await act(() => {

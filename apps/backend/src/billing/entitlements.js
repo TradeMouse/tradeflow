@@ -13,12 +13,12 @@ const ENTITLED_STATUSES = new Set(["free", "trialing", "active"]);
  */
 export function evaluateEntitlement(billingRecord, { now = () => new Date() } = {}) {
   if (!billingRecord || typeof billingRecord !== "object") {
-    return missingBillingEntitlement();
+    return freeDefaultEntitlement({}, { now });
   }
   const record = billingRecord;
   const billingStatus = normalizeBillingStatus(record.billingStatus);
   if (!billingStatus) {
-    return missingBillingEntitlement();
+    return freeDefaultEntitlement(record, { now });
   }
   const plan = resolvePlanCatalogEntry(record.planId);
   const nowMs = toMs(now());
@@ -84,10 +84,8 @@ export function billingGateDeniedPayload(entitlement, feature = "feature") {
     code: "billing_entitlement_denied",
     billing: {
       billingStatus: status,
-      planId: entitlement?.billingStatus === "missing" ? "" : (entitlement?.planId || "free"),
-      planDisplayName: entitlement?.billingStatus === "missing"
-        ? "No plan"
-        : (entitlement?.planDisplayName || PLAN_CATALOG.free.displayName),
+      planId: entitlement?.planId || "free",
+      planDisplayName: entitlement?.planDisplayName || PLAN_CATALOG.free.displayName,
       reason: entitlement?.reason || "not_entitled",
       graceEndsAt: entitlement?.graceEndsAt || "",
       manageBillingHint: "Open Workspace → Plan & billing to update payment or choose a plan."
@@ -108,9 +106,6 @@ export function buildGateCopy(feature, billingStatus, entitlement) {
   }
   if (billingStatus === "incomplete") {
     return `${featureLabel} is unavailable until checkout completes. Finish signup in Plan & billing.`;
-  }
-  if (billingStatus === "missing") {
-    return `${featureLabel} needs an explicit Tradeflow plan. Free stays free until you start Pro, and a workspace with no billing record is not on Free.`;
   }
   return `${featureLabel} is unavailable on the current billing status (${billingStatus}).`;
 }
@@ -143,20 +138,38 @@ function billingGateReason(status) {
   }
 }
 
-function missingBillingEntitlement() {
+/**
+ * Test shops often have jobs and no billing row. That is Free: entitled,
+ * one seat, the Free SMS allotment, and the monthly voice-estimate cap.
+ * A stored row with a blank status is treated the same way. Usage on the
+ * record, when present, still counts toward the cap.
+ */
+function freeDefaultEntitlement(record = {}, { now = () => new Date() } = {}) {
+  const plan = PLAN_CATALOG.free;
+  const nowMs = toMs(now());
+  const voiceNow = Number.isFinite(nowMs) ? new Date(nowMs) : new Date();
+  const voice = voiceEstimateUsageSnapshot(record, plan, { now: voiceNow });
+  const smsIncludedMonthly = plan.smsIncludedMonthly;
+  const smsUsedPeriod = Math.max(0, Number(record?.smsUsedPeriod) || 0);
+
   return {
-    entitled: false,
+    entitled: true,
     graceActive: false,
     graceEndsAt: "",
-    billingStatus: "missing",
-    planId: "",
-    planDisplayName: "No plan",
-    seatLimit: 0,
-    smsIncludedMonthly: 0,
-    smsUsedPeriod: 0,
-    smsOverageUnits: 0,
-    depositsEntitled: false,
-    reason: "missing_billing"
+    billingStatus: "free",
+    planId: plan.planId,
+    planDisplayName: plan.displayName,
+    seatLimit: plan.seatLimit,
+    smsIncludedMonthly,
+    smsUsedPeriod,
+    smsOverageUnits: Math.max(0, smsUsedPeriod - smsIncludedMonthly),
+    voiceEstimatesUnlimited: false,
+    voiceEstimatesIncludedMonthly: voice.limit,
+    voiceEstimatesUsedPeriod: voice.used,
+    voiceEstimatesRemaining: voice.remaining,
+    voiceEstimatePeriodStart: voice.periodStart,
+    depositsEntitled: plan.depositsEntitled !== false,
+    reason: "ok"
   };
 }
 

@@ -37,9 +37,15 @@ test("billing API, pricing page, and soft gate work end-to-end", async () => {
     });
     assert.equal(summaryResponse.status, 200);
     const summary = await summaryResponse.json();
-    assert.equal(summary.billing.billingStatus, "missing");
-    assert.equal(summary.billing.entitled, false);
-    assert.equal(summary.billing.planId, "");
+    assert.equal(summary.billing.billingStatus, "free");
+    assert.equal(summary.billing.entitled, true);
+    assert.equal(summary.billing.planId, "free");
+    assert.equal(summary.billing.planDisplayName, "Free");
+    assert.equal(summary.billing.seatLimit, 1);
+    assert.equal(summary.billing.smsIncludedMonthly, 100);
+    assert.equal(summary.billing.voiceEstimatesIncludedMonthly, 3);
+    assert.equal(summary.billing.voiceEstimatesRemaining, 3);
+    assert.equal(summary.billing.voiceEstimatesUnlimited, false);
 
     const checkoutResponse = await fetch(`${backend.baseUrl}/api/billing/checkout`, {
       method: "POST",

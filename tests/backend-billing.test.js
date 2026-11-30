@@ -63,9 +63,20 @@ test("evaluateEntitlement keeps free/active entitled and applies 7-day past_due 
   const now = () => new Date("2026-10-06T12:00:00.000Z");
 
   assert.equal(evaluateEntitlement({ billingStatus: "free", planId: "free" }, { now }).entitled, true);
-  assert.equal(evaluateEntitlement(null, { now }).entitled, false);
-  assert.equal(evaluateEntitlement({}, { now }).reason, "missing_billing");
-  assert.equal(evaluateEntitlement({ planId: "starter" }, { now }).billingStatus, "missing");
+  const implicitFree = evaluateEntitlement(null, { now });
+  assert.equal(implicitFree.entitled, true);
+  assert.equal(implicitFree.billingStatus, "free");
+  assert.equal(implicitFree.planId, "free");
+  assert.equal(implicitFree.seatLimit, 1);
+  assert.equal(implicitFree.smsIncludedMonthly, 100);
+  assert.equal(implicitFree.voiceEstimatesIncludedMonthly, FREE_VOICE_ESTIMATES_PER_MONTH);
+  assert.equal(implicitFree.voiceEstimatesRemaining, FREE_VOICE_ESTIMATES_PER_MONTH);
+  assert.equal(implicitFree.voiceEstimatesUnlimited, false);
+  assert.equal(evaluateEntitlement({}, { now }).billingStatus, "free");
+  const blankStatus = evaluateEntitlement({ planId: "starter" }, { now });
+  assert.equal(blankStatus.billingStatus, "free");
+  assert.equal(blankStatus.planId, "free");
+  assert.equal(blankStatus.voiceEstimatesUnlimited, false);
   assert.equal(evaluateEntitlement({ billingStatus: "active", planId: "starter" }, { now }).entitled, true);
   assert.equal(evaluateEntitlement({ billingStatus: "canceled", planId: "starter" }, { now }).entitled, false);
 
@@ -232,8 +243,14 @@ test("billing routes: summary, soft gate, webhook idempotency, SMS overage repor
     { action: "summary" }
   );
   assert.equal(captured.status, 200);
-  assert.equal(captured.body.billing.billingStatus, "missing");
-  assert.equal(captured.body.billing.entitled, false);
+  assert.equal(captured.body.billing.billingStatus, "free");
+  assert.equal(captured.body.billing.entitled, true);
+  assert.equal(captured.body.billing.planId, "free");
+  assert.equal(captured.body.billing.planDisplayName, "Free");
+  assert.equal(captured.body.billing.seatLimit, 1);
+  assert.equal(captured.body.billing.smsIncludedMonthly, 100);
+  assert.equal(captured.body.billing.voiceEstimatesIncludedMonthly, FREE_VOICE_ESTIMATES_PER_MONTH);
+  assert.equal(captured.body.billing.voiceEstimatesRemaining, FREE_VOICE_ESTIMATES_PER_MONTH);
 
   await store.upsert("org-demo", {
     billingStatus: "canceled",
@@ -535,6 +552,58 @@ test("abortPendingSignupConfirm restores challenge after failed org create", asy
     });
     assert.equal(retry.ok, true);
     await store.finishPendingSignup(retry.pendingSignupId);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a workspace with no billing row is Free and the voice cap still applies", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "tf-implicit-free-"));
+  const store = new FileBackedBillingStore({
+    filePath: join(dir, "billing.json"),
+    now: () => new Date("2026-11-20T00:00:00.000Z")
+  });
+  let captured = null;
+  const routes = createBillingRouteSupport({
+    authenticate: () => ({ ok: true, principal: { orgId: "org-test", userId: "user-owner" } }),
+    resolveRequestOrg: () => ({ ok: true, orgId: "org-test" }),
+    readJsonBody: async () => ({}),
+    readRawBody: async () => Buffer.from(""),
+    writeJson: (_response, status, body) => {
+      captured = { status, body };
+    },
+    billingStore: store,
+    now: () => new Date("2026-11-20T00:00:00.000Z"),
+    tokenMap: new Map(),
+    sessionStore: { resolveAccessToken: () => ({ ok: false }) }
+  });
+
+  try {
+    const before = await store.getByOrgId("org-test");
+    assert.equal(before.billing, null);
+
+    const gate = await routes.assertOrgEntitled({ headers: {} }, { feature: "providers" });
+    assert.equal(gate.ok, true);
+    assert.equal(gate.entitlement.planId, "free");
+    assert.equal(gate.entitlement.voiceEstimatesRemaining, FREE_VOICE_ESTIMATES_PER_MONTH);
+    assert.equal((await store.getByOrgId("org-test")).billing, null);
+
+    await routes.handleBillingRequest({ method: "GET", headers: {} }, {}, { action: "summary" });
+    assert.equal(captured.body.billing.planDisplayName, "Free");
+    assert.equal(captured.body.billing.seatLimit, 1);
+    assert.equal(captured.body.billing.smsIncludedMonthly, 100);
+    assert.equal(captured.body.billing.voiceEstimatesIncludedMonthly, FREE_VOICE_ESTIMATES_PER_MONTH);
+
+    for (let index = 0; index < FREE_VOICE_ESTIMATES_PER_MONTH; index += 1) {
+      const consumed = await store.consumeVoiceEstimate("org-test");
+      assert.equal(consumed.ok, true);
+    }
+    const blocked = await store.consumeVoiceEstimate("org-test");
+    assert.equal(blocked.ok, false);
+    assert.equal(blocked.code, "voice_estimate_limit_reached");
+    const persisted = await store.getByOrgId("org-test");
+    assert.equal(persisted.billing.planId, "free");
+    assert.equal(persisted.billing.voiceEstimatesUsedPeriod, FREE_VOICE_ESTIMATES_PER_MONTH);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
